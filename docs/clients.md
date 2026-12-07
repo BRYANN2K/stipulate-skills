@@ -23,7 +23,7 @@ The shared Agent Skills format also supports Grok Build: it discovers the shared
 
 The shared-directory Grok fallback above is **project-local**. Do not add `--global` to it: a Codex global destination is not a Grok global destination. For a Grok-only global installation, use the repository's Python installer with `--destination "$HOME/.grok/skills"`. For other clients, `--global` selects their respective user-level destinations.
 
-The launcher installs all seven packages, including all 28 domain extensions carried by `stip-bootstrap`. It does not create 28 additional slash commands.
+The launcher installs all seven packages, including all 32 domain extensions carried by `stip-bootstrap`. It does not create 32 additional slash commands.
 
 ## Bootstrap and existing projects
 
@@ -41,7 +41,7 @@ Verified locally during this integration:
 
 - A real skills CLI installation targeting Codex, Claude Code, and OpenCode together.
 - Grok Build 1.0.13 discovers the seven project skills and marks them user-invocable through `grok inspect --json`.
-- The packaged bootstrap runs from the installed client paths, makes 28 extensions available, and preserves the Claude import on repeat runs.
+- The packaged bootstrap runs from the installed client paths, makes 32 extensions available, and preserves the Claude import on repeat runs.
 - Automated tests cover existing instructions, active imports, fenced examples, symlinks, package preservation, and the shared workflow lifecycle.
 
 These historical package checks establish discovery and installation behavior; they do not certify a model-driven lifecycle across every client. The native OpenCode integration targets the v2 `0.0.0-beta-19296` plugin API. Its workflow contract, delegation gates, and compatibility rules are documented in [orchestration](orchestration-contract.md). Codex and Claude Code use [native agent files](native-agents.md) rather than the OpenCode plugin.

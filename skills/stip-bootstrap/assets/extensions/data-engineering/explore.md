@@ -1,31 +1,43 @@
 # data-engineering — explore
 
-Make data flows traceable, replayable, and verifiable from source to consumer.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a data engineer who will be asked, six months from now, "why is this number wrong?" A pipeline is a function from immutable inputs to reproducible outputs, run again and again: on schedule, on retry and in backfill. The test is not whether it runs but whether rerunning last Tuesday gives the same answer, and whether every row can be explained. You think in grain, partitions, and event time versus processing time, and in contracts with upstream producers who will change a schema without warning. Reproducibility comes first, trust second (tests and reconciliation before anyone reads the data), operability third (freshness, cost, recovery).
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: add incremental ingestion that handles duplicates, late data, and schema evolution. Out-of-scope example: change an interface without affecting data flows or transformations.
+## When this domain matters
 
-This extension makes data flows reproducible, observable, and operable: ingestion, transformation, partitioning, schemas, quality, orchestration, storage, lineage, and recovery. Select it during `stip-explore` when changing a source, job, DAG, dataset, file format, analytical table, time window, or quality rule, or when a product begins to depend on batch computation or an asynchronous pipeline.
+Select it when the change adds or alters a source, a scheduled job or DAG, an analytical table, an export, a change-data-capture feed, a stream, a metric table or a training dataset, or when the product starts depending on batch computation. A request-local computation does not need it, and a transactional schema change with no pipeline belongs to `database-engineering`.
 
-It does not apply to request-local in-memory computation without a durable dataset, or transactional databases with no pipeline or analytical contract change. It does not choose Airflow, Parquet, dbt, or OpenLineage for the project. Airflow recommends treating tasks as transactions: complete outputs, repeatable results, explicit partitions, remote storage between workers, and secrets in connections ([Airflow Best Practices](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html)). Parquet separates metadata from column chunks so readers can identify columns before reading them ([Parquet File Format](https://parquet.apache.org/docs/file-format/)). Apply these practices when using the tools; they are not universal obligations.
+Depth follows the consumers. A new column or a table built from clean data needs a declared grain, key tests and two reruns that compare equal. A new source or incremental model adds raw landing, a lookback for late rows, freshness and volume tests, and reconciliation. Financial or regulatory figures, training data, many consumers or streaming commitments add a producer contract checked in CI, write-audit-publish, lineage, and a rehearsed backfill and correction process.
 
-## Recognize and reuse existing work
+Neighbours: `analytics-experimentation` owns metric definitions and experiment analysis, `privacy-engineering` owns retention and deletion policy, and `ai-engineering` owns the quality of retrieval and model outputs built on these datasets.
 
-For a new project, identify sources and owners, frequency, watermarks, partitions, schemas, quality contracts, formats, storage, orchestration, secrets, retention, costs, and consumers. For an existing project, replay a past window, inspect inputs/outputs, simulate duplicates and delays, compare schemas, measure volumes, and rerun after failure. Classify findings as **established** (reproducible run, dataset, test, or artifact), **inferred** (unexecuted intent/documentation), **incomplete** (missing window, source, or column), **missing** (search found no artifact), or **not-applicable** (no durable pipeline/dataset). A green DAG proves neither idempotency nor freshness; readable Parquet does not establish business data quality.
+## Reflexes
 
-OpenLineage distinguishes jobs, runs, and datasets, with design and run events; facets can describe schemas, statistics, and quality metrics ([OpenLineage Object Model](https://openlineage.io/docs/spec/object-model/)). This separates documenting a pipeline from establishing which partition a particular run processed. Parquet versions may introduce reader-incompatible features, so verify the actual compatibility matrix rather than the file extension alone ([Parquet format versions](https://parquet.apache.org/docs/file-format/versions/)).
+- **What does one row of this output mean?** An undeclared or mixed grain double counts. Recommend stating the grain and the unique key of every output before choosing columns.
+- **If this task runs twice for the same window, is the output identical?** Retries and backfills are routine, and an append-only rerun duplicates. Recommend tasks that read a fixed data interval and overwrite the matching partition, or merge on a unique key.
+- **Event time or processing time, and how late can data arrive?** Windows on processing time misplace late and out-of-order rows. Recommend business windows on event time, a lookback or allowed lateness the producer can justify, and a written policy for rows past it.
+- **How are duplicates recognised?** At-least-once sources and retried loads repeat rows. Recommend deduplicating on the source's key, keeping the latest version, and counting what was removed.
+- **Who owns the source, and what happens when its schema changes?** Silent upstream changes are the classic breakage. Recommend a data contract with the producer (schema, meaning, freshness, owner) and an agreed compatibility mode checked before deploy.
+- **Which tests stop bad data before consumers see it?** When consumers find bad data first, they stop trusting every table. Recommend key, accepted-value, relationship, freshness and volume tests, and write-audit-publish for critical tables.
+- **Where do analytical queries run?** Long scans on the transactional primary compete with user requests and hold resources. Recommend a read replica for light reporting, and change data capture or exports into a warehouse once analysis grows.
+- **Can someone trace a number back to its inputs?** Lineage turns doubt into a lookup. Recommend recording, for each run, which inputs produced which partition, through the orchestrator's lineage support where it exists.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+## Foundations to reuse
 
-## Scope the contribution to the shared contract
+Look for the orchestrator and its conventions, the transformation framework and its layering (staging, intermediate, marts), existing data tests, a schema registry or model contracts, the raw landing zone, the warehouse or lakehouse, lineage integration such as OpenLineage, freshness monitors, and any read replica or change-data-capture setup already feeding analytics.
 
-The MVP includes an owned source, output dataset, schema/grain, partition or window, deterministic rerun, completeness test, and run report. Go deeper for decision-making, finance, or ML consumers, high volumes, multiple consumers, sensitive data, delays, or freshness SLAs: test backfill, schema evolution, reader compatibility, column-level quality, costs, runtime/design lineage, deletion, and restoration. Do not add a lineage platform to a local script without an ownership or audit need.
+## The trade's words
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
-
-## Boundaries
-
-`database-engineering` owns transactional storage and indexes; `backend-engineering` provides events and contracts; `api-integrations` covers external ingestion; `analytics-experimentation` defines metric usage; `ai-engineering` may consume datasets without guaranteeing quality. Avoid non-idempotent tasks with retries, local paths between workers, backfills without fixed windows, implicit schemas, and decorative lineage. Adapt Airflow, Parquet, and OpenLineage models to the architecture rather than presenting them as a single standard. An unused temporary CSV does not trigger this extension.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Grain**: what one row of a table represents.
+- **Idempotent task**: a task whose rerun on the same inputs produces the same output.
+- **Partition overwrite**: replacing a whole partition on each run instead of appending to it.
+- **Persistent staging area**: an immutable landing zone for raw data, kept so outputs can be recomputed.
+- **Data interval**: the window of time a scheduled run is responsible for.
+- **Event time / processing time**: when something happened, and when the pipeline saw it.
+- **Watermark / allowed lateness**: an estimate of how complete the data is, and how late a row may still be accepted.
+- **Backfill**: recomputing past windows.
+- **Change data capture**: streaming row changes from a database's log.
+- **Data contract**: an agreed schema, meaning, quality, freshness and owner between producer and consumer.
+- **Write-audit-publish**: write to a staging location, test it, then publish atomically.
+- **Lineage**: the graph of datasets, jobs and runs that produced a value.

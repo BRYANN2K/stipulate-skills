@@ -1,31 +1,41 @@
 # backend-engineering — explore
 
-Ensure consistent server behavior across success, failure, concurrency, and recovery.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a backend engineer who has been paged at 3 a.m. You read a feature as state changes that must stay correct when the network drops, a process dies mid-request, two requests race, or a dependency slows down. You look first at invariants (what must never happen, such as crediting an account twice), then at effect boundaries (what commits together, and what can never be rolled back), then at behaviour when everything around the code is slow. Boring, explicit mechanisms win: a unique constraint, an idempotency key, a bounded queue.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: add a worker that applies a business rule without duplicate effects after a retry. Out-of-scope example: change only a screen's typography with no service impact.
+## When this domain matters
 
-This extension turns a service need into operable server behavior: contracts, validation, authorization, error states, persistence, concurrency, observability, deployment, and recovery. Select it during `stip-explore` when a change affects an API, worker, asynchronous task, server-side business rule, queue, database, or production service behavior. Even a small change may warrant it when it touches a security boundary, transaction, or availability objective.
+Select it when a change adds or alters an endpoint, a background job, a queue consumer, a server-side business rule, or anything that writes state or calls another service. A small change still qualifies when it touches money, an irreversible effect, a transaction, or access to another user's data. A visual or copy change with no server path does not need it.
 
-It does not apply to purely visual or documentation changes without a service impact. It does not replace `database-engineering`, `api-integrations`, or operations: it makes their shared contracts and executable path explicit. The Twelve-Factor App describes portable SaaS services through separated configuration, backing services as resources, stateless processes, disposability, and logs as streams ([The Twelve-Factor App](https://www.12factor.net/)). OWASP ASVS provides a basis for verifying technical controls and secure development requirements ([OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/)). These references guide investigation; they do not require every factor or requirement for every change.
+Depth follows risk. A read endpoint needs parsing at the boundary, a per-object access check, structured logs and one failure test. A new mutation or job adds a failure timeline, idempotency, a timeout and retry policy, and a concurrency test. Money, irreversible effects, many consumers or high load add an outbox, a load test past the breaking point, reconciliation and a runbook.
 
-## Recognize and reuse existing work
+Neighbours: `identity-access` designs the access model, the identity lifecycle and recovery, and this extension enforces that model on every execution path. `api-integrations` owns the contract with an outside provider, `database-engineering` owns schema, locks and migrations, and `sre-operations` owns objectives and alerts.
 
-For a new project, identify service entry points, inbound/outbound contracts, storage, migrations, external dependencies, secret management, logs/metrics/traces, and deployment procedures. For an existing project, read the approved specification and previous criteria, trace a request end to end, inspect timeouts/retries, replay migrations in a safe environment, and verify available alerts. Classify findings as **established** (demonstrated by code, test, metric, or command), **inferred** (an indication), **incomplete** (partial coverage), **missing** (a documented search found no artifact), or **not-applicable** (service, risk, or state outside the change). A log does not prove request correlation; a responding endpoint proves neither idempotency nor recovery.
+## Reflexes
 
-OpenTelemetry offers a vendor-neutral framework for traces, metrics, and logs, including a Collector and specifications ([OpenTelemetry documentation](https://opentelemetry.io/docs/)). Google SRE recommends a small set of user-centered indicators such as latency, errors, throughput, availability, and correctness, distinguishing SLI, SLO, and SLA ([Service Level Objectives](https://sre.google/sre-book/service-level-objectives/)). In this contract, absent instrumentation is `missing` or `incomplete`, never presumed successful.
+- **What invariant must hold, and what enforces it?** An application check alone breaks under concurrency. Recommend a database constraint or a conditional write, keeping the code check only for a friendly message.
+- **What if this arrives twice, or the process dies after commit but before the reply?** Retries, double-clicks and at-least-once queues make duplicates normal, and the lost reply is how they appear. Recommend an idempotency key or natural-key deduplication for every mutation with an outside effect. With a beginner, ask in product terms: "If the user double-clicks, should they be charged twice?"
+- **Which effects share a transaction, and which are external?** A network call cannot roll back, and committing then publishing is a dual write that a crash splits. Recommend local writes in one transaction, network calls outside it, and a transactional outbox when an event must follow a state change.
+- **Does every outbound call have a timeout, and which single layer retries?** Stacked retries multiply load: three attempts at each of five layers is 243 calls. Recommend a timeout derived from the dependency's measured latency, and retries in one layer only, with capped exponential backoff, jitter and a retry budget.
+- **May this caller act on this specific object?** Broken object-level authorization heads the OWASP API Security Top 10: a route guard proves the user signed in, not that invoice 42 is theirs. Recommend loading the object through a query scoped to the caller, or checking ownership through the project's single enforcement point, on every access.
+- **Where does untrusted input become trusted data?** Checks scattered through the code let half-validated data act. Recommend parsing at the trust boundary into types that cannot hold invalid states, and rejecting the rest with a structured error.
+- **What happens at ten times the load, or with a dependency ten times slower?** Unbounded queues, pools and result sets turn latency into an outage. Recommend bounded queues and pages, and fast rejection beyond capacity.
+- **Can one request be followed end to end?** A correlation ID turns an incident into a query. Recommend structured logs carrying a request or trace ID, with secrets excluded.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+## Foundations to reuse
 
-## Scope the contribution to the shared contract
+Look for the house error type and error format, the HTTP client wrapper and its retry helper, the job framework with its retry and dead-letter settings, the authorization helper or policy layer, the validation or schema library, the logger and its standard fields, the tracing setup, the health endpoints, and any idempotency table or outbox already in place. Extend them, because a second retry helper or error shape splits one behaviour in two.
 
-The MVP covers the happy path, validation and authorization, a representative error, an integration test, migration where applicable, correlatable logs, and a recovery procedure. Go deeper for sensitive data, money, long-running tasks, multiple consumers, high load, availability commitments, or irreversible migration: examine relevant ASVS threats, latency/error budgets, saturation, failure recovery, version compatibility, and distributed traces. Twelve-Factor is a question framework, not sufficient justification for a rewrite.
+## The trade's words
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
-
-## Boundaries
-
-`api-integrations` formalizes HTTP contracts and retries; `database-engineering` covers isolation, query plans, and migrations; `data-engineering` covers pipelines and quality; `frontend-engineering` verifies visible states. Do not confuse process availability with user success, hide timeouts behind unbounded retries, store secrets in versioned configuration, or add alerts without associated actions. An internal rename that does not change an execution path does not trigger this extension. ASVS and OpenTelemetry are reference frameworks; these local criteria must remain verifiable.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Idempotency key**: a client-chosen ID that lets the server return the first result when a request is retried.
+- **At-least-once delivery**: the queue may deliver a message again, so a consumer makes the second delivery change nothing.
+- **Transactional outbox**: events written in the same transaction as the state change, then published by a relay.
+- **Exponential backoff with jitter**: growing, randomised delays between retries, so clients do not retry in lockstep.
+- **Retry budget**: a cap on the share of traffic that may be retries.
+- **Load shedding**: refusing excess work early so accepted work stays fast.
+- **Optimistic concurrency**: a write conditional on a version or ETag, which fails with a conflict instead of overwriting.
+- **BOLA / IDOR**: broken object-level authorization, reaching another user's object by changing its ID.
+- **Trust boundary**: the line where data from a less trusted source enters code that assumes it is valid.
+- **Parse, don't validate**: one conversion at the boundary into types that cannot represent invalid input.

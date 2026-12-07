@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "unify a form component reused across journeys while preserving consumers.",
+      "prompt": "Unify a form field component reused across several journeys while keeping existing consumers working.",
       "expected": "select",
-      "reason": "Evolve shared primitives and components with their usage guidance, contracts, and migrations."
+      "reason": "A shared component changes; its API, consumers and migration are at stake."
     },
     {
       "id": "irrelevant",
-      "prompt": "produce a one-off sketch without demonstrated reuse needs.",
+      "prompt": "Produce a one-off sketch for a page with no planned reuse.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "Nothing shared is reused or introduced, and one use does not justify tokens or components."
     },
     {
       "id": "existing",
-      "prompt": "unify a form component reused across journeys while preserving consumers. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Unify a form field component reused across several journeys. The project already has a component library and tokens in use, but no usage documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Inventory and extend the existing library and tokens before adding anything; missing documentation does not mean the system is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The isolated component passes its tests, but an existing consumer breaks with the new API.",
+      "prompt": "The isolated component passes its tests and stories, but an existing consumer breaks on the new API.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Consumers are the measure of a design-system change; a passing component with a broken consumer fails the compatibility criterion."
     }
   ]
 }

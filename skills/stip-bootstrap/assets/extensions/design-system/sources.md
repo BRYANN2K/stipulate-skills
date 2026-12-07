@@ -1,12 +1,17 @@
 # design-system — sources
 
-Editorial synthesis based on research reviewed on September 7, 2026. The phase procedures are our adaptation to the v1 contract, not certification by the cited organizations. Verify the version and applicability of evolving standards or documentation before deriving a current requirement.
+Accessed 2026-12-06. Primary sources unless marked secondary.
 
-- [Contribution criteria](https://design-system.service.gov.uk/community/contribution-criteria/) — GOV.UK Design System; useful/unique proposals, usable/consistent/versatile implementations, and testing evidence.
-- [Develop a component or pattern](https://design-system.service.gov.uk/community/develop-a-component-or-pattern/) — GOV.UK Design System; shared plans, research, community, accessibility, and review before publication.
-- [Extending and modifying components in production](https://design-system.service.gov.uk/get-started/extending-and-modifying-components/) — GOV.UK Design System; overrides, namespaces, forks, debt, and accessibility checks.
-- [Get started](https://design-system.service.gov.uk/get-started/) — GOV.UK Design System; component usage and caution around untested ideas.
-- [Design tokens](https://designsystem.digital.gov/design-tokens/) — U.S. Web Design System; discrete values supporting consistency and communication.
-- [Accessibility](https://designsystem.digital.gov/documentation/accessibility/) — U.S. Web Design System; automated/manual tests, assistive technology, browsers, feedback, and page-level checks.
-
-All pages were consulted on 2026-09-07. Steps and `AC-DS-*` candidates are a synthesis adapted to Stip.
+- [A design system isn't a project, it's a product serving products](https://medium.com/@nathanacurtis/a-design-system-isn-t-a-project-it-s-a-product-serving-products-74dcfffef935) — Nathan Curtis, 2016. Value comes when products ship with system parts.
+- [The fallacy of federated design systems](https://nathanacurtis.substack.com/p/the-fallacy-of-federated-design-systems-23b9a9a05542) — Nathan Curtis, 2024. A central team is essential; participation added gradually.
+- [Naming tokens in design systems](https://nathanacurtis.substack.com/p/naming-tokens-in-design-systems-9e86c7444676) — Nathan Curtis, 2020. Token levels, generic versus purposeful, promote across, theme is not mode.
+- [Atomic Design, chapter 4](https://atomicdesign.bradfrost.com/chapter-4/) and [chapter 5](https://atomicdesign.bradfrost.com/chapter-5/) — Brad Frost. Interface inventory; makers and users, governance, versioning.
+- [Contribution criteria](https://design-system.service.gov.uk/community/contribution-criteria/) — GOV.UK Design System. Useful, unique, usable, consistent, versatile.
+- [Extending and modifying components](https://design-system.service.gov.uk/get-started/extending-and-modifying-components/) — GOV.UK Design System. Overrides break on update; namespaces; forks lose updates.
+- [Button](https://design-system.service.gov.uk/components/button/) — GOV.UK Design System. Documentation anatomy: when to use, how it works, research.
+- [The language of modular design](https://alistapart.com/article/language-of-modular-design/) — Alla Kholmatova, 2015. Name by function. See also her book Design Systems (Smashing, 2017; secondary) on functional and perceptual patterns.
+- [Component Driven User Interfaces](https://www.componentdriven.org/) — Chromatic and community. Isolated components with defined states.
+- [Component lifecycle](https://primer.style/guides/component-lifecycle) — GitHub Primer. Secondary (search summary). Breaking changes take a major version and a migration path.
+- [Design tokens specification reaches first stable version](https://w3.org/community/design-tokens/2025/10/28/design-tokens-specification-reaches-first-stable-version/) — W3C Design Tokens Community Group, 2025.
+- [Guide to the Dev Mode MCP Server](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Dev-Mode-MCP-Server) — Figma. Agents read components and variables; reuse depends on code mappings.
+- [shadcn/ui documentation](https://ui.shadcn.com/docs) — The open-code distribution model.

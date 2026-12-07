@@ -1,20 +1,36 @@
 # api-integrations — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Open the adapter first. Each operation should show its classification, timeout, retry policy and error mapping in one place. Then read the webhook handler in order: verify, record the event, acknowledge, process. Acceptable work calls the provider successfully and handles one error. Good work survives the lost reply, the duplicate and reordered event, the forged request and the rate limit, and it can trace one user action from our logs to the provider's request ID.
 
-- Every consumed or exposed operation has an identifiable method, path, schema, statuses, version, and owner. Inferred or unconfirmed fields remain `incomplete` or `unverified` and do not pass until the contract is corrected or revised and reapproved.
-- An authorization renewal/expiration scenario and an error scenario are executed without exposing secrets; documentation alone does not pass the criterion.
-- Recoverable and non-recoverable calls have a timeout/retry policy; replaying a mutation produces at most the intended effect. If idempotency is not applicable, decide and justify that exclusion in the scope and contract before criterion approval, with appropriate verification.
-- The stated contract or compatibility test is run against the target version, with dated responses, limits, and discrepancies. A `failed` or `unverified` result requires correction or revision and renewed approval.
+## Observations that count as evidence
 
-During `validate`, the agent maps selected `AC-API-*` candidates to unique `AC-n` IDs in the combined specification; the engine does not perform this mapping. This extension does not make `tasks.md` mandatory.
+- Replaying a write with the same idempotency key yields one effect and the same response. As a provider, a different payload under that key is rejected.
+- A duplicated webhook and a reordered pair of events reach the correct final state in a test.
+- A webhook with a bad signature or a stale timestamp is rejected, and no side effect follows.
+- Under 429 responses, the client waits as `Retry-After` asks and stays within quota, and a timeout produces a defined user outcome.
+- The contract test runs against recorded fixtures or consumer contracts, and a dated run against the provider's sandbox agrees with them.
+- When exposing an API, a breaking-change check on the spec passes in CI, or the change ships as a new version with migration notes.
+- Credentials come from the secret store with minimal scopes, sandbox and live keys differ, and a search of the logs finds no secret.
 
-## Reconcile evidence
+A passing mock, an installed SDK, a single 200 from the sandbox or the provider's documentation do not establish the integration's behaviour. They show intent, and only an exercised exchange shows behaviour.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+## The failure path to exercise
 
-Counterexample to report: **The mock passes, but no test verifies that a repeated webhook does not duplicate the effect.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation can be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; any contract change requires revision and renewed approval.
+The usual break is the repeated webhook. The provider delivers the same event twice, or delivers "updated" before "created", and the handler applies the effect twice or keeps stale state. Exercise it by resending a stored event with a valid signature, using the provider's CLI or a signed fixture, and by delivering two events in reverse order. Then exercise the lost reply on a write: a fixture that times out after the provider committed, followed by a retry with the same key.
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+## Candidate criteria
+
+Shapes the contract can adopt, filled in for the change:
+
+- Delivering the [event] webhook twice, or out of order with [other event], leaves exactly one [effect] and the correct final state.
+- A webhook with an invalid signature or a timestamp outside the provider's tolerance is rejected and causes no effect.
+- Retrying [write] after a timeout reuses the idempotency key and produces one [effect] at the provider.
+- When the provider returns 429, the client waits as instructed and [user outcome] is shown, with no request lost.
+- The contract test for [operations] passes against recorded fixtures and against the sandbox on [date].
+- Live keys and the live webhook secret exist only in the production environment, and no credential appears in logs.
+
+## Limits
+
+An agent can exercise the sandbox, recorded fixtures and local replays. It cannot observe live retry behaviour, production rate limits, the provider's outages or a rotation of live credentials. Criteria that depend on them stay `unverified` until someone observes them in production, with that reason recorded.

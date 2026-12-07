@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add event collection containing personal identifiers.",
+      "prompt": "add product analytics events that include the user's email address and the full page URL.",
       "expected": "select",
-      "reason": "Bound personal data processing through purpose, minimization, access, retention, and rights."
+      "reason": "A new flow sends identifiers to a third party, through event properties and URLs; it needs a purpose, minimization, consent gating and a check of the captured payloads."
     },
     {
       "id": "irrelevant",
-      "prompt": "optimize computation on synthetic data without a new personal-data flow.",
+      "prompt": "speed up an image-resize job that processes only bundled synthetic images and stores nothing about people.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No information about a person is collected, inferred, shared or kept, so there is no flow to bound."
     },
     {
       "id": "existing",
-      "prompt": "add event collection containing personal identifiers. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "add a 'delete my account' button. The project already has a data map, a retention job and an erasure routine that support uses.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Call the existing erasure routine from the new entry point, check the data map for copies the routine does not reach yet, and extend it only for those."
     },
     {
       "id": "insufficient",
-      "prompt": "The primary row is deleted, but a copy containing personal data remains accessible in logs.",
+      "prompt": "the account's primary row is deleted, but the person's email address remains searchable in application logs.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Deletion works only when it reaches every copy; the surviving log copy means the deletion criterion fails."
     }
   ]
 }

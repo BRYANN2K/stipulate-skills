@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "analytics-experimentation",
-  "description": "Connect a hypothesis, instrumentation, and analysis method to a measurable decision.",
+  "description": "Define and instrument how a change will show it worked: success metrics, guardrails, events, dashboards and A/B tests when traffic allows.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

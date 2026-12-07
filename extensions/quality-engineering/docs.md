@@ -1,9 +1,8 @@
 # quality-engineering — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For developers and QA: risk/criterion/test matrix, fixtures, commands, results, limits, defects, and maintenance.
-
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+- **Developers:** how to run each test size locally and in CI, where fixtures, builders and fakes live, which seams exist and how to inject a double through them, and how to write a characterization test before touching inherited code.
+- **Reviewers:** a short risk-to-test map: each criterion, its oracle, the tests that cover it, and what was not tested and why.
+- **Whoever maintains the suite:** the flaky-test list with owner, cause if known and deadline; the quarantine practice; the contract tests to refresh when a provider changes its API.
+- **Future maintainers:** a decision record when the team chooses a test strategy with lasting cost, such as contract tests in place of a shared staging environment, or accepts a known untested risk.

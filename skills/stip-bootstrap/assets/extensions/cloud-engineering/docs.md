@@ -1,9 +1,9 @@
 # cloud-engineering — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For operators and cost owners: architecture, ownership, regions, access, quotas, budget, alerts, restoration, and retirement.
-
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+- **Operators:** an architecture diagram that matches the observed inventory, and short procedures with exact commands: how to restore (expected duration and the query that proves it worked), how to rotate a secret, how to rebuild an environment from code, how to tear one down.
+- **The cost owner:** what the system costs at the expected load, the budget, where alerts go, what scales automatically and what caps it.
+- **Developers:** how to get non-production access, which configuration and secrets exist (names and stores; the values stay in the store), and how environments differ.
+- **The ship step:** the target environment, the resources it needs, and the human-only steps (account, billing, domain, DNS, OAuth registrations) with how to verify each one.
+- **Future maintainers:** a decision record for each one-way door, such as provider, region, data location, a managed service choice, or the RTO and RPO, with the cost of reversing it.

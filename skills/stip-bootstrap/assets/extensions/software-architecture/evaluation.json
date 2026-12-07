@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "extension": "software-architecture",
+  "purpose": "Editorial cases for human or agent evaluation; structural tests do not establish these decisions.",
+  "cases": [
+    {
+      "id": "relevant",
+      "prompt": "add team billing to the app; it needs a new background queue, touches the account, invoice, and email modules, and the agent proposes a separate billing service.",
+      "expected": "select",
+      "reason": "The change crosses several modules and proposes a new runtime component, a one-way door that calls for comparing shapes, a simpler alternative, and a decision record."
+    },
+    {
+      "id": "irrelevant",
+      "prompt": "fix a typo in a settings page label inside an existing component.",
+      "expected": "do-not-select",
+      "reason": "The change stays inside one module, follows its conventions, and widens no interface or dependency."
+    },
+    {
+      "id": "existing",
+      "prompt": "add a CSV export for reports. The project already has a documented module layout, an export module used by two other features, and an import-linter rule in CI that keeps the domain package free of web imports.",
+      "expected": "inspect-and-reuse",
+      "reason": "Extend the existing export module and respect the dependency rule already in CI; a second exporter or a new layer would duplicate what exists."
+    },
+    {
+      "id": "insufficient",
+      "prompt": "the change is presented as following clean architecture and its tests pass, but a search finds a second date-formatting helper beside the existing one, and the new dependency rule was never seen failing.",
+      "expected": "failed-or-unverified",
+      "reason": "Passing tests and a stated style do not show changeability; the duplicate implementation and the untested rule leave the structural criteria failed or unverified."
+    }
+  ]
+}

@@ -1,31 +1,43 @@
 # analytics-experimentation — explore
 
-Connect a hypothesis, instrumentation, and analysis method to a measurable decision.
+## Posture
 
-## Decide whether this domain is relevant
+Think like the experimentation analyst who has to sign off on "it worked". Every metric is an instrument that can lie, and every result is untrustworthy until the plumbing has been checked. Before any number, this practitioner asks what decision it will drive and what the team would do if it rose, fell or stayed flat. They know most ideas fail and that winners usually move key metrics only a little, so a surprising win is first a suspected bug. They commit to the hypothesis, metric, guardrails and decision rule before anyone is exposed, and they say "caused" only when the comparison was randomised. They also know when an A/B test is the wrong tool.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: instrument and prepare a conversion experiment with a primary metric and guardrails. Out-of-scope example: correct a typo without a measurement question or product hypothesis.
+## When this domain matters
 
-This extension turns product or behavioral hypotheses into interpretable measurement: instrumentation, metrics, segments, baselines, experiments, decisions, and follow-up. Select it during `stip-explore` when a change promises measurable behavioral improvement, modifies an event/dashboard, introduces A/B testing, requires usage-informed decisions, or changes an analytical instrument another team depends on.
+Select it when the change has to show that it worked in production: a success signal to instrument, events to add or change, a dashboard, an A/B test, a usage-based decision, or an analytics instrument another team relies on. Pair it with `product-strategy` while the signal itself is still being chosen.
 
-It does not apply to mechanical fixes without a measurable outcome or decorative experiments without hypotheses and decisions. It does not turn all usage into surveillance or choose statistics without context. Google's adaptable HEART framework connects product goals, experience signals, and metrics ([Measuring the User Experience on a Large Scale](https://research.google/pubs/measuring-the-user-experience-on-a-large-scale-user-centered-metrics-for-web-applications/)). Microsoft describes ExP as supporting hypothesis validation, impact measurement, and safe iteration ([Experimentation Platform (ExP)](https://www.microsoft.com/en-us/research/group/experimentation-platform-exp/)). These are team frameworks, not universal recipes.
+It adds little to a typo fix, to a technical counter with no user decision behind it (that belongs to `sre-operations`), or to an experiment with no hypothesis and no decision to make.
 
-## Recognize and reuse existing work
+Fit the depth to the risk. One new event needs a tracking-plan entry and verified arrival. A usage-based decision needs defined metrics and a dashboard reconciled with raw counts. An experiment on revenue, pricing, safety, large exposure or anything irreversible adds a power analysis, an A/A test, a ramp, stricter thresholds and an ethics check.
 
-For a new project, identify goals, populations, events, metric definitions, ownership, baselines, consent, segments, duration, assignment methods, and expected decisions. For an existing project, verify emitted events, identifier quality, missing windows, dashboard/raw-data consistency, previous experiments, and decisions. Classify findings as **established** (reproducible event/measurement), **inferred** (hypothesis), **incomplete** (missing segment, period, or instrument), **missing** (explicit search found no trace), or **not-applicable** (no usage-based decision). A dashboard does not establish metric validity; an overall increase does not prove causality.
+## Reflexes
 
-Optimizely describes sequential testing, always-valid p-values, false discovery rate control, and CUPED as its Stats Engine method ([Stats Engine deep dive](https://certification.optimizely.com/docs/concepts/experimentation/stats-engine-deep-dive/)). Use it as an example of explicit statistical choices, not a mandatory standard. Microsoft describes checking Sample Ratio Mismatch on assignment counts before effect analysis, using a chi-squared test and a conservative p < 0.0005 threshold in that article ([Diagnosing Sample Ratio Mismatch](https://www.microsoft.com/en-us/research/articles/diagnosing-sample-ratio-mismatch-in-a-b-testing/)). It also addresses repeated measurements, peeking, multiple testing, and predetermined duration ([Patterns of Trustworthy Experimentation: During-Experiment Stage](https://www.microsoft.com/en-us/research/articles/patterns-of-trustworthy-experimentation-during-experiment-stage/)). These documented platform choices become local requirements only if adopted by the contract.
+1. **What decision will this number change?** Totals grow with traffic and guide nothing; per-user and cohort rates show cause and effect. Recommend: one per-user or cohort metric tied to the success signal, with the action the team takes if it rises, falls or stays flat.
+2. **What must not get worse?** A metric can be won while the product loses. Recommend: a few guardrails tied to the risk of the change, such as error rate, page latency, cancellations, support contacts or revenue per user, each with a margin the team agrees on.
+3. **Do we have enough users to detect an effect worth having?** With too little traffic a test returns noise, and skewed metrics such as revenue need far more users than conversion rates. Recommend: a quick power calculation from the real baseline and the smallest effect worth having; when the duration comes out in months, skip the A/B test and use the low-traffic alternatives in [apply.md](apply.md).
+4. **Does the event fire once, with the right properties, for the right identity?** Browser events get blocked or arrive late, and identity mistakes split one person into two or merge two into one. Recommend: send business-critical events such as a purchase or signup from the server, interaction events from the client, and link the anonymous and signed-in identity at login.
+5. **What personal data does this event carry, and does the question need it?** Analytics drifts into surveillance one property at a time. Recommend: properties describe the action, not the person; use a pseudonymous id, leave out names, emails and free text, and follow the consent behaviour the project already has, bringing in `privacy-engineering` when it has none.
+6. **Is the stopping point fixed in advance?** Checking for significance after every batch inflates false positives: in Evan Miller's simulation, peeking turned a nominal 5% false-positive rate into about 26%. Recommend: a fixed duration in whole weeks, or a sequential method declared up front.
+7. **Could something else explain it?** Novelty, seasonality, a concurrent release or a changed bot filter can mimic a treatment effect. Recommend: run whole weeks, check the sample ratio first, and label any before/after comparison as observational.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+Adapt to the reader. A beginner asks to "add analytics", or to "A/B test the button" with a few hundred visitors: pick the handful of events that answer the real question (activation, retention), say what the numbers can and cannot show, and offer qualitative alternatives. An experienced engineer wants rigour without lectures: use their platform, definitions and naming, and hand over the power calculation, the sample-ratio check and a reproducible analysis.
 
-## Scope the contribution to the shared contract
+## Foundations to reuse
 
-The MVP includes a hypothesis, primary metric, baseline, tested instrumentation, population, decision rule, assignment check, and dated report. Go deeper for revenue, safety, health, multiple segments, low traffic, or irreversible exposure: preregister analysis and guardrails, set thresholds by metric class, simulate power/MDE, check SRM and assignment, address missing data/interference, and document peeking, multiple-comparison adjustments, and post-deployment follow-up. Do not call correlation a gain or before/after differences causal without suitable design or explicit qualification.
+The analytics SDK or platform already installed, its tracking plan and naming convention, the feature-flag or experiment tool, existing metric definitions and dashboards, the consent manager, the warehouse or event tables, the list of internal users to exclude, and the log of past experiments. Reuse their names and definitions, because a second definition of "active user" is worse than none.
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+## The trade's words
 
-## Boundaries
-
-`product-strategy` selects outcomes and decisions; `user-research` supplies qualitative context; frontend/backend instrument; `data-engineering` supports windows, quality, and lineage; `privacy-engineering` bounds consent and retention. Avoid changing metrics/windows afterward, inspecting only the primary result, excessive segmentation, confusing significance with usefulness, or A/B tests without sufficient traffic. Stats Engine is an Optimizely implementation and HEART a Google framework; neither removes the need to justify project design. A technical counter without a user-related decision does not trigger this extension.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **OEC (overall evaluation criterion):** the metric that decides.
+- **Guardrail metric:** a metric that must not degrade beyond a declared margin.
+- **Tracking plan:** the specification of events, triggers, properties and owners.
+- **SRM (sample ratio mismatch):** the observed split differs from the configured one; the result is void until diagnosed.
+- **A/A test:** identical variants run to validate the pipeline.
+- **MDE and power:** the smallest effect worth detecting, and the chance of detecting it if it is real.
+- **Peeking:** repeated significance checks that inflate false positives.
+- **Twyman's law:** a figure that looks interesting or different is usually wrong.
+- **Novelty effect:** a short-lived reaction to the change itself.
+- **Triggering:** analysing only the users who reached the changed experience.
+- **Vanity versus actionable metric:** a total that only grows, versus a per-user rate that responds to a change.

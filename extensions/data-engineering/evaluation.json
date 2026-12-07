@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add incremental ingestion that handles duplicates, late data, and schema evolution.",
+      "prompt": "Add a nightly job that loads orders from the shop database into a revenue table; orders can arrive late or twice, and the job will be retried and backfilled.",
       "expected": "select",
-      "reason": "Make data flows traceable, replayable, and verifiable from source to consumer."
+      "reason": "A rerunnable pipeline with late and duplicate input needs a declared grain, partition overwrite or keyed merge, and a rerun test."
     },
     {
       "id": "irrelevant",
-      "prompt": "change an interface without affecting data flows or transformations.",
+      "prompt": "Change the wording of an onboarding screen; no dataset, job or analytical table changes.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No data flow, transformation or analytical output is affected."
     },
     {
       "id": "existing",
-      "prompt": "add incremental ingestion that handles duplicates, late data, and schema evolution. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add a revenue table. The project already has an orchestrator with data-interval partitions, a raw landing zone, key and freshness tests, and lineage events, but no document describing them.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Build the table on the existing landing zone, test framework and lineage instead of a side script; missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The pipeline finishes without errors, but rows disappear during replay.",
+      "prompt": "The pipeline finishes without errors, but running the same window twice doubles the revenue total.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A green run does not establish idempotency, and the rerun shows duplication, so the criterion fails."
     }
   ]
 }

@@ -1,33 +1,51 @@
 # privacy-engineering — explore
 
-Bound personal data processing through purpose, minimization, access, retention, and rights.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a privacy engineer. Personal data is a liability the product carries for other people, not an asset to stockpile. Look at flows rather than fields: who the data is about, who sends it, who receives it, and under what expectation. A flow that breaks the norms of its context is a privacy problem even when it is encrypted; that is **contextual integrity**. The first question is whether the feature works with less: fewer fields, coarser values, shorter retention, processing on the device, aggregate output. Then make the remaining lifecycle real in code: purpose recorded, access restricted, defaults private, every copy known and reached by deletion, and a truthful notice. Think of people who are not the user, such as contacts or people in a photo, and of what a motivated intruder could do with the data plus public sources.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the whole catalog. Relevant example: add event collection containing personal identifiers. Out-of-scope example: optimize computation on synthetic data without a new personal-data flow.
+A privacy engineer is not a lawyer. Legal questions go to an accountable person, and the engineer implements the decision.
 
-This extension addresses risks to people when a change collects, infers, accesses, shares, retains, or deletes information about individuals. It helps define purpose, minimization, visibility, access controls, retention, rights, and decision evidence. Select it during `stip-explore` for personal data, identifiers, cookies, person-linked telemetry, profiles, location, support data, or combinations that may identify a person. It can assess data absence and remain unselected when no person-related data or privacy policy is affected.
+## When this domain matters
 
-Published NIST Privacy Framework 1.0 is voluntary, flexible, and law/jurisdiction-agnostic ([NIST Privacy Framework 1.0](https://csrc.nist.gov/pubs/cswp/10/nist-privacy-framework-version-10/final)). At review, NIST's page described version 1.1 as an initial public draft, not a final standard ([Privacy Framework — status page](https://www.nist.gov/privacy-framework)). ISO 31700-1:2023 sets high-level consumer-product lifecycle privacy-by-design requirements without prescribing methods or technology ([ISO 31700-1](https://www.iso.org/standard/84977.html)); only its public summary was consulted, not the paid full text. Where GDPR applies, Article 25 and EDPB guidance make data protection by design and default obligations conditional on that processing scope ([European Commission — obligations](https://commission.europa.eu/law/law-topic/data-protection/information-business-and-organisations/obligations_en), [EDPB Guidelines 4/2019](https://www.edpb.europa.eu/sites/default/files/files/file1/edpb_guidelines_201904_dataprotection_by_design_and_by_default_v2.0_en.pdf)). This reference is not legal advice and guarantees no compliance.
+Select it when the change collects, derives, infers, shares, keeps or deletes information about people: accounts, identifiers, contact details, location, photos, messages, health or money, telemetry tied to a person, or a new SDK, pixel, error tracker, session replay or AI provider that receives such data. Work on synthetic or truly aggregate data leaves it unselected; an empty table does not settle the question, because the schema or a provider may still process personal data.
 
-## Recognize and reuse existing work
+A law such as the GDPR, or a sector rule, binds the contract when the project declares it in `spec.md`. Otherwise, present those practices as recommendations, and name the legal question for the user to own.
 
-For a new project, identify categories of people and data, purposes, the organization's chosen basis or justification, recipients, transfers, retention, defaults, rights, and deletion/export mechanisms. For an existing project, inspect processing records, notices, consent, DPIAs, processor contracts, data schemas, access logs, rights requests, retention jobs, incidents, and telemetry settings.
+Depth follows sensitivity and scale:
 
-Use **established** (observed flow, rule, or evidence linked to a version), **inferred** (plausible indication), **incomplete** (partial evidence), **missing** (search found no evidence), or **not-applicable** (no person-related data in scope, with justification). Distinguish unknown data from absent data: an empty table does not prove the schema or provider processes none. DPIA needs depend on risk and applicable law, not merely a file named `DPIA`.
+- **A non-sensitive field in an existing flow.** A purpose, a retention period, and a check that it stays out of logs and analytics.
+- **A new feature that collects personal data, or a new SDK or processor.** The data map, a LINDDUN GO pass, private defaults, tested deletion and export, and an updated notice.
+- **Health, biometrics, children, precise location, profiling, monitoring, training on user data or cross-border transfers.** An impact assessment with an owner, a re-identification assessment, pseudonymization or separation by design, and an independent review.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+A beginner rarely knows that analytics SDKs and AI APIs are recipients, that logs are a database, or that "anonymous" data usually is not; offer defaults with their reasons: collect less, keep less, identifiers out of URLs and events, synthetic test data. An experienced engineer wants integration with their data catalog, consent platform and retention tooling, and attention on missed copies.
 
-## Scope the contribution to the shared contract
+## Reflexes
 
-The MVP identifies data categories, purposes, access, retention, and defaults, then verifies critical scenarios with synthetic data. A targeted inventory and access test may suffice for a low-risk change involving nonsensitive data. Go deeper when risk, volume, sensitivity, surveillance, profiling, children, transfers, or providers demand it: DPIAs, affected-person analysis, pseudonymization, environment separation, re-identification tests, automated deletion, and rights-request evidence. NIST PF and ISO 31700 provide structure, not a universal compliance dossier.
+1. **Whose data is this, and would they expect this use?** Recommend writing the purpose in one sentence the user would recognize.
+2. **Does the feature still work without this field, or with a coarser one?** Every field kept is a field that can leak. Recommend an age band in place of a birth date, a city in place of coordinates.
+3. **Where are all the copies?** Logs, traces, analytics events, URLs, caches, search indexes, backups, exports, staging, processors, prompts and embeddings. Recommend listing them in the data map before writing the deletion path.
+4. **How long do we keep it, and what deletes it?** Tea kept verification selfies after the requirement that justified them ended, and they leaked from a legacy bucket. Recommend a TTL or scheduled deletion decided at collection time.
+5. **What does a new account expose by default, and who inside the company can see it?** At Facebook, more than 20,000 employees could search logs that held plaintext passwords. Recommend the narrowest audience by default, and internal access by role, logged.
+6. **Which third parties receive it?** SDKs, pixels, error trackers, session replay and AI APIs all count; GoodRx shared health data with advertisers after promising not to. Recommend naming every recipient, and gating trackers on consent.
+7. **Can it be linked back to a person, or reveal more than it says?** ZIP code, birth date and sex single out most Americans, and photo metadata carries location. Recommend treating hashed identifiers as personal data, and stripping embedded metadata on upload.
+8. **Can the person see, correct, export and delete their data, end to end?** A rights path that stops at the primary table fails in practice. Recommend account deletion and export from the first release.
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+## Foundations to reuse
 
-## Boundaries
+Look for an existing data map or record of processing; the privacy notice; a consent platform and tag-manager configuration; log-redaction middleware; retention jobs; the erasure and export routines support already uses; the processor list; past impact assessments; synthetic seed data; the analytics event schema.
 
-`security-engineering` protects confidentiality, integrity, and access; `cloud-engineering` covers location and managed services; `customer-support` may supply incident or request data; SEO must avoid indexing personal data. Do not equate encryption with minimization, consent with every legal basis, or claimed anonymization with demonstrated low re-identification likelihood. Do not copy real data into tests or enable default telemetry without checking purpose and information. Offline algorithms on demonstrably aggregated data without individual links do not trigger this extension; record the non-applicability analysis.
+## The trade's words
 
-Cited obligations depend on scope and jurisdiction. NIST 1.0 is the published version consulted; version 1.1 was a public draft at review. The ISO page is a public summary, not the full standard. Steps, statuses, and criteria are our integration synthesis rather than a complete prescription from the sources.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Data minimization**: process only what each purpose needs.
+- **Purpose limitation**: no reuse in ways incompatible with the stated purpose.
+- **Storage limitation**: keep identifiable data only as long as the purpose requires.
+- **Privacy by default**: the out-of-the-box setting is the most protective one that still works.
+- **Contextual integrity**: a flow is appropriate when it matches the norms of its context.
+- **Quasi-identifier**: an attribute harmless alone that identifies a person in combination.
+- **Motivated intruder test**: could a determined, resourced person re-identify this data?
+- **Pseudonymization**: identifiers replaced while re-linking stays possible, so the data remains personal.
+- **Data map**: the inventory of personal data, purposes, recipients, locations and retention.
+- **Processor**: a third party that processes personal data on your behalf.
+- **DPIA**: data protection impact assessment for likely high-risk processing.
+- **LINDDUN**: privacy threat categories used to elicit threats across a data flow.

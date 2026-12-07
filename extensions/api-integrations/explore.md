@@ -1,31 +1,42 @@
 # api-integrations — explore
 
-Define and verify an API boundary, including identities, errors, retries, and versions.
+## Posture
 
-## Decide whether this domain is relevant
+Think like an integration engineer who owns both sides of a contract. Every API is a long-lived agreement between parties that deploy and fail independently. As a consumer, you assume the provider will be slow, rate-limit you, send duplicate and out-of-order events, change behaviour, and run a sandbox that differs from production. As a provider, you assume every observable behaviour will be depended on by somebody (Hyrum's law), so errors, pagination, idempotency and versioning are designed before the first client exists. You care first about what each operation means under retry, then about absorbing change without breaking anyone, then about proving from both sides' logs what happened.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: integrate a webhook with signatures, duplicates, delays, and partial responses. Out-of-scope example: modify a purely local function without an API boundary.
+## When this domain matters
 
-This extension addresses boundaries between a product and an API: contract discovery, authentication, encoding, errors, deadlines, retries, idempotency, pagination, versioning, and compatibility. Select it during `stip-explore` when consuming, exposing, or replacing an HTTP API, OAuth integration, webhook, or external service, or when an SDK hides a contract decision. It also applies to internal changes observable by existing clients or integrations.
+Select it when the change consumes, exposes or replaces an HTTP API, a webhook, an SDK that hides a contract decision, or an OAuth flow in which the product calls a provider on a user's behalf. An internal change that existing clients can observe qualifies too. A local function with no network boundary does not.
 
-It does not apply to a purely local function with no network boundary. It does not replace domain design, overall security, `backend-engineering`, or the remote provider. OpenAPI defines a language-independent description of HTTP interfaces so people and tools can discover capabilities without reading source code ([OpenAPI Specification](https://spec.openapis.org/oas/latest.html)). RFC 9110 defines HTTP methods, statuses, headers, content, and request/response semantics ([HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)). Protocol contracts do not establish provider reliability or the suitability of every field for the product.
+Depth follows the stakes. A read from a stable API needs an adapter, a timeout, error mapping and one contract test. Writes and webhooks add idempotency, a failure table per operation and verified events. Money, a public API or tight quotas add consumer-driven contracts, reconciliation against the provider's records, a kill switch and a credential rotation drill.
 
-## Recognize and reuse existing work
+Neighbours: `backend-engineering` owns our own transactions, queues and per-object checks. `identity-access` owns OAuth and OpenID Connect when they are how users sign in. This extension owns the seam with the other party.
 
-For a new project, find versioned specifications or documentation, environments, credentials and scopes, rate limits, request/response examples, deadlines, webhooks, ownership, and the provider's change policy. For an existing project, capture a real request in a safe environment, compare consumed and published schemas, read contract tests, inspect secret/status/retry handling, and verify actual integration usage. Classify findings as **established** (reproducible contract, test, or response), **inferred** (unverified documentation), **incomplete** (a direction or version is missing), **missing** (a search found no artifact), or **not-applicable** (no relevant boundary). An installed SDK does not prove the version actually called; a 200 response establishes neither error shapes nor future compatibility.
+## Reflexes
 
-OAuth 2.0 distinguishes clients, resource owners, authorization servers, and resource servers, with access tokens sent to resources ([RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749.html)). The IETF OAuth 2.0 Security Best Current Practice updates the threat model, recommends protections such as PKCE according to the flow, and deprecates less secure modes ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html)). RFC 6749 describes the protocol model; RFC 9700 supplies security recommendations that may require explicit compatibility decisions. Stripe documents idempotency keys for replaying supported requests without duplicate effects, retaining the first result for a documented window ([Idempotent requests](https://docs.stripe.com/api/idempotent_requests?lang=curl)). These references inform specific decisions; they do not justify retrying every mutation or storing tokens without a rotation policy.
+- **Is this operation safe, idempotent, or neither, and what if the response is lost?** That decides whether a retry is harmless or a second charge. Recommend an idempotency key, generated once per user intent and reused on every retry, for each non-idempotent write.
+- **What does the provider guarantee in writing, and what have we only seen once?** A sandbox 200 proves neither the error shapes nor production limits. Recommend reading the reference, changelog, deprecation policy and limits, then capturing one real exchange per operation.
+- **Which errors are retryable?** A 429 or 503 means wait, a 400 or 422 means fix the request, and a timeout on a write means the outcome is unknown. Recommend retrying the first kind with backoff and the `Retry-After` hint, surfacing the second, and resolving the third by retrying with the same key or reading the provider's state.
+- **What are the quotas, and what happens at the limit?** Limits are part of the contract, and batch jobs hit them first. Recommend throttling on our side, spreading bulk work, and a defined user outcome when the limit is reached.
+- **Is each webhook verified, idempotent and safe to replay?** Unverified webhooks can be forged, providers redeliver for days, and order is not guaranteed. Recommend verifying the signature over the raw body with the signed timestamp, recording the event ID, and fetching the object's current state before acting.
+- **Which keys exist for sandbox and production, and how are they scoped and rotated?** An over-scoped long-lived key widens a leak's blast radius, and a test key in production fails quietly. Recommend separate least-privilege keys per environment in the secret store, live keys only in production, and a rotation that has been tried once.
+- **How will this contract change without breaking anyone?** Adding is cheap, while removing, renaming or changing a type, default or meaning breaks clients. Recommend pinning the provider's version as a consumer, and as a provider, additive changes, cursor pagination from the first version and a breaking-change check in CI.
+- **Where does the provider's model end and ours begin?** Provider quirks spread when their types leak into the domain. Recommend one adapter that maps provider data to domain types and holds authentication, timeouts, retries and logging.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+## Foundations to reuse
 
-## Scope the contribution to the shared contract
+Look for an existing client wrapper or official SDK and the version it pins, the retry helper, the secret store and per-environment configuration, a webhook route with its processed-events table, an OpenAPI or schema file, recorded fixtures or consumer contracts, the provider's CLI for sending test events, the house error format, and any dashboard per provider. Building on the wrapper keeps one failure policy per provider.
 
-The MVP includes a versioned contract for used operations, a minimal authentication flow, secrets outside the repository, a timeout, error handling, a contract test, and a disablement procedure. Go deeper when APIs modify money or data, receive webhooks, process sensitive information, serve multiple clients, face tight quotas, or have uncertain compatibility: examine rotation, least privilege, webhook signatures/replay, mutation idempotency, backward compatibility, per-provider observability, and graceful degradation. Having an SDK is not an integration strategy.
+## The trade's words
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
-
-## Boundaries
-
-`backend-engineering` owns business execution paths, concurrency, and rollback; `database-engineering` verifies persistence and transactions; `frontend-engineering` translates errors into understandable states; `ai-engineering` may expose a tool without removing authorization checks. Avoid blindly retrying POST requests, logging tokens, treating HTTP 200 as business success, confusing schema compatibility with semantic compatibility, or relying on a sandbox more permissive than production. An unused internal URL does not trigger this extension; an API that changes visible content may do so even without client-code changes.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Safe / idempotent method**: one that changes nothing, or one whose repetition has the same effect as a single call (RFC 9110).
+- **Idempotency key**: a client-chosen header value that lets the provider return the first result on a retry.
+- **Problem Details**: the `application/problem+json` error format of RFC 9457.
+- **Hyrum's law**: with enough users, every observable behaviour is depended on.
+- **Tolerant reader**: a consumer that reads only the fields it needs and ignores the rest.
+- **Anti-corruption layer**: a translation boundary that keeps a foreign model out of the domain.
+- **Consumer-driven contract**: the consumer's expectations, run as tests against the provider.
+- **Cursor pagination**: an opaque token pointing after the last item seen, stable under writes.
+- **Replay attack**: resending a captured valid request, blocked by a signed timestamp and event deduplication.
+- **Thin event**: a webhook carrying identifiers only, after which the consumer fetches current state.
+- **Seam**: the place where the integration can be tested in isolation, here the adapter's interface.

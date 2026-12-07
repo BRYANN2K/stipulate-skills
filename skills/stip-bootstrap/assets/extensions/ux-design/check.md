@@ -1,20 +1,39 @@
 # ux-design — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Start with the main task on the running build, not with screenshots. Can someone find each action, understand each response and recover from the likeliest mistake? Acceptable work completes the happy path. Good work keeps every state truthful, lets the person back out at any step without losing work, and feels responsive because feedback arrives before the person wonders.
 
-- An observational study with a person from the target segment executes the main scenario and separately records context, interventions, observed success/failure, and blockers. The study documents behavior without turning failure into success.
-- In usability validation, a person from the target segment reaches the defined outcome without designer intervention; failure remains failed or unverified and does not satisfy the criterion even with a documented workaround.
-- The prototype or product exposes relevant loading, empty, error, success, and backtracking states and supports recovery.
-- Interaction decisions link to observations or constraints; post-apply checking replays the main scenario in declared contexts with dated observations and verifiable results.
+## Observations that count as evidence
 
-Candidate IDs belong to this reference. During `stip-validate`, explicitly map selected candidates to unique `AC-n` IDs in `spec.md`; the engine does not do this automatically. A criterion without an executed journey remains unverified.
+Label each observation with its kind, version, surface and date, and report each kind as itself:
 
-## Reconcile evidence
+- **Agent expert review.** A cognitive walkthrough recording the answer to each question at each step, and a heuristic pass listing location, heuristic, severity and status for each finding.
+- **State replay.** Each state in the inventory reached in the build (by fixture, mocked failure or throttled network) and captured.
+- **Automated checks.** Transition tests at the state seam, failure and cancel included; end-to-end runs of the main task.
+- **Owner review.** A think-aloud on a recorded version, counted as one participant.
+- **Participant session.** Run through `user-research` when the contract calls for it.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+A default-state screenshot, a prototype file nobody ran, a rationale without a rendered location, and an owner's approval of a description show intent, not a usable flow.
 
-Counterexample to report: **The prototype exists and testing recorded abandonment; this does not satisfy the task-success criterion.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+## The failure path to exercise
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+Interaction design breaks on the unhappy path. Force a failure mid-task: cut the network, return a server error, time out a request, submit invalid input, go back halfway, act during an animation. Watch whether the person learns what happened, keeps their input, and can retry or leave. An abandonment recorded in a session is a failure observation and does not satisfy a task-success criterion.
+
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`:
+
+- A cognitive walkthrough of the main task answers yes to each question at every step, with the reasoning recorded.
+- Every state in the inventory is reachable in the build and says what happened and what to do next.
+- Actions acknowledge immediately; noticeable waits show progress; long waits show progress and a way to cancel.
+- Destructive actions are undoable for a stated period, or confirmed by a dialog naming object and consequence with outcome-labelled buttons.
+- The person can go back or cancel at every step without losing entered data.
+- Motion leaves input free and can be interrupted.
+- Heuristic findings carry location, heuristic, severity and status, and no major finding stays open on the main task.
+- Interaction follows host conventions, or each deviation is recorded with its reason.
+- For flows the contract marks as risky, representative participants complete the main task without help.
+
+## Limits
+
+An agent can walk through, inspect and replay states; it cannot observe real people. One evaluator also misses problems that several would catch, so an agent's heuristic pass counts as a single rater. Criteria that need participants (task success with the target segment, comprehension, satisfaction) stay `unverified` with that reason until a session runs. Owner review is evidence about one person on one version, not a usability study.

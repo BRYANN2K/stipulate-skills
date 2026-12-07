@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add a cancellation journey with confirmation, in-progress state, and error recovery.",
+      "prompt": "Add a cancellation journey with confirmation, an in-progress state and error recovery.",
       "expected": "select",
-      "reason": "Design journeys, interactions, states, and recovery for a user task."
+      "reason": "The change alters a task, its states, feedback and recovery."
     },
     {
       "id": "irrelevant",
-      "prompt": "migrate a cloud resource without changing user interactions or tasks.",
+      "prompt": "Migrate a cloud resource without changing any user interaction or task.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "Nothing a person does or perceives changes."
     },
     {
       "id": "existing",
-      "prompt": "add a cancellation journey with confirmation, in-progress state, and error recovery. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add a cancellation journey with confirmation, an in-progress state and error recovery. The project already uses undo and inline error patterns in other flows, but has no interaction documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the project's existing interaction patterns and address only the gaps; missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The prototype exists and testing recorded abandonment; this does not satisfy the task-success criterion.",
+      "prompt": "The contract requires representative users to complete the new checkout without help. The agent's cognitive walkthrough and heuristic pass found no major issue, but no participant session ran.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Agent expert review is its own evidence kind; a criterion that needs participants stays unverified until a session runs."
     }
   ]
 }

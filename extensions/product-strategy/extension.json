@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "product-strategy",
-  "description": "Connect the problem, audience, value, alternatives, and tradeoffs to a product decision.",
+  "description": "Frame a change that commits product direction as a bet: the job, who it serves first, the evidence, what to cut and how to tell it paid off.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

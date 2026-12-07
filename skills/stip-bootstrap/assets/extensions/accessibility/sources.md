@@ -1,12 +1,25 @@
 # accessibility — sources
 
-Editorial synthesis based on research reviewed on September 7, 2026. The phase procedures are our adaptation to the v1 contract, not certification by the cited organizations. Verify the version and applicability of evolving standards or documentation before deriving a current requirement.
+Accessed 2026-12-06. Primary sources unless marked secondary. W3C standards and laws keep their own scope; they bind a project only when its `spec.md` declares them.
 
-- [WCAG 2 Overview](https://www.w3.org/WAI/standards-guidelines/wcag/) — W3C WAI; POUR principles, testable criteria, conformance levels, and WCAG 2.2.
-- [Introduction — ARIA Authoring Practices Guide](https://www.w3.org/WAI/ARIA/apg/about/introduction/) — W3C WAI; informative APG role, patterns, and limits relative to normative standards.
-- [Developing a Keyboard Interface](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/) — W3C WAI; focus, Tab sequence, and ARIA widget keyboard support.
-- [Making your service accessible: an introduction](https://www.gov.uk/service-manual/helping-people-to-use-your-service/making-your-service-accessible-an-introduction) — GOV.UK Service Manual; early accessibility, team responsibility, disabled-user research, and discovery/alpha/beta stages.
-- [Getting an accessibility audit](https://www.gov.uk/service-manual/helping-people-to-use-your-service/getting-an-accessibility-audit) — GOV.UK Service Manual; audit samples, WCAG 2.2 AA, assistive-technology testing, and follow-up.
-- [Accessibility](https://designsystem.digital.gov/documentation/accessibility/) — U.S. Web Design System; POUR principles, ongoing adaptation, limits of universal-accessibility promises, and community feedback.
-
-All six pages were consulted on 2026-09-07. W3C standards and cited obligations retain their own scope; steps, `AC-A11Y-*` candidates, and evidence levels are our integration synthesis, not certification.
+- [What's new in WCAG 2.2](https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/) — W3C WAI, 2023. New criteria; 4.1.1 removed.
+- [WCAG 2.2 published as ISO/IEC 40500:2025](https://www.w3.org/WAI/news/2025-10-21/wcag22-iso) — W3C, 2025.
+- [WCAG 3 introduction](https://www.w3.org/WAI/WCAG3) — W3C WAI. Still a draft; not a basis for claims.
+- [Understanding Animation from Interactions](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html) — W3C.
+- [ARIA Authoring Practices: Read Me First](https://www.w3.org/WAI/ARIA/apg/practices/read-me-first/) — W3C APG. "No ARIA is better than bad ARIA"; a role is a promise.
+- [Using ARIA](https://www.w3.org/TR/using-aria/) — W3C, discontinued in favour of APG.
+- [The WebAIM Million](https://webaim.org/projects/million/) — WebAIM, 2026. The most common detectable failures; the ARIA correlation.
+- [Screen Reader User Survey #10](https://webaim.org/projects/screenreadersurvey10/) — WebAIM, 2024. Heading navigation.
+- [Easy Checks](https://www.w3.org/WAI/test-evaluate/preliminary/) and [Involving Users in Evaluating Web Accessibility](https://www.w3.org/WAI/test-evaluate/involving-users/) — W3C WAI.
+- [What we found when we tested tools on the world's least-accessible webpage](https://accessibility.blog.gov.uk/2017/02/24/what-we-found-when-we-tested-tools-on-the-worlds-least-accessible-webpage/) — Mehmet Duran, GDS, 2017.
+- [Automated testing study](https://www.deque.com/blog/automated-testing-study-identifies-57-percent-of-digital-accessibility-issues) — Deque, 2021. Secondary (vendor study).
+- [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility) — Apple Human Interface Guidelines. Text size, gestures, keyboard, Reduce Motion.
+- [Building a more accessible GitHub CLI](https://blog.github.com/engineering/user-experience/building-a-more-accessible-github-cli/) — GitHub, 2025. Terminal accessibility.
+- [Designing safer web animation for motion sensitivity](https://alistapart.com/article/designing-safer-web-animation-for-motion-sensitivity/) — Val Head. Vestibular triggers.
+- [Toggle buttons](https://inclusive-components.design/toggle-button/) and [Menus and menu buttons](https://inclusive-components.design/menus-menu-buttons/) — Heydon Pickering, Inclusive Components.
+- [Inclusive Design Principles](https://inclusivedesignprinciples.info/) — Swan, Pouncey, Pickering, Watson.
+- [forced-colors](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/forced-colors) — MDN.
+- [ARIA snapshots](https://playwright.dev/docs/aria-snapshots) — Playwright. Accessibility-tree snapshots in tests.
+- [European Accessibility Act, Directive (EU) 2019/882](https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng) — European Union. Scope, dates and the microenterprise exemption.
+- [FTC order against accessiBe](https://ftc.gov/news-events/news/press-releases/2025/04/ftc-approves-final-order-requiring-accessibe-pay-1-million) — US FTC, 2025. Penalty for overlay conformance claims.
+- [VPAT](https://www.itic.org/policy/accessibility/vpat) — ITI. The template behind accessibility conformance reports.

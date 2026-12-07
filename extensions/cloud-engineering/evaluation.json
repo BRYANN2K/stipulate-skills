@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "migrate a managed service and define its restoration, access, and budget.",
+      "prompt": "Put our app on a managed host with a Postgres database, a custom domain and backups, and make sure a runaway bill cannot happen overnight.",
       "expected": "select",
-      "reason": "Design reproducible cloud resources with access controls, recovery, health, and cost considerations."
+      "reason": "The change creates cloud resources that will hold real data: managed services, narrow identities, a tested restore, DNS and TLS, and a budget with a hard limit are this domain's craft."
     },
     {
       "id": "irrelevant",
-      "prompt": "modify a local application without affecting cloud services or topology.",
+      "prompt": "Refactor a pricing calculation in the application code; hosting, database and configuration stay unchanged.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No cloud resource, identity, environment or cost is affected."
     },
     {
       "id": "existing",
-      "prompt": "migrate a managed service and define its restoration, access, and budget. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add a Redis cache to a project whose infrastructure is already defined in Terraform modules, tagged by owner and split into staging and production.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Extend the existing modules, state and tags so both environments gain the cache the same way; a parallel setup would create drift."
     },
     {
       "id": "insufficient",
-      "prompt": "The IaC plan passes, but no restore is tested although the contract requires an RTO/RPO.",
+      "prompt": "The Terraform plan applies cleanly and backups are enabled, but no restore was ever performed although the contract states an RTO of four hours.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Enabled backups do not show recovery; only a timed restore can be compared with the declared RTO and RPO."
     }
   ]
 }

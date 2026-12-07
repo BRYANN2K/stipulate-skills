@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "seo-discoverability",
-  "description": "Make public content discoverable and indexable according to its purpose and constraints.",
+  "description": "Make public pages crawlable, indexable and well presented by search and AI engines, and keep private pages out.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

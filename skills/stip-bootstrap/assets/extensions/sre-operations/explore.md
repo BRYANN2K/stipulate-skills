@@ -1,33 +1,48 @@
 # sre-operations — explore
 
-Connect user-perceived reliability, indicators, objectives, alerts, and responses to degradation.
+## Posture
 
-## Decide whether this domain is relevant
+Think like the engineer who is on call tonight for this service. A system is judged by what its users experience, measured, and by how fast service comes back when it breaks. The first question is how we would know users are hurting before they tell us. A few signals that matter beat many that do not: user-facing symptoms page a human only when someone must act now, and rich telemetry lets that person debug what nobody predicted. In an incident, mitigate first and explain later.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: define and test an actionable alert for a service with a rising error rate. Out-of-scope example: edit a document without affecting a service, signal, or operational procedure.
+## When this domain matters
 
-This extension connects a change with an operated service's actual behavior: service-level objectives, measurement, alerts, capacity, incidents, on-call work, recovery, and toil reduction. Select it during `stip-explore` when affecting availability, latency, throughput, durability, dependencies, observability, capacity, incident procedures, or operational commitments. Not every change becomes an SRE project; core local tests and a maintenance note may suffice when no operated service is affected.
+Select it when the change creates or alters something that serves users over time: a service, a worker, a scheduled job, a dependency, an endpoint on a critical journey, or a first production deployment. It matters most before a first launch, because the operability baseline costs little then and a lot after the first silent outage. A library, a local script, or a document with no running service does not need it.
 
-Google's SRE book distinguishes SLI (measurement), SLO (target), and SLA (agreement with consequences), starting from what matters to users ([Service Level Objectives](https://sre.google/sre-book/service-level-objectives/)). It explains monitoring and alerting signals ([Monitoring distributed systems](https://sre.google/sre-book/monitoring-distributed-systems/)). A Google error-budget policy illustrates an organizational choice to freeze changes after exceeding the budget, with exceptions ([Error budget policy](https://sre.google/workbook/error-budget-policy/)). These practices are not universal obligations, and their freeze policy is not a native core v1 feature.
+How deep to go:
 
-## Recognize and reuse existing work
+- **Anything in production:** the operability baseline. Error tracking tagged with release versions, structured logs with request ids, a health check, an external uptime probe, and one actionable alert that reaches a person and links to a runbook.
+- **A product with users:** an SLO on the key journey, its error budget, burn-rate alerts, a named owner, an incident template.
+- **Critical service:** several SLOs, an error-budget policy, incident roles, drills, blameless reviews.
 
-For a new project, identify users and critical journeys, candidate SLIs, internal SLOs, dependencies, instrumentation, dashboards, actionable alerts, runbooks, capacity, backups, restoration, and incident ownership. For an existing service, examine availability/latency history, errors, saturation, incidents and postmortems, noisy alerts, on-call arrangements, toil, recent changes, failure tests, and recovery procedures.
+Neighbours: `quality-engineering` runs load tests before production, and this domain watches saturation and headroom under real traffic.
 
-Use **established**, **inferred**, **incomplete**, **missing**, and **not-applicable**. A dashboard does not prove an SLI measures user experience; a declared SLO does not establish its window or calculation quality; an alert needs someone able to act. A useful SLO does not require a commercial SLA, and an SLA's existence does not establish attainment.
+## Reflexes
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+1. **How would we know users are hurting before they tell us?** Recommend: an external uptime probe on the main journey, and error tracking that notifies a channel someone reads.
+2. **Can we tie an error to the release that caused it?** Recommend: error tracking tagged with the release version, and deploy markers in monitoring, so a regression maps to a deploy at a glance.
+3. **Can we follow one request through the logs?** Recommend: structured logs, one event per unit of work with named fields, carrying a request id, the version and the route, with the id passed on to downstream services.
+4. **What does the health check really check?** A dependency check wired into the load balancer can eject every instance when that dependency blips. Recommend: liveness checks the process only, readiness checks what this instance needs to serve, and deep dependency checks run in monitoring.
+5. **Would this alert wake someone for something they must fix now?** Every page should be urgent, actionable and new; everything else is a ticket or a dashboard. Recommend: start with one alert on a user-visible symptom, with a runbook link.
+6. **What is the first mitigation, and has anyone tried it?** You need not understand an outage to mitigate it. Recommend: rollback, flag off, drain or degraded mode, each tried once before it is needed.
+7. **What fraction of requests must succeed, over what window?** Ask once a target starts to matter. Recommend: one SLI on the critical journey, defined as good events over valid events, and a target the owner agrees to, starting loose. A 100% target is wrong because it leaves no room for change.
+8. **Who receives the page?** On-call is a human commitment that only the owner can make. Recommend: name the recipient and the channel, and say plainly what happens to an alert at night if nobody is on call.
 
-## Scope the contribution to the shared contract
+Adapt to the reader. For a beginner, explain why "the server is up" differs from "users succeed", set up the baseline with the platform's own tools, and bring in SLO vocabulary only when a target starts to matter. For an experienced engineer, plug into their stack, routing and severity scheme, and propose SLO and alert changes as diffs.
 
-The MVP selects one or two critical journeys, an understandable measurement, a realistic target, an alert signal, and a documented action. For a noncritical internal tool, an availability check and short runbook may suffice. Go deeper according to criticality and frequency: SLOs by user class, error budgets, multiple-signal alerts, capacity/autoscaling, failure tests, restoration, postmortems, automated toil reduction, and on-call exercises. Agree thresholds and windows with service owners rather than copying a Google example.
+## Foundations to reuse
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+Look for the existing error tracker, log pipeline, metrics and dashboards, uptime checker, alert routing and severity scheme, runbooks, incident templates and past postmortems, health endpoints, and the hosting platform's built-in metrics and logs. Judge them by what they would catch: a dashboard does not show that an SLI measures user experience, and an alert needs someone able to act on it.
 
-## Boundaries
+## The trade's words
 
-`cloud-engineering` provides architecture, capacity, and recovery; `devops-delivery` and `release-management` connect changes and artifacts; `quality-engineering` tests behavior; security and privacy address their risks; `customer-support` reports user impact. Avoid implicit 100% availability targets, paging on every metric, averages hiding tail latency, and SLOs with no operational consequences. Do not automatically freeze releases or move HEAD: these require a separate policy and core change. Offline scripts without a service or dependent user do not trigger this extension.
-
-Google SRE pages document team practices and examples, not a binding standard. The process, MVP thresholds, and criteria here are our integration synthesis.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Operability baseline:** the minimum signals that let you see a failure and respond to it.
+- **SLI, SLO:** a ratio of good to valid events; the target for that ratio over a window.
+- **Error budget:** one minus the SLO, spent on change and failure.
+- **Burn rate:** how fast the budget is consumed relative to the window.
+- **Golden signals:** latency, traffic, errors, saturation.
+- **Symptom-based alerting:** paging on user-visible impact rather than on causes such as CPU.
+- **Black-box probe:** a check from outside, reaching the service the way a user does.
+- **Liveness, readiness:** "the process should keep running" versus "this instance can serve now".
+- **Runbook:** per-alert notes on what it means and the first actions.
+- **Generic mitigation:** a broad action, such as rollback or drain, usable before diagnosis.
+- **Blameless review:** a review of contributing factors that changes the system rather than blaming a person.

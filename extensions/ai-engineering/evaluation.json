@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add an assistant that extracts data and proposes a controlled tool call.",
+      "prompt": "Improve the help-centre search, a full-text index with no model, so that queries such as 'reset password' return the right article first.",
       "expected": "select",
-      "reason": "Scope and evaluate a model capability, including its tools, errors, costs, and human fallback."
+      "reason": "Ranking quality is judged with a judged query set and a ranking metric, whether retrieval is lexical or semantic."
     },
     {
       "id": "irrelevant",
-      "prompt": "add a deterministic rule without a model or probabilistic behavior.",
+      "prompt": "Add a filter by creation date to the orders list, sorted by date; no model and no relevance ranking.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "A fixed filter and sort involve no model output and no relevance to judge."
     },
     {
       "id": "existing",
-      "prompt": "add an assistant that extracts data and proposes a controlled tool call. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Make the support assistant cite its sources. The project already has a versioned graded set, a judged query set for its retrieval, and traces that record the model and prompt versions, but no document describing them.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Extend the existing sets and traces with grounding cases instead of starting a new harness; missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The dataset exists and evaluation runs, but the critical class misses its quality threshold.",
+      "prompt": "A prompt tweak fixes the answer the user reported, but the graded set was not rerun and no report records the prompt version.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "One fixed example does not show the rest of the set still passes, so the quality criterion stays unverified until the set is rerun against the recorded versions."
     }
   ]
 }

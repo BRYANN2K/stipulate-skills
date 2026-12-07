@@ -1,11 +1,11 @@
 # security-bughunting — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For maintainers and reviewers: the vulnerability classes checked, the controls added, the tests that demonstrate them, the evidence and its limits, and any residual risk with a dated follow-up.
+- **Maintainers and reviewers** need one short report per finding: title, steps, expected versus actual, impact, root cause, fix, the name of the regression test, and the variants searched. The test name lets them find the guard that keeps the class fixed.
+- **Anyone relying on the hunt** needs its scope: which routes, roles and classes were attacked, on which fixtures, and which were left out. Writing the scope down keeps a hunt from being read as a guarantee.
+- **Future hunters** need the root-cause patterns found, because each one is a seed for the next variant search. If a Semgrep or CodeQL rule now guards a pattern, name it.
+- **Outside researchers** report through the disclosure channel that `security-engineering` sets up. Treat each report as a seed for variant analysis, and retest after the fix.
+- **Users** need a release note that a security issue was fixed, with its practical effect, and without the steps that would let someone reproduce it on an unpatched install.
 
-Find and update documents these readers already use before creating new ones. Document the delivered behavior, the decisions that help a reader maintain the control, examples actually verified on an authorized fixture, and what remains simulated rather than observed. Link useful criteria and results without copying a research folder.
-
-Note the review scope: this was a hunt for weaknesses in the change on authorized code and systems, not a guarantee of absence of vulnerabilities and not a test of third-party systems. If the project runs the security role on a specific model, record it; the most capable model can be selected for that role in `.workflow/config.json` or the Settings tab, and this package pins no model.
-
-Verify changed examples and links, keep secrets and personal data out of the documentation, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. A residual risk or a future retest remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Keep the reproduction of an unfixed finding in a private place until the fix ships, because public documentation is read by attackers too.

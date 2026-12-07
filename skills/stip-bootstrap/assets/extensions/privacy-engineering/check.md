@@ -1,19 +1,38 @@
 # privacy-engineering — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Look first at the data map. Each element should have a purpose, its recipients, every storage location and a retention period, and the map should match what the code actually sends. Then test minimization: would removing each field break a named feature? Acceptable work handles the primary path. Good work knows its copies, reaches them all on deletion, starts with private defaults, and produces traffic that agrees with the notice.
 
-- The system collects and retains only fields necessary for the stated purpose; payload and storage tests confirm no unnecessary fields.
-- Initial settings do not expose data beyond intended purposes and recipients; the new-account scenario is verified.
-- An authorized user or operator can exercise the specified behavior—access, correction, or deletion—and independent verification confirms the effect on affected copies.
-- Logs, traces, exports, and test environments contain no unnecessary personal data; exceptions are justified and controlled.
-- Processing notices or documentation reflect actual flows, with identified owners, retention periods, and providers; a page's existence does not establish accuracy.
+## Observations that count as evidence
 
-## Reconcile evidence
+- Network traffic and analytics payloads captured during the critical scenarios and inspected for identifiers. Before consent, no request to a third party carries a tracking identifier.
+- A search of logs, traces and error reports for identifiers after running the scenarios with synthetic data.
+- A deletion run on a synthetic account, followed by a search of primary, derived and cached stores, and of processors where their API allows; the backup expiry schedule written down.
+- An export that returns the person's data in a machine-readable form.
+- A new account's settings read from the database or API, showing the narrowest audience.
+- An internal role without the purpose refused access.
+- An uploaded photo, downloaded again, carrying no location metadata.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+These do not count on their own: a privacy notice that exists, a consent banner that appears, a dataset labelled "anonymized", encryption at rest offered as proof of minimization, and an empty table offered as proof that no personal data is processed.
 
-Counterexample to report: **The primary row is deleted, but a copy containing personal data remains accessible in logs.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+## The failure path to exercise
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+This domain usually breaks when deletion stops at the primary row. Create a synthetic person, run them through every scenario in the change, delete them, then search the logs, analytics, search index, caches, exports, staging, vector store and processors for their identifiers. A copy that survives outside a documented backup window is a failure.
+
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`, with the placeholders filled from the change:
+
+- Every field collected by `<feature>` maps to a stated purpose in the data map, and removing it would break a named function.
+- A new account's `<visibility setting>` starts at the narrowest audience the contract names.
+- Logs, traces, analytics events, URLs and error reports from `<scenarios>` contain no `<identifiers>`, confirmed by inspecting captured output.
+- Before consent, client requests to third parties carry no tracking identifier, confirmed by network capture.
+- Deleting an account removes or irreversibly de-identifies the person's data in primary, derived and cached stores within the window the contract states; processors receive the instruction; backups expire on a documented schedule.
+- An export returns the person's data in a machine-readable format.
+- Uploaded media are stored without location metadata.
+- A dataset released as aggregate or anonymous survives a documented re-identification attempt.
+
+## Limits
+
+An agent alone cannot decide a lawful basis, the need for an impact assessment or a transfer mechanism; those are decisions for an accountable person, and the criterion stays `unverified` until one is recorded. Deletion inside a processor's systems is visible only through the instruction sent and the processor's confirmation. Backup expiry and rights-request deadlines need an observation period in operation. Whether real users find a use expected needs real participants, through `user-research`. Each stays `unverified` with its reason.

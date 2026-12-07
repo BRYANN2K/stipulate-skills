@@ -1,9 +1,11 @@
 # security-engineering — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For maintainers: selected threats, controls, evidence, residual risks, rotation/revocation, and incident response.
+- **Maintainers** need the threat model of the slice: the sketch, the ranked threats and the decision for each. Keep it next to the code it describes, so the next change updates it instead of starting over. List residual risks with their owner and review date.
+- **Whoever is on call** needs a rotation runbook: which secret, where it is stored, what uses it, who can rotate it, the steps, and how to confirm that the old value is refused. Add what to do when a dependency advisory lands, and where security events and alerts arrive.
+- **Security reviewers** need the controls the change relies on and the evidence for each. When the team uses OWASP ASVS, cite the versioned requirement identifiers, because unversioned ones drift between releases.
+- **Outside researchers** need a way to report what they find. A `/.well-known/security.txt` (RFC 9116) with a contact and a policy link gives them one.
+- **Users** need security-relevant behaviour changes in plain words in the release notes: sessions signed out, new limits, a new second factor. Leave out the detail that would help an attacker.
 
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Keep reproduction details of an unfixed weakness in a private place until the fix ships, because public documentation is read by attackers too. Duties toward people after a breach belong to `privacy-engineering`; the incident process itself belongs to `sre-operations`.

@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add private-data access with a new authorization boundary.",
+      "prompt": "add an assistant that reads the user's uploaded documents and can send emails on their behalf through a paid AI API.",
       "expected": "select",
-      "reason": "Reduce abuse risks affecting assets and trust boundaries touched by the change."
+      "reason": "A new trust boundary joins private data, untrusted content and an outbound channel, and adds a paid endpoint that can be automated; it needs a threat model, limits and a decision on the lethal trifecta."
     },
     {
       "id": "irrelevant",
-      "prompt": "adjust typographic spacing without affecting assets, permissions, or trust flows.",
+      "prompt": "adjust typographic spacing on the settings page, with no new input, data, permission, dependency or secret.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No asset, trust boundary or attack surface changes, so there is nothing to threat-model."
     },
     {
       "id": "existing",
-      "prompt": "add private-data access with a new authorization boundary. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "add team-level file sharing. The repository already has a threat model in its docs, a central policy module and secret scanning in CI.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Extend the existing threat model with the sharing slice, route the new checks through the existing policy module and rely on the existing secret scanning; add only the controls the new boundary lacks."
     },
     {
       "id": "insufficient",
-      "prompt": "The authorized path passes, but another user can access the same resource by changing its identifier.",
+      "prompt": "a leaked API key was purged from the git history and the change is reported as fixed, but the key was never revoked or rotated at the provider.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Deleting a commit leaves the credential valid; only revocation and rotation, confirmed by a refused call with the old value, closes the exposure."
     }
   ]
 }

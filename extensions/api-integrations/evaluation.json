@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "integrate a webhook with signatures, duplicates, delays, and partial responses.",
+      "prompt": "Receive the payment provider's subscription webhooks and update the customer's plan; the provider signs events, retries for days and does not guarantee order.",
       "expected": "select",
-      "reason": "Define and verify an API boundary, including identities, errors, retries, and versions."
+      "reason": "An inbound provider contract with signatures, redelivery and reordering needs verified, idempotent, replay-safe handling and a contract test at the seam."
     },
     {
       "id": "irrelevant",
-      "prompt": "modify a purely local function without an API boundary.",
+      "prompt": "Refactor a local date-formatting helper; no network call or exposed API changes.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No boundary with another party is touched."
     },
     {
       "id": "existing",
-      "prompt": "integrate a webhook with signatures, duplicates, delays, and partial responses. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Handle a new subscription webhook event. The project already has a provider adapter, a signature-verifying webhook route with a processed-events table, and recorded fixtures, but no document describing them.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Add the event to the existing adapter, route and fixtures instead of building a parallel handler; missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The mock passes, but no test verifies that a repeated webhook does not duplicate the effect.",
+      "prompt": "The mocked webhook test passes, but no test delivers the same event twice or out of order.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A mock shows the happy path only; replay safety stays unverified until a duplicate and a reordered delivery are exercised."
     }
   ]
 }

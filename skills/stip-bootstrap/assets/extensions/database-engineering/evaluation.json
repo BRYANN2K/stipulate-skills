@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "migrate a column used by two application versions without data loss.",
+      "prompt": "Rename the email column of a large, busy users table while two application versions run side by side during the deploy.",
       "expected": "select",
-      "reason": "Preserve invariants, compatibility, performance, and recovery when changing persisted data."
+      "reason": "A rename on a hot table needs an expand–contract sequence, short measured locks and a rehearsal on a production-sized copy."
     },
     {
       "id": "irrelevant",
-      "prompt": "change visual styling without affecting schemas, queries, or persistence.",
+      "prompt": "Change the colours of the dashboard; no schema, query or stored data changes.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No persisted data or query is affected."
     },
     {
       "id": "existing",
-      "prompt": "migrate a column used by two application versions without data loss. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Rename a column on a busy table. The project already uses a migration linter, a batched-backfill framework and a documented post-deploy migration step, and its last restore drill is recorded.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Follow the house migration tooling and drill record and fill only the gaps for this change."
     },
     {
       "id": "insufficient",
-      "prompt": "The migration passes on an empty database but has not been exercised against representative existing data.",
+      "prompt": "The migration passes on an empty database but has not been rehearsed on representative existing data.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "An empty database hides lock duration, table rewrites and backfill time, so the migration criterion is not established."
     }
   ]
 }

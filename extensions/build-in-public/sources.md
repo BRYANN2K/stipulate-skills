@@ -1,13 +1,20 @@
 # build-in-public — sources
 
-Editorial synthesis based on research reviewed on September 7, 2026. The phase procedures are our adaptation to the v1 contract, not certification by the cited organizations. Verify the version and applicability of evolving standards or documentation before deriving a current requirement.
+Practitioner sources behind this extension, accessed on 2026-12-06 unless noted. The method and candidate criteria are Stip's synthesis, not practices prescribed by these authors.
 
-- [GitHub public roadmap](https://github.com/github/roadmap) — GitHub; phase labels, shipped status, feedback, exploration/preview/GA distinctions, and non-commitment notice.
-- [Announcing the GitHub public roadmap](https://github.blog/news-insights/product-news/announcing-the-github-public-roadmap/) — GitHub Blog; work-in-progress visibility, early feedback, and item detail.
-- [About this guide — 18F Product Guide](https://guides.18f.org/product/) — 18F; outcome-based vision/strategy, empathy, evidence, and teamwork through discovery and implementation.
-- [How the discovery phase works](https://www.gov.uk/service-manual/agile-delivery/how-the-discovery-phase-works) — GOV.UK Service Manual; public learning subject to confidentiality, measurement, and discovery limits.
-- [Open](https://buffer.com/open) — Buffer; public metrics, transparency decisions, and accountability.
-- [How Transparency on the Internet Can Support Your Goals](https://buffer.com/resources/internet-transparency/) — Buffer; benefits, feedback, goals, boundaries, and the build-in-public continuum.
-- [Transparency in Engineering: Can We Open Source Our Whole Code Base?](https://buffer.com/resources/open-source-code/) — Buffer; tradeoffs between transparency, security, privacy, and code exposure.
+- [Learn In Public](https://www.swyx.io/learn-in-public) — swyx (2018); learning exhaust, "make the thing you wish you had found", accepting correction.
+- [Show Your Work!](https://austinkleon.com/show-your-work/) — Austin Kleon (2014); share process, teach what you know, stick around.
+- [Show HN Guidelines](https://news.ycombinator.com/showhn.html) — Hacker News; things people can try, no vote solicitation, be around to discuss.
+- [Build in public](https://linear.app/method/build-in-public) — Linear, *The Linear Method*; weekly changelog and visible momentum.
+- [Startups write changelogs](https://linear.app/now/startups-write-changelogs) — Karri Saarinen, Linear (2020); confirmed through a search summary, not fetched.
+- [Lessons from 4 years of weekly changelogs](https://incident.io/blog/four-years-of-weekly-changelogs) — incident.io (2024); weekly cadence, human-written entries, customer value framing.
+- [Building in Public: How Radical Transparency Hurts Founders](https://thebootstrappedfounder.com/building-in-public-how-radical-transparency-hurts-founders/) — Arvid Kahl (2021); the transparency spectrum, sharing decisions and input metrics.
+- [Farewell, Building in Public](https://www.coryzue.com/writing/building-in-private/) — Cory Zue (2022); from radical to thoughtful transparency.
+- [The golden era of being an open startup is gone](https://testimonial.to/resources/the-golden-era-of-being-an-open-startup-is-gone) — Damon Chen (2023); founders withdrawing public revenue.
+- [Build in Public](https://trends.vc/trends-0084-build-in-public/) — Dru Riley, Trends.vc; what to share and the risk of performing. Secondary.
+- [Open](https://buffer.com/open) — Buffer; chosen public metrics. Carried over, consulted 2026-09-07.
+- [GitHub public roadmap](https://github.com/github/roadmap) — GitHub; status labels and the non-commitment notice. Carried over, consulted 2026-09-07.
+- [Counting characters](https://docs.x.com/resources/fundamentals/counting-characters) — X developer documentation; weighted counting, links as 23 characters, media as zero. Consulted 2026-12-07.
+- [Home recap model README](https://github.com/twitter/the-algorithm-ml/blob/main/projects/home/recap/README.md) — X (Twitter), open-sourced ranking model; replies, and replies the author engages with, weighted far above likes as of April 2023. The page says weights change at any time. Consulted 2026-12-07.
 
-All seven pages were consulted on 2026-09-07. GitHub, GOV.UK, and Buffer document their contexts; steps, statuses, `AC-BIP-*` candidates, and authorization rules are a core-adapted synthesis without implied publication or deployment.
+The writing method of this package adapts Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).

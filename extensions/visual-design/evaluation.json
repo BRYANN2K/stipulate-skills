@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "fix unreadable hierarchy and table states on small screens.",
+      "prompt": "Give the new terminal dashboard a visual direction, fix its unreadable hierarchy at narrow widths, and align its transitions with the rest of the app.",
       "expected": "select",
-      "reason": "Define appropriate hierarchy, readability, colors, typography, spacing, and visual states."
+      "reason": "The change alters hierarchy, colour roles, density and motion feel on a rendered surface; a terminal screen is an interface too."
     },
     {
       "id": "irrelevant",
-      "prompt": "change a server worker without affecting visual surfaces.",
+      "prompt": "Change a server worker's retry policy without affecting any rendered surface.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "Nothing a person sees renders differently."
     },
     {
       "id": "existing",
-      "prompt": "fix unreadable hierarchy and table states on small screens. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Fix unreadable hierarchy and table states on small screens. The project already has tokens, a type scale and light and dark themes, but no style documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Start from the existing tokens, scale and themes and fill only the gaps; missing style documentation does not mean the visual system is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "An attractive mockup is delivered, but real text overflows and a state relies on color alone.",
+      "prompt": "An attractive mockup is delivered, but real text overflows and a state relies on colour alone.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A mockup shows intent, not the build; overflow with real content and colour-only state fail the readability criteria."
     }
   ]
 }

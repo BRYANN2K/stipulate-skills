@@ -1,6 +1,6 @@
 # Domain extensions — interface v1 and local catalog
 
-The repository ships 29 domain packages, bundled as resources inside `stip-bootstrap`. The seven core skills remain the only Codex/Orca skill discovery entries; extensions are neither 29 additional skills nor executable plugins. The complete installation includes the catalog; normal `$stip-bootstrap` setup makes every package available in the project without selecting it for a change.
+The repository ships 32 domain packages, bundled as resources inside `stip-bootstrap`. The seven core skills remain the only Codex/Orca skill discovery entries; extensions are neither 32 additional skills nor executable plugins. The complete installation includes the catalog; normal `$stip-bootstrap` setup makes every package available in the project without selecting it for a change.
 
 Bootstrap maps existing foundations. **Selection for a change happens during stip-explore**, based on affected behavior and material unknowns. An available extension is not automatically selected; a cloud-only change does not activate UX/design. Every domain contributes to the same approved contract.
 
@@ -83,7 +83,22 @@ Each package contains:
 }
 ```
 
-The engine requires only `explore`; all 28 shipped packages provide all four phases. References are relative to the package and cannot use traversal, absolute paths, or symlinks. The engine reads manifests and digests; it executes no extension hook or code. The v1 interface and engine behavior remain unchanged.
+The engine requires only `explore`; all 32 shipped packages provide all four phases. References are relative to the package and cannot use traversal, absolute paths, or symlinks. The engine reads manifests and digests; it executes no extension hook or code. The v1 interface and engine behavior remain unchanged.
+
+## What a package contains: craft, not rules
+
+An extension passes on how a practitioner of its domain thinks, works and judges the result. Each phase file carries one part of that craft:
+
+| File | Craft |
+|---|---|
+| `explore.md` | Posture ("think like a …"), when the domain matters, reflex questions with a recommended answer, foundations to reuse, the trade's words. |
+| `apply.md` | The practitioner's method, fitted to a walking skeleton and vertical slices, and pitfalls written as better practice. |
+| `check.md` | The review lens, observations that count as evidence, the failure path to exercise, candidate criteria, and what an agent alone cannot verify before archive (kept as follow-up signals rather than criteria). |
+| `docs.md` | The readers and what they need: runbook steps, decision records, release notes, help. |
+
+Workflow mechanics (scope, evidence statuses, approval, authorization) live once in the core skills, which load these files phase by phase. A package therefore never restates them. The writing method is in [Writing for agents](writing-for-agents.md).
+
+External obligations, such as a law, a chosen WCAG level or a security standard, become binding only when the project declares them in its `spec.md`. Otherwise an extension presents them as the practitioner's recommendation.
 
 ## Contract, responsibilities, and evidence
 
@@ -101,7 +116,7 @@ python3 scripts/validate_extensions.py
 python3 -m unittest discover -s tests -v
 ```
 
-Validation inspects 28 manifests, 112 bounded and portable phase references, local links, and 112 editorial cases. Tests cover selective installation, no default selection, cloud without design, collisions, preservation, locking, copy rollback, reference changes, and a full synthetic lifecycle per package with a failing check followed by scoped archive.
+Validation inspects 32 manifests, 128 bounded and portable phase references, local links, and 128 editorial cases. Tests cover selective installation, no default selection, cloud without design, collisions, preservation, locking, copy rollback, reference changes, and a full synthetic lifecycle per package with a failing check followed by scoped archive.
 
 These tests verify structural integration with the engine. They do not establish the correctness of Astra's domain choices or a real project's outcomes. Each `evaluation.json` supplies four cases for human or agent evaluation: relevant activation, non-activation, adopting existing work, and an insufficient result. For behavioral evaluation, run each prompt against a suitable fixture, retain decisions and evidence, compare them with expected outcomes, and report discrepancies. Sources were reviewed on September 7, 2026; verify versions and applicability before relying on an evolving rule.
 
@@ -111,31 +126,35 @@ See also the [machine-readable catalog](../extensions/catalog.json). Description
 
 | Package | Responsibility |
 |---|---|
-| [accessibility](../extensions/accessibility/explore.md) | Make tasks and content perceivable, operable, understandable, and robust for the intended audiences. |
-| [ai-engineering](../extensions/ai-engineering/explore.md) | Scope and evaluate a model capability, including its tools, errors, costs, and human fallback. |
-| [analytics-experimentation](../extensions/analytics-experimentation/explore.md) | Connect a hypothesis, instrumentation, and analysis method to a measurable decision. |
-| [api-integrations](../extensions/api-integrations/explore.md) | Define and verify an API boundary, including identities, errors, retries, and versions. |
-| [backend-engineering](../extensions/backend-engineering/explore.md) | Ensure consistent server behavior across success, failure, concurrency, and recovery. |
-| [build-in-public](../extensions/build-in-public/explore.md) | Prepare useful public updates about project progress, evidence, lessons, and limitations. |
-| [cli-tooling](../extensions/cli-tooling/explore.md) | Build a stable command-line interface for people and automation. |
-| [cloud-engineering](../extensions/cloud-engineering/explore.md) | Design reproducible cloud resources with access controls, recovery, health, and cost considerations. |
-| [content-design](../extensions/content-design/explore.md) | Help people understand and complete their task through clear content in the right context. |
-| [customer-support](../extensions/customer-support/explore.md) | Prepare diagnosis, assistance, and escalation for problems users actually encounter. |
-| [data-engineering](../extensions/data-engineering/explore.md) | Make data flows traceable, replayable, and verifiable from source to consumer. |
-| [database-engineering](../extensions/database-engineering/explore.md) | Preserve invariants, compatibility, performance, and recovery when changing persisted data. |
-| [design-system](../extensions/design-system/explore.md) | Evolve shared primitives and components with their usage guidance, contracts, and migrations. |
-| [desktop-engineering](../extensions/desktop-engineering/explore.md) | Verify a desktop application across windows, processes, files, permissions, and packaging. |
-| [devops-delivery](../extensions/devops-delivery/explore.md) | Make the build and delivery path reproducible, observable, and recoverable. |
-| [frontend-engineering](../extensions/frontend-engineering/explore.md) | Build rendered web behavior, including states, data, accessibility, and performance. |
-| [mobile-engineering](../extensions/mobile-engineering/explore.md) | Build and verify a mobile experience across its lifecycle, network, permissions, and distribution. |
-| [privacy-engineering](../extensions/privacy-engineering/explore.md) | Bound personal data processing through purpose, minimization, access, retention, and rights. |
-| [product-strategy](../extensions/product-strategy/explore.md) | Connect the problem, audience, value, alternatives, and tradeoffs to a product decision. |
-| [quality-engineering](../extensions/quality-engineering/explore.md) | Choose checks that reduce actual risks and link their results to acceptance criteria. |
-| [release-management](../extensions/release-management/explore.md) | Prepare an identifiable release with compatibility, artifacts, release notes, and recovery. |
-| [security-engineering](../extensions/security-engineering/explore.md) | Reduce abuse risks affecting assets and trust boundaries touched by the change. |
-| [seo-discoverability](../extensions/seo-discoverability/explore.md) | Make public content discoverable and indexable according to its purpose and constraints. |
-| [sre-operations](../extensions/sre-operations/explore.md) | Connect user-perceived reliability, indicators, objectives, alerts, and responses to degradation. |
-| [storytelling](../extensions/storytelling/explore.md) | Connect intent, a supportable promise, messaging, and consistent narrative across product surfaces. |
-| [user-research](../extensions/user-research/explore.md) | Reduce uncertainty about people, their tasks, and their context through proportionate observation. |
-| [ux-design](../extensions/ux-design/explore.md) | Design journeys, interactions, states, and recovery for a user task. |
-| [visual-design](../extensions/visual-design/explore.md) | Define appropriate hierarchy, readability, colors, typography, spacing, and visual states. |
+| [accessibility](../extensions/accessibility/explore.md) | Make anything people perceive or operate work by keyboard, screen reader, zoom, reduced motion and forced colours. |
+| [ai-engineering](../extensions/ai-engineering/explore.md) | Features built on language models or relevance ranking, from prompts and agents to RAG and search: graded evals, grounding, injection tests, budgets and fallbacks. |
+| [analytics-experimentation](../extensions/analytics-experimentation/explore.md) | Define and instrument how a change will show it worked: success metrics, guardrails, events, dashboards and A/B tests when traffic allows. |
+| [api-integrations](../extensions/api-integrations/explore.md) | Consume or expose APIs and webhooks across a party boundary: safe retries, verified webhooks, rate limits, scoped keys and compatible versioning. |
+| [backend-engineering](../extensions/backend-engineering/explore.md) | Keep server behaviour correct when requests repeat, race, time out or fail halfway, and enforce access on every object. |
+| [build-in-public](../extensions/build-in-public/explore.md) | Share real progress in public when the owner asks: posts, threads, devlogs and Show HN, redacted, backed by the shipped version and on a steady cadence. |
+| [cli-tooling](../extensions/cli-tooling/explore.md) | Build command-line tools and terminal UIs that teach people, keep a stable contract for scripts, and always hand the terminal back clean. |
+| [cloud-engineering](../extensions/cloud-engineering/explore.md) | Build cloud environments from code on managed services, with workload identities, least privilege, backup policy, matching environments, cost limits and clean teardown. |
+| [content-design](../extensions/content-design/explore.md) | Write the text people read to act: labels, errors, empty states, notifications, terminal messages and documentation. |
+| [customer-support](../extensions/customer-support/explore.md) | Get users unstuck when the product fails them: actionable errors with reference IDs, help articles, saved replies, escalation and ticket feedback. |
+| [data-engineering](../extensions/data-engineering/explore.md) | Build pipelines that rerun to the same answer: declared grain, data contracts, late and duplicate data handled, lineage, and analytics kept off transactional storage. |
+| [database-engineering](../extensions/database-engineering/explore.md) | Change schemas, queries and stored data without losing data or stopping the service: constraints, expand–contract migrations, measured indexes and timed restores. |
+| [debugging-diagnosis](../extensions/debugging-diagnosis/explore.md) | Fix a defect at its cause: reproduce it with a fast failing signal, find the cause by experiment, and keep a regression test that would have caught it. |
+| [design-system](../extensions/design-system/explore.md) | Reuse, add or change shared tokens and components without breaking the products that consume them. |
+| [desktop-engineering](../extensions/desktop-engineering/explore.md) | Ship desktop apps that never lose work or freeze, follow each OS's conventions, and install, sandbox, sign and update safely. |
+| [devops-delivery](../extensions/devops-delivery/explore.md) | Take each commit to production as one tested artifact: CI, promotion across environments, progressive rollout behind flags, smoke tests and a rehearsed rollback. |
+| [frontend-engineering](../extensions/frontend-engineering/explore.md) | Build web interfaces that hold up in every state, network and device, from state and async data to Core Web Vitals and compositor-friendly motion. |
+| [identity-access](../extensions/identity-access/explore.md) | Design the identity lifecycle and the access model: who users are, how they prove and recover it, and what each identity may do to which data. |
+| [mobile-engineering](../extensions/mobile-engineering/explore.md) | Ship iOS and Android apps, native or cross-platform, that survive process death, poor networks and refused permissions, feel native, and pass store review. |
+| [privacy-engineering](../extensions/privacy-engineering/explore.md) | Collect less personal data, and make its purpose, retention, consent and deletion work in code. |
+| [product-strategy](../extensions/product-strategy/explore.md) | Frame a change that commits product direction as a bet: the job, who it serves first, the evidence, what to cut and how to tell it paid off. |
+| [quality-engineering](../extensions/quality-engineering/explore.md) | Design tests where behaviour is risky: oracles, seams and test sizes, boundary-only doubles, flaky tests, characterization of inherited code, and pre-production load tests. |
+| [release-management](../extensions/release-management/explore.md) | Keep the promise to consumers of distributed artifacts: truthful versions, curated release notes, deprecation windows, and licence hygiene. |
+| [security-bughunting](../extensions/security-bughunting/explore.md) | Attack what a change exposes (endpoints, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test. |
+| [security-engineering](../extensions/security-engineering/explore.md) | Threat-model a change that adds or moves a trust boundary: untrusted input, roles, secrets, dependencies, exposed services, LLM tools or the pipeline. |
+| [seo-discoverability](../extensions/seo-discoverability/explore.md) | Make public pages crawlable, indexable and well presented by search and AI engines, and keep private pages out. |
+| [software-architecture](../extensions/software-architecture/explore.md) | Shape modules, boundaries, dependency direction, and hard-to-reverse decisions so the system stays cheap to change as it grows. |
+| [sre-operations](../extensions/sre-operations/explore.md) | Connect user-perceived reliability to instrumentation, error tracking, objectives, alerts, and incident response. |
+| [storytelling](../extensions/storytelling/explore.md) | Tell a true product story in launches, landing pages, demos, READMEs and release notes, with every claim backed by the shipped version. |
+| [user-research](../extensions/user-research/explore.md) | Test a costly belief about people with the least research that changes the decision, and run the participant studies other domains hand over. |
+| [ux-design](../extensions/ux-design/explore.md) | Design how people complete a task: flows, every state, feedback, recovery and the purpose of motion. |
+| [visual-design](../extensions/visual-design/explore.md) | Shape how an interface looks: hierarchy, type, colour, spacing, theming and the feel of motion, terminal screens included. |

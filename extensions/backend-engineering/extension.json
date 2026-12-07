@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "backend-engineering",
-  "description": "Ensure consistent server behavior across success, failure, concurrency, and recovery.",
+  "description": "Keep server behaviour correct when requests repeat, race, time out or fail halfway, and enforce access on every object.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

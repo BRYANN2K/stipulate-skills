@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "extension": "identity-access",
+  "purpose": "Editorial cases for human or agent evaluation; structural tests do not establish these decisions.",
+  "cases": [
+    {
+      "id": "relevant",
+      "prompt": "let workspace owners invite teammates with an admin or member role, and let members share documents with each other.",
+      "expected": "select",
+      "reason": "Invitations, roles, and sharing change who may do what to which data; the change needs an access matrix, a lifecycle for invitations and removal, and denial tests."
+    },
+    {
+      "id": "irrelevant",
+      "prompt": "change the colour and font of the marketing site's footer.",
+      "expected": "do-not-select",
+      "reason": "No identity, session, permission, or per-user data is touched."
+    },
+    {
+      "id": "existing",
+      "prompt": "add an endpoint that lists a workspace's invoices. The project already uses a managed auth provider, a policy module that every handler calls, and test fixtures with two users in two tenants.",
+      "expected": "inspect-and-reuse",
+      "reason": "Route the new endpoint through the existing policy module, add its row to the access matrix, and reuse the two-tenant fixtures for the cross-tenant and anonymous denial tests."
+    },
+    {
+      "id": "insufficient",
+      "prompt": "sign-up and login work in the demo and the README describes the roles, but no test ever requests another workspace's record, and a removed member's session still loads the dashboard.",
+      "expected": "failed-or-unverified",
+      "reason": "A working happy path and documented roles do not show denial; the untested denied cells stay unverified and the surviving session fails the removal criterion."
+    }
+  ]
+}

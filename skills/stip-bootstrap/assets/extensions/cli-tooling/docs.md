@@ -1,9 +1,10 @@
 # cli-tooling — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For users and integrators: commands, options, tested examples, formats, exit codes, configuration, compatibility, and limits.
+- **People at the terminal** need `--help` that leads with examples, a man page or web help for depth, and errors that point to the fix. For a TUI, they also need the key map, and `reset` as the recovery when the process was killed outright.
+- **Script and CI authors** need the exit-code table, the machine-output schema and how it is versioned, the environment variables, the config file locations and their precedence, and the flags that make a run non-interactive.
+- **Maintainers** need to know where the exit-code table and the output layer live, how to add a command that follows the house conventions, and how the output fixtures are updated.
+- **Everyone upgrading** needs a changelog that names interface changes, and deprecations with the release in which the old behaviour goes away.
 
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Generate help, completions and the man page from the same definitions as the parser where the tooling allows it, because hand-written copies drift from the flags they describe. Run every documented example as part of the tests, so that the documentation fails when the tool changes.

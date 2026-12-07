@@ -1,9 +1,10 @@
 # build-in-public — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For authors and project owners: drafts, claims and evidence, removed material, publication authorization where granted, versions, and useful feedback.
+- **The owner** needs a short boundaries note (what is shared, what stays private, when to revisit it) and a posts log with date, channel, URL, the claims made and any numbers disclosed. Together they make every later decision faster and keep public statements consistent.
+- **Whoever writes the next update**, often the owner's future self, needs the drafts kept in the repository next to earlier posts, plus a line on what drew useful replies and which questions came up. That keeps the cadence cheap to sustain.
+- **The product team** needs feedback from public threads turned into issues that link back to the thread, so that requests are triaged like any other input rather than decided in replies.
+- **Public readers** need updates on a rhythm they can rely on, a public roadmap with status labels and a plain statement that items are intentions rather than commitments, and corrections published where the original claim appeared, with the date.
 
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Keep unposted drafts clearly marked as drafts, with their redaction notes and claim list beside them, so the owner can post, edit or drop them without redoing the checks.

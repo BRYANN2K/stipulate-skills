@@ -1,10 +1,20 @@
 # backend-engineering — sources
 
-Editorial synthesis based on research reviewed on September 7, 2026. The phase procedures are our adaptation to the v1 contract, not certification by the cited organizations. Verify the version and applicability of evolving standards or documentation before deriving a current requirement.
+Accessed 2026-12-06. The phase files are Stip's synthesis of these sources, which do not endorse it.
 
-- [The Twelve-Factor App](https://www.12factor.net/) — Adam Wiggins and contributors; configuration, backing services, processes, logs, portability, and parity.
-- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/) — OWASP; verifiable secure development requirements and technical controls.
-- [OpenTelemetry documentation](https://opentelemetry.io/docs/) — OpenTelemetry; traces, metrics, logs, Collector, and vendor neutrality.
-- [Service Level Objectives](https://sre.google/sre-book/service-level-objectives/) — Google SRE; SLI/SLO/SLA and user-centered indicators.
+- [Timeouts, retries, and backoff with jitter](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter) — Marc Brooker, Amazon Builders' Library. Timeouts from latency percentiles, one retry layer, retry budgets, jitter.
+- [Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) — Malcolm Featonby, Amazon Builders' Library. Request tokens recorded atomically with the mutation, equivalent replies.
+- [Using load shedding to avoid overload](https://builder.aws.com/content/3Eun1EEyX6p2e3VYNyRLSJzLuMV/using-load-shedding-to-avoid-overload) — David Yanacek, Amazon Builders' Library. Goodput, bounded queues, testing past the breaking point.
+- [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/) — Google SRE book. Retry budgets, deadline propagation, health-check separation.
+- [Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html) — Chris Richardson. Dual writes, the relay, idempotent consumers.
+- [Implementing Stripe-like Idempotency Keys in Postgres](https://brandur.org/idempotency-keys) — Brandur Leach. Atomic phases, recovery points, foreign state mutations.
+- [How to do distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) — Martin Kleppmann. Efficiency versus correctness locks, fencing tokens.
+- [Parse, don't validate](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/) — Alexis King. Parsing once at the boundary.
+- [API1:2023 Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization) — OWASP API Security Top 10. Per-object checks and their tests.
+- [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Kubernetes. Keeping dependencies out of liveness.
+- [Disposability](https://12factor.net/disposability) — The Twelve-Factor App. Graceful SIGTERM shutdown, reentrant jobs.
+- [At-least-once delivery](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html) — Amazon SQS. Duplicates by design.
+- [The RED Method](https://grafana.com/blog/2018/08/02/the-red-method-how-to-instrument-your-services/) — Tom Wilkie, via Grafana Labs. Rate, errors and duration per service.
+- [Release It!, second edition](https://pragprog.com/titles/mnee2/release-it-second-edition/) — Michael Nygard. Names of stability patterns.
 
-All pages were consulted on 2026-09-07. Stip integration, statuses, and criteria are a local synthesis, not a normative extension of the sources.
+The writing approach adapts Matt Pocock's `writing-for-agents` skill from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT).

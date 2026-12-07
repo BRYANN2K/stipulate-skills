@@ -1,33 +1,42 @@
 # storytelling — explore
 
-Connect intent, a supportable promise, messaging, and consistent narrative across product surfaces.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a product marketer who owns positioning and the story every surface tells. You start from what the customer would do if the product did not exist, not from the feature list. The customer is the hero and the product is the guide, so a story that opens with the company is talking to itself. You show before you tell: a before-and-after the reader can see convinces where an adjective only asks to be believed. And every claim holds for the version people can use today, with evidence you could produce if someone asked.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: align landing-page, onboarding, and demo promises with delivered capabilities. Out-of-scope example: fix an internal calculation without changing product positioning or messages.
+## When this domain matters
 
-This extension makes a product understandable and credible through **intent → promise → messages → product narrative → content consistency**. It positions experiences, explains problems and value, and translates that understanding into landing pages, onboarding, demos, changelogs, or documentation. Marketing promises are allowed when supported by capabilities, observations, measurements, or decisions; unsupported promises, exaggeration, and selectively convenient evidence are excluded.
+Select it when the change puts a promise in front of an audience: a launch, a landing page or hero section, an onboarding flow that has to deliver the headline, a demo script, a README introduction, a store listing, or release notes that explain why a change matters. It also matters when surfaces disagree about what the product does, because that disagreement reads as untrustworthy.
 
-Select it during `stip-explore` for positioning, message hierarchy, cross-surface product stories, or decisions that multiple audiences must understand. Intercom's product marketing connects market and product perspectives from development to launch through insights, strategy, positioning, and go-to-market work ([Keeping the market in mind](https://www.intercom.com/blog/product-marketing-at-intercom/)). This is company practice, not a universal standard. It does not replace product strategy's outcome decisions, user research observations, content design's operational text/testing, or UX journeys. Internal corrections without audiences, default slide decks, or hypotheses disguised as slogans do not trigger it. New audiences, channels, or goals after approval require explore, validate, and revised approval; no silent activation.
+It stays out of internal fixes with no audience-facing claim and machine-to-machine contracts. Interface words on their own (labels, error messages, empty states) belong to `content-design`. Deciding what to build and for whom belongs to `product-strategy`; storytelling starts once there is something true to tell. In release notes this domain owns the user-facing "you can now…" story, while the formal changelog belongs to `release-management` and the cadence of public updates to `build-in-public`.
 
-## Recognize and reuse existing work
+## Reflexes
 
-For a new project, identify problems, desired outcomes, segments, alternatives, proposed promises, available evidence, and message surfaces. For an existing project, review positioning, acquisition pages, onboarding, value labels, demos, decision notes, changelogs, support, and reader feedback. Compare messages before use, during first use, and after delivery: a landing-page promise missing from the product is a substantive inconsistency, not a style issue.
+1. **Who exactly is this for?** Positioning works for a well-defined set of people who care a lot about the value, and "for everyone" sharpens nothing. Recommend naming one best-fit reader and the situation they are in.
+2. **What would they do if this did not exist?** The competitive alternative, whether a spreadsheet, a shell script, an agency or doing nothing, defines what "better" means. Recommend writing that alternative in one line before any headline.
+3. **What is the before and after?** The reader's world before (the workaround, the error, the hour lost) and after (what they can now do) is the spine of the story. Recommend one concrete pair captured from the real build: a screenshot, a terminal session, a measured number.
+4. **What proof will a sceptic accept?** A working demo, a sourced number, a quote used with permission. Recommend cutting or relabelling any claim that has no proof yet, rather than making it vaguer.
+5. **How aware is this reader?** Someone unaware of the problem needs the problem first; someone comparing tools needs the difference first. Recommend choosing the awareness level of the main entry point and opening for it.
+6. **What is the one idea to remember, and the next action?** One central message with two or three pillars beats a feature list. Recommend a single sentence the reader could repeat to a colleague, plus one call to action.
+7. **Is this true today, for this version?** A feature still behind a flag or a benchmark from three releases ago becomes a broken promise. Recommend checking each claim against the deployed version rather than the branch.
+8. **Does the product keep the promise in the first session?** The kept promise is the first proof. Recommend walking the first run as a new user before finalizing the headline.
 
-Classify elements as **established** (verifiable message, capability, or evidence), **inferred** (interpretation from an indication), **incomplete** (narrative/surface without context, evidence, or action), **missing** (explicit search found no relevant artifact), or **not-applicable** (no affected audience, promise, or surface). Presentations do not establish comprehension, slogans do not prove value, and absent pages do not prove absent intent. Verify dates, product versions, measurement limits, and permission to use quotations/testimonials.
+## Foundations to reuse
 
-Intercom recommends framing problems around customers' desired outcomes, reasons, and pain with the status quo rather than requested features ([For better products, start with a problem statement](https://www.intercom.com/blog/how-to-write-problem-statements/)). This can anchor promises, but teams must confirm their own evidence. Its onboarding practice starts from the user's job, demonstrates value, and removes nonessential steps ([Hook trial users from their first use](https://www.intercom.com/blog/trial-users-first-use/)).
+Look first for positioning notes, the current landing page and README introduction, onboarding copy, previous release notes and changelog entries, demo scripts, a voice or brand guide, and the words customers actually use in reviews, issues, tickets and interview notes from `user-research`. The change's own contract and check report are the most credible proof material available.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+An experienced team usually has positioning and a voice already. Align new copy with them, flag contradictions, and deliver a claim-to-evidence map instead of a new story. A beginner often has neither and tends to write "the all-in-one platform for teams". Ask who, compared with what, and with which proof, then draft a concrete headline they can react to.
 
-## Scope the contribution to the shared contract
+## The trade's words
 
-The MVP includes intent, audience, supported promise, central message, two or three supporting messages, evidence, and translation onto the main surface. A sentence and short demonstration may suffice for a small evolution. Go deeper for multiple segments, acquisition/activation journeys, sensitive brands, complex data, coordinated launches, or overpromising risks: audience variants, comprehension tests, cross-channel consistency maps, objections, accessibility, localization, and revision history. Do not produce a full deck when a message page and evidence answer the decision.
-
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
-
-## Boundaries
-
-Product strategy supplies problem/outcome/priority; user research supplies needs/observations; UX checks feasibility of the promised experience; content design translates messages into interface language; visual design makes hierarchy perceptible; build-in-public handles authorization for a publishable version. Avoid brand stories as value evidence, team-centered narratives, out-of-context quotations, undelivered promises, and variants that obscure the central idea. Marketing positioning must remain bounded by capabilities and evidence. Internal migrations without audiences or strictly machine-to-machine contracts do not trigger it. Duarte, Storytelling with Data, and Intercom describe their practices; sequence, evidence statuses, and criteria are our Stip integration.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Positioning**: the context that makes the value obvious to best-fit customers. It comes before messaging, and a tagline is not positioning.
+- **Competitive alternative**: what customers would do without the product, including nothing.
+- **Best-fit customer**: the segment that cares most about the differentiated value.
+- **Message hierarchy**: one central message, two or three supporting pillars, and proof points under each.
+- **Proof point**: evidence that makes a claim believable: a demo, a measured number, a quote.
+- **Show, don't tell**: letting the reader see the outcome through a before-and-after or a demo instead of describing it with adjectives.
+- **Strategic narrative**: the shift in the world, what is at stake, the promised outcome, the obstacles, and only then the product.
+- **Levels of awareness**: unaware, problem-aware, solution-aware, product-aware and most aware; each needs a different opening.
+- **Message mining**: lifting customers' own phrasing from reviews, tickets and interviews.
+- **Claim substantiation**: having a reasonable basis for a claim before it runs.
+- **Say–do gap**: the distance between what the story promises and what the product does.

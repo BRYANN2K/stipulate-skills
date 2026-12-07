@@ -1,6 +1,6 @@
 # Installation
 
-The GitHub launcher installs the complete Stip package for OpenCode v2: seven skills, 28 bundled domain extensions, seven lifecycle commands, and the native plugin. The plugin adds the workflow sidebar, worker tracking, and `/stip-settings` without adding an eighth lifecycle skill.
+The GitHub launcher installs the complete Stip package for OpenCode v2: seven skills, 32 bundled domain extensions, seven lifecycle commands, and the native plugin. The plugin adds the workflow sidebar, worker tracking, and `/stip-settings` without adding an eighth lifecycle skill.
 
 ## Requirements
 

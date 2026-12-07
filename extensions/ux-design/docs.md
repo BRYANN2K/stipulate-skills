@@ -1,9 +1,10 @@
 # ux-design — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For developers and designers: journeys, rules, states, components, decisions, prototypes, and what was actually tested.
-
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+- **Engineers maintaining the flow** need the state inventory as a table: each state, how to reach it, what the person sees, and how they leave it. It doubles as a test plan.
+- **The same engineers need the interaction decisions with their reasons**: undo or confirmation, inline or modal, host conventions followed and each deviation.
+- **Designers extending the product** need the patterns this change introduced or reused, so the next flow behaves the same way.
+- **Support** needs the recovery paths in the person's words: what they see when it fails, and what to tell them.
+- **Anyone weighing the evidence** needs its kind stated (agent expert review, owner review, participant session, automated check), with version and date, and what has not yet been tried with real people.
+- **People learning the product** need a reference of key bindings and gestures, each with its visible alternative.

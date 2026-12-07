@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "release-management",
-  "description": "Prepare an identifiable release with compatibility, artifacts, release notes, and recovery.",
+  "description": "Keep the promise to consumers of distributed artifacts: truthful versions, curated release notes, deprecation windows, and licence hygiene.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

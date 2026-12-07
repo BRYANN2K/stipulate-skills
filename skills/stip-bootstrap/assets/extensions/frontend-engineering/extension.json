@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "frontend-engineering",
-  "description": "Build rendered web behavior, including states, data, accessibility, and performance.",
+  "description": "Build web interfaces that hold up in every state, network and device, from state and async data to Core Web Vitals and compositor-friendly motion.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

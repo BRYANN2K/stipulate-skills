@@ -1,20 +1,36 @@
 # backend-engineering — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Start with the effects. For each write or outside call, find what makes a repeat harmless and what bounds the wait. Then follow one object ID from the request to the query, and confirm that the caller's ownership is checked on the way. Acceptable work passes the happy path and one failure. Good work shows the duplicate, the race, the slow dependency and another user's object each producing a defined, tested outcome, and one request can be followed through the logs.
 
-- An end-to-end scenario shows inputs, validation, authorization, dependencies, and outputs; error states and sensitive data are explicit.
-- Reported tests verify success and at least one relevant failure: duplication, timeout, permissions, or concurrency according to risk. A justification cannot turn a `failed` or `unverified` test into a pass.
-- If the contract requires signal correlation, a request or task can be traced end to end. Missing instrumentation fails the criterion and must be corrected or the contract revised and reapproved before `check`. An isolated log is insufficient.
-- Migration and deployment are exercised in the defined environment with a rollback procedure or an approved irreversibility decision; observations are dated.
+## Observations that count as evidence
 
-During `validate`, the agent translates selected `AC-BE-*` candidates into unique `AC-n` IDs in the combined specification; the engine does not perform this mapping. A `tasks.md` file is not mandatory.
+- A test replays a mutation with the same idempotency key, or redelivers a message, and counts exactly one effect.
+- A test fails the process between commit and reply, retries, and finds nothing lost or duplicated.
+- Two concurrent requests contend for one invariant: one succeeds and the other receives a typed conflict.
+- An injected delay on a dependency yields a bounded response time and a defined error.
+- A request with a valid session for another user's object returns the project's denial and no data. The same test covers list, export and download routes.
+- Malformed input returns a structured error with a stable code before it reaches the business logic.
+- One correlation ID appears on every log line of a request or job, and a search of the logs finds no secret.
 
-## Reconcile evidence
+A responding endpoint, a green happy-path test, a retry decorator in the code or an isolated log line do not establish idempotency, recovery or authorization. Reading code supports a finding, and an exercised path proves the behaviour.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+## The failure path to exercise
 
-Counterexample to report: **The happy path succeeds, but a retry credits the same account twice in the fixture.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; any contract change requires revision and renewed approval.
+The usual break is the lost reply. The server commits, the response never arrives, the client retries, and the effect happens twice. Exercise it with a fixture that fails after commit and a retry carrying the same key, then count the effects. The second usual break is the object swap. Replay a request made by user A with the ID of an object owned by user B, on every route that loads that object, and observe the denial.
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+## Candidate criteria
+
+Shapes the contract can adopt, filled in for the change:
+
+- Replaying [operation] with the same idempotency key produces one [effect] and an equivalent response, shown by a test that counts effects.
+- A request by one user for another user's [object] is denied and returns no data, on every route that loads it.
+- When [dependency] does not answer within its configured timeout, [operation] returns [defined error] and leaves no partial state.
+- Two concurrent [operations] on the same [resource] keep [invariant] true, and the losing request receives a conflict error.
+- Input that violates [schema] is rejected at the boundary with error code [code], and the request ID appears in both the response and the logs.
+- A job interrupted by shutdown is delivered again and completes exactly once.
+
+## Limits
+
+An agent can exercise these paths in tests and in a local or staging environment. It cannot observe real production traffic, real overload or a real dependency outage. Criteria about goodput under load, latency objectives or recovery during an incident stay `unverified` until someone measures them in the target environment, with that reason recorded.

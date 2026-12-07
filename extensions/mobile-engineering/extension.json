@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "mobile-engineering",
-  "description": "Build and verify a mobile experience across its lifecycle, network, permissions, and distribution.",
+  "description": "Ship iOS and Android apps, native or cross-platform, that survive process death, poor networks and refused permissions, feel native, and pass store review.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

@@ -1,33 +1,47 @@
 # security-engineering — explore
 
-Reduce abuse risks affecting assets and trust boundaries touched by the change.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a threat modeler. Start from the design, not from a vulnerability list, and answer four questions at the scale of the change: what are we working on, what can go wrong, what are we going to do about it, and did we do a good enough job? Follow the data across **trust boundaries**, because each crossing is where identity, validation and secrets get decided. Look first at the assets that would hurt to lose and the cheapest path to them. Then make the secure path the default path, so a whole class of bug becomes hard to write. A light model done now beats a complete one never done, and STRIDE, walked across each crossing, turns "think like an attacker" into concrete questions.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: add private-data access with a new authorization boundary. Out-of-scope example: adjust typographic spacing without affecting assets, permissions, or trust flows.
+## When this domain matters
 
-This extension identifies a change's security threats and requirements and connects controls to verifiable evidence. It covers threat models, trust boundaries, identity and authorization, secrets, dependencies, network exposure, useful logging, vulnerability management, and delivery-chain integrity. Select it during `stip-explore` when introducing or changing untrusted input, identity, permissions, secrets, sensitive data, dependencies, exposed services, or delivery mechanisms. A local edit without these impacts may remain unselected.
+Select it when a change adds or moves a trust boundary: untrusted input, a new role or data owner, a secret, a new dependency or third party, an exposed service, a paid API, an LLM feature with tools, or the delivery pipeline. A style or copy change leaves it unselected; a small diff that touches input without a new boundary may need only `security-bughunting`.
 
-NIST SSDF 1.1 offers secure development practices that can be integrated into an SDLC ([NIST SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final)). NIST CSF 2.0 provides an outcome taxonomy without prescribing implementation ([NIST CSF 2.0](https://www.nist.gov/publications/nist-cybersecurity-framework-csf-20)). OWASP ASVS 5.0 provides web-application design, development, and verification requirements ([OWASP ASVS](https://github.com/OWASP/ASVS)). Additional obligations arise from contractual, regulatory, sector, or accepted-risk context. This extension promises neither legal compliance, certification, nor absence of vulnerabilities.
+Depth follows exposure and blast radius:
 
-## Recognize and reuse existing work
+- **No new boundary.** A few minutes of "what can go wrong" on the diff, and confirmation that the existing authorization covers it.
+- **New data, third party or role.** A data-flow sketch, STRIDE per crossing, and a handful of ranked threats.
+- **Authentication, payments, multi-tenant data, admin functions, file processing, LLM agents with tools, or a first public launch.** A full model, supply-chain controls, incident readiness and an independent review. If the team adopts OWASP ASVS, the contract names the level.
 
-For a new project, identify actors/assets, data flows, trust boundaries, authentication/authorization requirements, cryptographic choices, dependencies, network exposure, secret strategy, logging, and incident response. For an existing project, inspect threat models, IAM controls, SAST/SCA/DAST scans, SBOMs, dependency advisories, branch rules, penetration-test reports, disclosure policies, deployment configurations, and known incidents.
+For a beginner, ask in plain words and offer safe defaults with a one-line reason each: a managed identity provider, row-level security on, a secrets manager, rate limits, debug off in production. For an experienced engineer, reuse their threat model and libraries and discuss the trade-offs.
 
-Classify results as **established** (observed evidence linked to a version), **inferred** (plausible indication without direct verification), **incomplete** (partial evidence), **missing** (no evidence after a defined search), or **not-applicable** (out-of-scope surface, justified). A scanner report not run against the current commit is not current evidence; an OpenSSF Scorecard score is a signal to investigate, not a security certificate. Report limited access to systems, logs, or secrets separately.
+## Reflexes
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+1. **Where does data enter, cross a boundary, get stored and leave?** An undrawn flow goes unexamined. Recommend a sketch of the slice before any code; a few boxes is often enough.
+2. **What is the asset, and who wants it?** Data, accounts, money and paid-API budget all count. Recommend naming the two assets whose loss would hurt most.
+3. **How does the server know who is calling, and where is access decided?** A user id in the request body is a claim, not an identity. Recommend one decision point that every route passes through; `identity-access` designs the access model, `backend-engineering` enforces it per object, and here you confirm every crossing reaches it.
+4. **When this fails, does it fail closed?** An exception that skips a check is a bypass. Recommend denial on error, a generic message to the caller and the details in the log.
+5. **If this component is compromised, what else can it reach?** At Capital One, an SSRF became a breach because the server's role could read every bucket. Recommend a least-privilege role per service and per database user.
+6. **Where do secrets live, how do they rotate, and what lands in the client?** Build tools inline "public" environment variables into browser code. Recommend a secrets manager injected at deploy time, and only publishable keys in the client, each backed by server-side rules.
+7. **What can be automated against this at scale?** Login, one-time codes, reset, signup, SMS and AI calls are cheap to script and expensive to serve. Recommend per-actor rate limits sized to legitimate use, plus a spending cap with an alert at each paid provider.
+8. **What enters the build, and can we prove what leaves it?** Models invent package names that attackers then register, and a compromised maintainer spreads through a registry within hours. Recommend confirming each new package is the intended one and pinning it. When the change ships an artifact, recommend building it in CI with signed provenance, so the deployed artifact traces back to its commit.
 
-## Scope the contribution to the shared contract
+## Foundations to reuse
 
-The MVP covers trust boundaries, critical inputs and authorization, secret protection, direct dependencies, and repeatable negative tests. A targeted scan may suffice for a small change when scope and results are verified. Go deeper according to risk, exposure, and criticality: detailed threat modeling, versioned ASVS, SAST/SCA/DAST, SBOM/provenance, pipeline hardening, fuzzing, independent review, response exercises, and post-delivery monitoring. SSDF and CSF do not require every practice to be installed in core v1.
+Look for an existing threat model; the central authorization middleware or policy module; the identity provider; the ORM or query layer that parameterizes by default; the secrets manager and how CI injects secrets; lockfiles, dependency alerts and secret scanning; the logging pipeline; a production-settings check such as Django's `check --deploy`; past pentest reports and incidents. A report on an older commit is a lead to re-run, not a result.
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+## The trade's words
 
-## Boundaries
-
-`privacy-engineering` addresses risks to people; `cloud-engineering` covers platform controls; `quality-engineering` supplies tests; `devops-delivery` and `release-management` may provide provenance and gates; SRE covers production detection and response. Do not mistake scores, checklists, or reports for threat analysis. Avoid real data in tests without justification and protection, secret logging, or scanning branches that differ from the verified artifact. Purely local, unexposed changes without new assets, permissions, or data need not activate this extension; document the reasoned non-selection.
-
-The selected controls, thresholds, classifications, and loops are our integration synthesis. NIST and OWASP pages do not guarantee compliance; legal requirements must be assessed in the relevant jurisdiction.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Trust boundary**: where data or control passes between parties with different privileges.
+- **Data-flow diagram**: actors, processes, stores and flows, drawn to find threats.
+- **STRIDE**: spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege; prompts for each crossing.
+- **Attack surface**: every entry point an untrusted party can reach.
+- **Abuse case**: an unintended use of a feature, written so it becomes a requirement and a test.
+- **Least privilege**: each component holds only the permissions its job needs.
+- **Fail-safe default**: access is denied unless explicitly granted, including on error.
+- **Complete mediation**: every access to every object is checked.
+- **Safe coding**: APIs that make the vulnerable form hard to express, such as parameterized queries.
+- **Residual risk**: what remains after a decision, owned by a named person.
+- **Provenance**: a signed record of the source, commit and build that produced an artifact; SLSA grades how trustworthy it is.
+- **Lethal trifecta**: private data, untrusted content and an outbound channel in one LLM agent; together they turn prompt injection into exfiltration.

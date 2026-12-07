@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "implement web search with loading, errors, keyboard navigation, and asynchronous results.",
+      "prompt": "Add search-as-you-type to the product list, with loading, empty and error states, keyboard navigation and a results panel that slides in.",
       "expected": "select",
-      "reason": "Build rendered web behavior, including states, data, accessibility, and performance."
+      "reason": "The change alters rendered browser behaviour: async state, request races, keyboard use and motion implementation."
     },
     {
       "id": "irrelevant",
-      "prompt": "change only infrastructure without affecting frontend behavior.",
+      "prompt": "Rotate the database credentials and update the deployment secret. No page, component or client bundle changes.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "Nothing the browser renders or runs changes, so no frontend responsibility is affected."
     },
     {
       "id": "existing",
-      "prompt": "implement web search with loading, errors, keyboard navigation, and asynchronous results. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add an empty state to the orders table. The app already has a shared EmptyState component, a status-union pattern for async screens and Playwright tests, but no frontend documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the existing component, state pattern and tests, and fill only the gap. Missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The build succeeds, but the browser shows an empty list because a dependency service is unavailable.",
+      "prompt": "The build passes and the unit tests are green, but in the browser the search shows results for an earlier query when responses arrive out of order.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "What the user sees contradicts the expected outcome. A green build is not evidence of rendered behaviour, so the criterion is failed or unverified."
     }
   ]
 }

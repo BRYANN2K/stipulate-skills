@@ -13,6 +13,11 @@ Inspiration for the `security-bughunting` extension: Claude-BugHunter by Sachin 
 under CC BY 4.0. The extension is authored from standard vulnerability-class sources and
 keeps a defensive, authorized scope; no skills from that project are copied or bundled.
 
+Craft writing method and several engineering practices (interview with recommendations, vertical
+slices, test seams, two-axis review, disciplined debugging, deep modules) are adapted from
+Matt Pocock's skills (https://github.com/mattpocock/skills), MIT. Stip rephrases them; no
+files from that project are copied or bundled.
+
 References:
 - https://agentskills.io/specification
 - https://developers.openai.com/api/docs/guides/latest-model

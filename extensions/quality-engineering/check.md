@@ -1,19 +1,40 @@
 # quality-engineering — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Read the tests before the results. Do they check behaviour through public interfaces, with expected values from an oracle, at the smallest size that works, with doubles only at system boundaries? Then read the results: did each new test fail once, does the suite give the same answer twice, is anything skipped? Acceptable work has passing tests. Good work has tests that would catch the bug, survive a refactor, and behave the same on every run.
 
-- Every selected requirement has an explicit oracle and test result linked to the verified commit or artifact.
-- Critical scenarios pass in an identified environment; failed or unverified results block progress until correction or explicit contract revision and renewed approval.
-- API changes demonstrate expected compatibility with a representative consumer or document the break and migration.
-- A selected nonfunctional property, such as p95 latency, is measured under a defined load and window and compared with the contract threshold.
-- A detected regression is reproduced and classified, then corrected before passing the criterion or addressed through an explicitly revised and reapproved criterion. The number of test files is not evidence.
+## Observations that count as evidence
 
-## Reconcile evidence
+- Each new or changed test observed failing before the implementation, or against a deliberately broken version, with the failing output recorded.
+- Expected values traced to the spec, an example table or a previous version.
+- A diff with no skipped, disabled, weakened or deleted test unless a reason and owner are recorded.
+- The suite run more than once, in random order where the framework allows, with the same result.
+- Doubles found only at system boundaries, each fake backed by a contract test or a recorded real response.
+- Characterization tests around changed inherited code, passing before and after the change.
+- Mutation results on the changed code, with survivors killed or explained, where test strength was in doubt.
+- For a load criterion, a report naming the environment, request mix and ramp, with percentile latency and error rate at each step and the point where they degraded.
+- Exploratory notes with the charter, what was tried, and the bugs turned into regression tests.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+What does not count: test counts, a coverage percentage on its own, a green run with skipped tests, tests written after the code that never failed, or expected values pasted from the program's output.
 
-Counterexample to report: **All executed tests pass, but the only test covering the critical risk was disabled.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+## The failure path to exercise
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+Test suites fail by staying green when they should not. Exercise that. Break the code on purpose, for example by inverting a condition or removing a boundary check, and confirm that a test fails. Run the suite twice and in another order. Refactor an internal detail and confirm that no test breaks.
+
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`:
+
+- Each criterion in this contract maps to at least one test with a named oracle.
+- Every new test was observed failing before the implementation.
+- No test in scope is skipped, disabled or weakened without a recorded reason.
+- The suite gives the same result over repeated runs in random order.
+- External services are replaced only at system boundaries, and each fake passes a contract test against <provider or recorded responses>.
+- Mutants introduced in <changed module> are killed, or each survivor is explained.
+- Characterization tests pin the existing behaviour of <module> and pass before and after the change.
+- At <declared load> on <production-like environment>, <journey> keeps <percentile> latency under <budget> and errors under <rate>.
+
+## Limits
+
+An agent can show that tests fail and then pass, but not that bugs are absent; real users find what no oracle foresaw. Flakiness that appears only under CI load or over weeks needs time. Performance and reliability under real traffic belong to `sre-operations`, and a pre-production load test does not stand in for them.

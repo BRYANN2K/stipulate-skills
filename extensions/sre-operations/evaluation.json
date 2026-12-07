@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "define and test an actionable alert for a service with a rising error rate.",
+      "prompt": "We launch the app next week. Set up error tracking, logs and an alert so we know when it breaks.",
       "expected": "select",
-      "reason": "Connect user-perceived reliability, indicators, objectives, alerts, and responses to degradation."
+      "reason": "A first production launch needs the operability baseline: release-tagged errors, structured logs with request ids, a health check, an external probe and one actionable alert."
     },
     {
       "id": "irrelevant",
-      "prompt": "edit a document without affecting a service, signal, or operational procedure.",
+      "prompt": "Fix a typo in the README of a command-line library that has no running service.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No running service, signal or operational response is affected."
     },
     {
       "id": "existing",
-      "prompt": "define and test an actionable alert for a service with a rising error rate. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add an alert on failed payments to a service that already sends release-tagged errors to an error tracker and routes pages through an on-call rotation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the existing tracker, routing and severity scheme, and add the symptom alert and its runbook inside them rather than a parallel setup."
     },
     {
       "id": "insufficient",
-      "prompt": "The dashboard exists, but a representative failure triggers no actionable alert.",
+      "prompt": "The dashboard shows error rates, but when the database was stopped in staging no alert fired and nobody was notified.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A dashboard is not detection; the injected failure shows that the alert path is missing or broken."
     }
   ]
 }

@@ -1,9 +1,12 @@
 # user-research — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For the decision-making team: questions, methods, recruitment, coverage, anonymized synthesis, limits, decisions, and next questions; retain data according to consent.
+- **The decision-making team** needs a one-page synthesis: the decision, the research questions, the method, who took part (segment and number), the findings with counts and confidence, the decisions that changed, and the open questions. They usually read it once, so lead with what changed.
+- **Builders** need the words users actually used, the tasks where people got stuck, and short quotes. A one-page snapshot per session is easier to absorb than a full report.
+- **The next researcher** needs the discussion guide, the screener, the task scenarios, where the de-identified notes live, and which groups were not reached. Coverage gaps are as useful as findings, because they show where the next round should go.
+- **The owner, on behalf of participants,** needs a retention record: what was collected, under which consent, where it is stored, and when it will be deleted. Recordings are deleted once their purpose ends.
 
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
+Label each finding with its provenance: existing feedback, desk research, sessions with real participants, expert review or simulation. A reader weighs "five sessions with new admins" differently from "inferred from app store reviews", and should be able to.
 
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Keep research where the team already keeps it, such as a research folder or repository, and link to it from the proposal rather than copying it. Raw recordings and identifying notes stay out of the code repository.

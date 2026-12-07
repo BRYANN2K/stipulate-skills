@@ -1,19 +1,38 @@
 # security-engineering — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Look first at the sketch: does it match the code as built, with every new route, store and outbound call on it? Then follow each ranked threat to its decision, and each mitigation to a test. Acceptable work has controls in place. Good work routes them through the project's default path, so the next feature inherits them, and names an owner and a review date for every accepted risk.
 
-- Requests without appropriate authentication or authorization fail with expected codes and behavior on the actually exposed interface.
-- Malformed or hostile input causes neither unintended execution nor data disclosure in responses or logs; the negative test is repeatable.
-- Secrets are absent from diffs, artifacts, and verification logs; their source and rotation procedure are identified.
-- Affected dependencies and images have versions/digests; blocking vulnerabilities are fixed before passing, or the contract is explicitly revised and reapproved with residual risk and dated follow-up.
-- A deliverable artifact is linked to its commit and executed controls. Verification covers the actually tested artifact; failed or unverified results block progress until correction or explicit revision and renewed approval.
+## Observations that count as evidence
 
-## Reconcile evidence
+- A test that goes red when the mitigation is removed and green when it is restored.
+- A request from a second ordinary user and from an anonymous caller refused on the interface actually exposed, with the project's refusal status.
+- A burst against login, one-time codes, signup, SMS or AI endpoints that trips the limit, and the spending cap visible at the provider.
+- A search of the built client bundle, source maps, image layers and logs that finds no secret, with each secret's source and rotation path named.
+- Lockfile entries that resolve to the intended packages at pinned versions or digests, and a dependency audit run on the current commit.
+- The deployable artifact's provenance or signature verified, linking it to its commit and to the checks that ran on it.
+- A forced failure of the identity provider or policy lookup that denies access and returns no stack trace, query or secret.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+These do not count on their own: a scan or pentest report on another commit, a Scorecard or vendor score, a policy document, a mitigation listed in the threat model without a test, and a test that was never seen failing. Read them as signals that point where to look.
 
-Counterexample to report: **The authorized path passes, but another user can access the same resource by changing its identifier.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+## The failure path to exercise
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+This domain usually breaks on a sibling path. The control sits on the main route but not on the export, the old API version, the admin tool, the background job or the direct database client holding the public key. Take every path to the asset from the sketch and call each one as an unauthorized principal. Then make a dependency of the decision fail, such as the identity provider or the policy store, and watch whether access opens.
+
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`, with the placeholders filled from the change:
+
+- Requests to `<resource>` from an anonymous caller or a second ordinary user are refused, shown by an automated test on the exposed interface.
+- When `<dependency>` fails, `<operation>` denies access and returns no internal detail.
+- `<secret>` is absent from the repository, the client bundle, build artifacts and logs; its source and rotation procedure are documented.
+- A leaked `<secret>` is revoked at the provider and replaced, confirmed by a refused call that uses the old value.
+- New dependencies resolve to the intended packages at lockfile-pinned versions or digests; blocking advisories are fixed, or the residual risk is accepted with an owner and a review date.
+- `<costly endpoint>` enforces a per-actor limit that a burst test trips, and its provider has a spending cap with an alert.
+- The released artifact is traceable to its commit and to the security checks that ran on it.
+- Authentication failures, authorization denials and privilege changes are logged with who, what and when, without credentials.
+
+## Limits
+
+An agent alone cannot observe production configuration it has no access to, provider consoles such as IAM policies and spending caps without credentials, real attack traffic, whether a leaked key was used before rotation, or an independent review. Those criteria stay `unverified` with the reason. With the user's authorization for their own production system, a non-destructive check of the deployed settings can close part of the gap.

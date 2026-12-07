@@ -5,7 +5,7 @@
 <br>
 
 [![Core skills](https://img.shields.io/badge/core_skills-7-A98BF5?style=flat-square)](#the-seven-skills)
-[![Domain extensions](https://img.shields.io/badge/domain_extensions-29-1D2027?style=flat-square)](#bring-the-right-expertise)
+[![Domain extensions](https://img.shields.io/badge/domain_extensions-32-1D2027?style=flat-square)](#bring-the-right-expertise)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](#quick-start)
 [![License](https://img.shields.io/badge/license-Apache--2.0-2563EB?style=flat-square)](LICENSE)
 [![X — @bryann2k_dev](https://img.shields.io/badge/%40bryann2k__dev-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/bryann2k_dev)
@@ -47,7 +47,7 @@ For **OpenCode v2**, run from your project directory:
 npx github:BRYANN2K/stipulate-skills
 ```
 
-This installs **all seven skills, all 29 bundled extensions, the seven `/stip-*` commands, and the native OpenCode plugin** in one run. The plugin adds the workflow sidebar, native worker tracking, and `/stip-settings`. For installation across projects:
+This installs **all seven skills, all 32 bundled extensions, the seven `/stip-*` commands, and the native OpenCode plugin** in one run. The plugin adds the workflow sidebar, native worker tracking, and `/stip-settings`. For installation across projects:
 
 ```sh
 npx github:BRYANN2K/stipulate-skills --global
@@ -82,7 +82,7 @@ $stip-bootstrap Adopt this repository. Preserve its conventions, map the project
 and identify the relevant domain extensions.
 ```
 
-For a new project, explain its intent and initialize Git first if necessary. Bootstrap prepares `AGENTS.md` and `.workflow/`; it makes all 29 extensions available locally without choosing your stack or selecting domains for a change.
+For a new project, explain its intent and initialize Git first if necessary. Bootstrap prepares `AGENTS.md` and `.workflow/`; it makes all 32 extensions available locally without choosing your stack or selecting domains for a change.
 
 In Claude Code, Grok Build, and OpenCode v2, invoke `/stip-bootstrap` instead. For explicit OpenCode command files, follow [slash-command setup](docs/clients.md#explicit-opencode-slash-commands). Bootstrap also creates or extends `CLAUDE.md` with an import of `AGENTS.md`, so Claude uses the same project guidance.
 
@@ -183,26 +183,28 @@ The pane's header shows the bound change's extensions as chips. While the change
 
 ## The seven skills
 
-| Skill | What it does | What you get |
+Each skill carries the tech lead's craft for its phase. The engine keeps the few hard locks; the skills explain how good engineers work, and why.
+
+| Skill | What it does | The craft it brings |
 | --- | --- | --- |
-| [stip-bootstrap](skills/stip-bootstrap/SKILL.md) | Adopts a new or existing project. | Project map, configuration, and workflow guidance. |
-| [stip-explore](skills/stip-explore/SKILL.md) | Explores intent with relevant available extensions. | A bounded idea and recorded decisions. |
-| [stip-validate](skills/stip-validate/SKILL.md) | Turns the discussion into a contract for user review. | Specification and acceptance criteria. |
-| [stip-apply](skills/stip-apply/SKILL.md) | Builds and corrects within the approved scope. | Implementation and relevant tests. |
-| [stip-check](skills/stip-check/SKILL.md) | Reconciles every criterion with current evidence. | Passed, failed, or unverified results. |
-| [stip-docs](skills/stip-docs/SKILL.md) | Updates documentation affected by the change. | Documentation grounded in the implementation. |
-| [stip-archive](skills/stip-archive/SKILL.md) | Promotes the accepted spec and closes the change. | Archived records and a scoped local commit. |
+| [stip-bootstrap](skills/stip-bootstrap/SKILL.md) | Adopts a new or existing project. | A project map, a **production map** (environments, deploy, data and backups, secrets, monitoring, rollback) and a glossary. |
+| [stip-explore](skills/stip-explore/SKILL.md) | Turns an idea into shared understanding. | A **tech-lead interview** in numbered rounds, each question with a recommended answer: the problem before the feature, appetite, the smallest useful version, one-way or two-way door, a premortem, the success signal in production. |
+| [stip-validate](skills/stip-validate/SKILL.md) | Turns the discussion into a contract you approve. | Observable `AC-n` criteria, an explicit out-of-scope list, a **walking skeleton** then **vertical slices**, agreed test seams, interface-first splits, expand–contract and a rollback path. |
+| [stip-apply](skills/stip-apply/SKILL.md) | Builds within the approved scope. | Prefactoring first, one slice at a time, **red, green, refactor** at the agreed seams; a test is never weakened to pass. |
+| [stip-check](skills/stip-check/SKILL.md) | Reconciles every criterion with current evidence. | A **two-axis review**: the spec, and the health of the code. The failure path is exercised; what cannot be verified stays unverified. |
+| [stip-docs](skills/stip-docs/SKILL.md) | Documents the verified behaviour. | A **runbook** (deploy, verify, roll back), "it's working if" signs, release notes, and a decision record for each one-way door. |
+| [stip-archive](skills/stip-archive/SKILL.md) | Promotes the accepted spec and closes the change. | A scoped local commit that explains why, a short **retro** that proposes the next guardrail, and what remains before production. |
 
 ## Bring the right expertise
 
-**28 optional extensions. Seven entry points stay seven.** Extensions contribute domain questions, requirements, and verification guidance to the same workflow. They are local reference packages, not extra top-level skills or executable plugins.
+**32 optional extensions. Seven entry points stay seven.** Each extension passes on how a practitioner of its domain thinks, works and judges the result: a posture ("think like a pentester"), reflex questions with recommended answers, a method, pitfalls written as better practice, and a review lens. They are craft, not rules, and local reference packages rather than extra top-level skills or executable plugins.
 
 | Domain | Available extensions |
 | --- | --- |
 | Product and experience | `product-strategy`, `user-research`, `storytelling`, `ux-design`, `visual-design`, `design-system`, `content-design`, `accessibility` |
-| Application engineering | `frontend-engineering`, `backend-engineering`, `api-integrations`, `database-engineering`, `mobile-engineering`, `desktop-engineering`, `cli-tooling` |
+| Architecture and engineering | `software-architecture`, `debugging-diagnosis`, `frontend-engineering`, `backend-engineering`, `api-integrations`, `database-engineering`, `mobile-engineering`, `desktop-engineering`, `cli-tooling` |
 | Infrastructure and operations | `cloud-engineering`, `devops-delivery`, `sre-operations`, `release-management` |
-| Data, AI, and assurance | `data-engineering`, `ai-engineering`, `analytics-experimentation`, `quality-engineering`, `security-engineering`, `privacy-engineering` |
+| Data, AI, and assurance | `data-engineering`, `ai-engineering`, `analytics-experimentation`, `quality-engineering`, `security-engineering`, `security-bughunting`, `identity-access`, `privacy-engineering` |
 | Reach and support | `build-in-public`, `seo-discoverability`, `customer-support` |
 
 The complete catalog is included in the installation. `$stip-bootstrap` copies it into `.workflow/extensions/` and registers available domains in the project configuration. Existing configured packages, customizations, and disabled entries are preserved.
@@ -255,6 +257,8 @@ The native OpenCode integration has been exercised in an isolated terminal proje
 | [Installation and first-feature guide](docs/getting-started.md) | Setup, prompt examples, updates, removal, and troubleshooting. |
 | [Workflow reference](docs/workflow.md) | Lifecycle commands, contracts, state, and evidence. |
 | [Domain extensions](docs/extensions.md) | Package installation, selection, and contribution rules. |
+| [Writing for agents](docs/writing-for-agents.md) | How skills and extensions are written: craft, not rules. |
+| [Before/after evaluation](docs/evaluations/2026-12-07-explore-before-after.md) | Blind comparison of the old and new tech-lead interview. |
 | [Contributing](CONTRIBUTING.md) | Engine changes and validation commands. |
 | [Security](SECURITY.md) | Boundaries and security reporting. |
 

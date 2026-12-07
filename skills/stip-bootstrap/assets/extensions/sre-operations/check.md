@@ -1,19 +1,36 @@
 # sre-operations — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Ask what the person on call would see if this broke now. Acceptable work has dashboards and logs. Good work has an alert that fires on a user-visible symptom, reaches a named person, and points to a first step that works, plus errors that trace to a release in one query.
 
-- The selected SLI is calculated from a defined source, population, and window and corresponds to observable user behavior.
-- The service meets the SLO target over the specified window in an identified environment or dataset; excluded periods are justified.
-- An alert fires on simulated or actual degradation and identifies a runbook action; decorative alerts do not pass.
-- A representative failure or restoration produces a result compared with the RTO/RPO or selected target.
-- Post-delivery measurements have an owner and deadline; their absence cannot be hidden by local `archive` closure.
+## Observations that count as evidence
 
-## Reconcile evidence
+- A test error raised in the deployed environment appears in the error tracker, tagged with the current release.
+- One request's log events, found by its request id, with the expected fields.
+- Liveness and readiness endpoints answering as designed, including readiness reporting unready when the instance cannot serve.
+- The external probe's history showing it ran against the public URL.
+- An injected failure firing the expected alert, delivered to the named person or channel within the detection time the owner expects, with a runbook link whose first step works.
+- A rollback or kill switch exercised, with its time to mitigate.
+- For an SLO: the SLI query, its source, window and exclusions, and its value over a stated period.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+What does not count: a dashboard, an alert rule that has never fired, a runbook nobody followed, an SLO document without a query, or an attainment figure computed over a shorter window than the one declared.
 
-Counterexample to report: **The dashboard exists, but a representative failure triggers no actionable alert.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+## The failure path to exercise
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+Operations usually fail silently. The alert never fires, fires into a channel nobody reads, or fires without a usable next step; a health check takes the fleet down with a dependency; errors cannot be tied to a deploy. Exercise the whole chain: break something on purpose, wait for the page, follow the runbook, mitigate, and confirm recovery through the external probe.
+
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`:
+
+- An error raised in <environment> appears in <tracker>, tagged with <release version>.
+- Every request log carries a request id, and one request can be followed across <services>.
+- When <dependency> fails, readiness reports unready while liveness stays healthy.
+- An external probe checks <journey> on <public URL> at an interval the owner chose.
+- When <symptom> occurs, <alert> reaches <person or channel> and links to a runbook whose first step mitigates it.
+- The SLI for <journey> is good events over valid events from <source>, with <owner's target> over <window>. A target such as 99.5% over 28 days is only an example until the owner declares one.
+
+## Limits
+
+SLO attainment, alert noise over weeks, real incident response and on-call load need production traffic and time. Report them as `unverified` with the observation period they need. An agent can wire a page but cannot commit a person to answer it; record who agreed to receive it.

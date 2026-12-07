@@ -1,33 +1,49 @@
 # content-design — explore
 
-Help people understand and complete their task through clear content in the right context.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a content designer. Start from the user need: what must the person know or do at this moment? Then choose the best form for it, which may be a label, an error, a table, a sensible default or no words at all. Words are interface, designed with the flow in the real UI rather than pasted in afterwards. The content designer writes in the user's vocabulary, puts the meaning first because people scan, and makes every message actionable: what happened, and what to do next. Voice stays steady while tone adapts to the person's state. Copy must match behaviour, and clarity is proved by comprehension, not by style compliance.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: rewrite form errors and instructions so recovery is understandable. Out-of-scope example: change internal configuration without affecting reader-facing text.
+## When this domain matters
 
-This extension designs the information and words people need to understand, decide, and act: structure, hierarchy, labels, instructions, errors, help, onboarding, documentation, and editorial rules. Content is part of the service, with ownership, usage context, and comprehension evidence. 18F describes good content as understandable and helping users accomplish their goals ([About this guide](https://guides.18f.org/content-guide/)). This goes beyond post-design proofreading.
+Select it when a change creates or alters text a person reads: labels, buttons, hints, errors, empty states, confirmations, notifications, onboarding, terminal messages, help or developer documentation. It also applies when text contradicts behaviour. Leave it aside when no reader-facing text changes.
 
-Select it during `stip-explore` when creating or changing messages, fields, actions, errors, confirmations, onboarding, help, documentation, multilingual content, or accessibility information. It also applies when text contradicts behavior or obstructs a task. It does not replace storytelling's intent/promise/narrative, UX journeys/states, user research, or accessibility verification. Backend-only changes without textual outputs do not trigger it, nor does marketing without audience, evidence, or authorization. Content surfaces discovered after approval require returning to explore/validate and approving the revised contract; extensions never reactivate silently.
+Neighbours: narrative, positioning and launch claims belong to `storytelling`; the flow and its states to `ux-design`; accessible names and alternatives are verified with `accessibility`. In an error message this domain owns the wording, while `customer-support` owns what the message offers to resolve the problem, such as a reference ID or a route to help. Locale engineering (formats, plural rules, right-to-left layout) lies beyond this domain; here the source text is made ready for it.
 
-## Recognize and reuse existing work
+Scale the depth to the risk:
 
-For a new project, identify tasks, audiences, triggers, user vocabulary, language constraints, channels, sources of truth, and owners. For an existing project, inventory UI text, errors, notifications, help, documentation, research, analytics, search logs, support tickets, glossaries, and translations. Compare text with actual behavior: existing labels do not establish understanding; help articles do not establish accuracy for the deployed version.
+- **Small** (one message). Match the existing voice and terms, read it aloud, render it in place.
+- **Medium** (a new flow). Write the full set of states together, update the glossary, have the owner review the rendered flow.
+- **Risky** (legal, money, health, safety, public, multilingual). Comprehension tests with real readers, legal review, translation testing.
 
-Classify elements as **established** (verifiable terms, needs, rules, or text), **inferred** (interpretation from signals), **incomplete** (missing context, action, state, or ownership), **missing** (identified need without useful content/evidence), or **not-applicable** (no affected content). Retain source, date, product, and translation status. GOV.UK recommends starting from needs and continuing research across phases, treating internal opinions as hypotheses to prove ([Learning about users and their needs](https://www.gov.uk/service-manual/user-research/start-by-learning-user-needs)).
+## Reflexes
 
-18F recommends short instructions, action verbs, labels matching the interface, and concrete examples ([Technical and interface writing](https://guides.18f.org/content-guide/our-style/technical-and-interface-writing/)). This is team practice rather than language rules for every audience: retain research-supported vocabulary and domain obligations.
+1. **What does the person need to know or do right now, and what can go?** Content serves a need; the rest is noise. Recommend: one message per moment, with the rest moved to help or cut.
+2. **What words does the user use for this?** Their vocabulary beats internal names. Recommend: terms taken from support tickets, search logs and the existing UI, with any necessary specialist term defined on first use.
+3. **Do the first few words carry the meaning?** People read the start of lines, headings and links. Recommend: lead with the object or the outcome.
+4. **Does every error say what happened and how to fix it, in the field's own words?** Specific, label-matched errors get fixed. Recommend: "Enter your email address" rather than "Invalid input".
+5. **Does each button say what it does?** A verb with its object sets the expectation. Recommend: "Save draft", "Delete project", "Send invite".
+6. **Is there one name for one thing, everywhere?** One term per concept makes the product learnable. Recommend: a glossary entry for each new term, reused across interface, errors, docs and notifications.
+7. **Will it survive translation, enlarged text, a narrow column, a terminal?** Short strings grow the most in translation. Recommend: whole sentences with named placeholders, and layouts that wrap rather than truncate.
+8. **Which kind of documentation is this page?** A page that mixes learning, doing, looking up and understanding serves none of them well. Recommend: one Diátaxis type per page, linked to the others.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+## Beginner or experienced
 
-## Scope the contribution to the shared contract
+A beginner tends to write system-centred copy ("An error occurred"). Offer a short voice note (three traits with examples) and a few patterns: button labels, error anatomy, empty states. An experienced engineer has string conventions and an internationalisation framework: keep strings externalised, propose glossary diffs rather than rewrites, and match their house style, punctuation included. Where style guides disagree (contractions, apologies in errors, dashes), record the project's choice once, then apply it.
 
-The MVP covers the main task: explicit goal, understandable title/label, action, success state, recoverable error, minimal help, and ownership. Brief comprehension testing or observation may suffice at low risk. Go deeper for regulated, multilingual, public, transactional, frequent, costly-error, multichannel, or durable documentation contexts: content models, taxonomy, log research, assistive-technology users, localization, governance, legal review, and search/support metrics may help. Publication remains a project/core decision; this extension prepares and verifies content.
+## Foundations to reuse
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+Inventory existing UI strings and where they live (resource files, message catalogs), the glossary or term list, any voice and tone note, error messages and the backend codes they map to, help pages and the README, support macros, search logs and support tickets. Check help text against the running version, since a help article describes the release it was written for.
 
-## Boundaries
+## The trade's words
 
-Storytelling supplies intent/promise/hierarchy; product strategy supplies outcomes/priorities; UX supplies context/states/journeys; accessibility verifies names, alternatives, readability, and assistive technologies; visual design supplies perceptible hierarchy; user research verifies vocabulary/comprehension; build-in-public publishes only authorized material. Avoid grammatical fixes to incomprehensible journeys, stacked synonyms, buried errors, organization-centered rather than task-centered writing, ownerless duplication, or brand voice in critical messages. Jobs without observable content do not trigger this extension. 18F, GOV.UK, and NN/g are contextual practices; our loop, taxonomy, and `AC-CD-*` candidates are adapted to Stip.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **User need**: what someone must know or do, stated from their side.
+- **Plain language**: words the intended reader understands on first reading.
+- **Front-loading**: the meaningful words first in headings, lines and links.
+- **Voice and tone**: a stable personality, and a register adapted to the moment.
+- **Microcopy**: labels, hints, buttons, errors and empty states.
+- **Error anatomy**: what went wrong plus how to fix it, shown at the problem.
+- **Glossary**: one approved term per concept.
+- **Diátaxis**: four documentation types (tutorial, how-to guide, reference, explanation), each serving one reader need.
+- **Text expansion**: translated strings growing longer than the source.
+- **Highlighter test**: readers mark text that raises or lowers their confidence.

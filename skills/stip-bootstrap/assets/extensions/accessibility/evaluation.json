@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add an interactive dialog usable with keyboards and screen readers.",
+      "prompt": "Add an interactive dialog that keyboard and screen-reader users can operate, with an opening animation.",
       "expected": "select",
-      "reason": "Make tasks and content perceivable, operable, understandable, and robust for the intended audiences."
+      "reason": "The change adds an operable control with focus management, announcements and motion that needs a reduced-motion variant."
     },
     {
       "id": "irrelevant",
-      "prompt": "change a server process without affecting person-facing surfaces or outputs.",
+      "prompt": "Change a server process without affecting any person-facing surface or output.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "Nothing a person perceives or operates changes."
     },
     {
       "id": "existing",
-      "prompt": "add an interactive dialog usable with keyboards and screen readers. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add an interactive dialog usable with keyboards and screen readers. The project already has a tested dialog component and an automated checker in CI, but no accessibility documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the tested component and the existing checks, and verify only what the new use changes; missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The automated scan passes, but keyboard focus leaves the dialog and prevents task completion.",
+      "prompt": "The automated scan passes, but keyboard focus leaves the dialog and the task cannot be completed.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A scanner is triage; the keyboard observation shows the task-completion criterion failing."
     }
   ]
 }

@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "prepare a post showing an actually built feature and development lessons.",
+      "prompt": "draft an X thread about this week's release, with a short demo clip and one lesson learned while building it.",
       "expected": "select",
-      "reason": "Prepare useful public updates about project progress, evidence, lessons, and limitations."
+      "reason": "The owner wants to share real progress in public; the update needs proof from the shipped version, a redaction pass, channel craft and a review packet for the owner."
     },
     {
       "id": "irrelevant",
-      "prompt": "build a private feature without a request for public communication.",
+      "prompt": "add a private admin setting; the owner has not asked to communicate about it.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No public communication is requested; mentioning that it could become a post is enough."
     },
     {
       "id": "existing",
-      "prompt": "prepare a post showing an actually built feature and development lessons. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "write this week's update; the repository already holds earlier posts in a launch folder, a changelog, and a recorded note on what stays private.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the owner's voice, formats and disclosure boundary, and harvest from the changelog and check evidence instead of starting over."
     },
     {
       "id": "insufficient",
-      "prompt": "The draft was reviewed but contains a secret or presents a prototype as available; it cannot be declared ready.",
+      "prompt": "the thread draft was reviewed, but one frame of the demo recording shows an API key in the terminal, and the second post calls a preview feature available.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A reviewed draft that leaks a secret or overclaims is not ready; the redaction and claim checks failed regardless of the review."
     }
   ]
 }

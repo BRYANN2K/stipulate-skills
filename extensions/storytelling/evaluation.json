@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "align landing-page, onboarding, and demo promises with delivered capabilities.",
+      "prompt": "write the launch section of the landing page, the release note and a demo script for the new offline mode.",
       "expected": "select",
-      "reason": "Connect intent, a supportable promise, messaging, and consistent narrative across product surfaces."
+      "reason": "A promise reaches an audience across several surfaces; positioning, a before-and-after from the real build, and claims tied to evidence decide whether the story lands and holds."
     },
     {
       "id": "irrelevant",
-      "prompt": "fix an internal calculation without changing product positioning or messages.",
+      "prompt": "fix a rounding error in an internal billing calculation; no customer-facing copy or claim changes.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No audience-facing promise or story is affected."
     },
     {
       "id": "existing",
-      "prompt": "align landing-page, onboarding, and demo promises with delivered capabilities. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "announce a new export feature on a product that already has positioning notes, a voice guide and a landing page.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Align the announcement with the existing positioning and voice, deliver a claim-to-evidence map, and flag contradictions instead of writing a new narrative."
     },
     {
       "id": "insufficient",
-      "prompt": "The narrative is consistent across pages but promises a capability absent from the delivered product.",
+      "prompt": "the launch story reads consistently across landing page, onboarding and release note, but its headline promises a sync feature that is still behind a flag in production.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A claim that is false for the deployed version is a say–do gap; coherence across surfaces does not make it true."
     }
   ]
 }

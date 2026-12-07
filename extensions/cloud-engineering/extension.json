@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "cloud-engineering",
-  "description": "Design reproducible cloud resources with access controls, recovery, health, and cost considerations.",
+  "description": "Build cloud environments from code on managed services, with workload identities, least privilege, backup policy, matching environments, cost limits and clean teardown.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

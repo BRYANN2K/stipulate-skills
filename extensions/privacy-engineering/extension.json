@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "privacy-engineering",
-  "description": "Bound personal data processing through purpose, minimization, access, retention, and rights.",
+  "description": "Collect less personal data, and make its purpose, retention, consent and deletion work in code.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

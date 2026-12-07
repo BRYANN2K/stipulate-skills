@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "create a pipeline that produces a traceable artifact and supports controlled rollback.",
+      "prompt": "Set up a pipeline that builds our container image once, deploys it to staging and then production, and lets us roll back to the previous image.",
       "expected": "select",
-      "reason": "Make the build and delivery path reproducible, observable, and recoverable."
+      "reason": "The change creates the path from commit to running artifact: build once, promote by digest, smoke test after deploy, and a rollback that has been exercised."
     },
     {
       "id": "irrelevant",
-      "prompt": "rewrite text without affecting build, pipeline, or delivery.",
+      "prompt": "Rewrite the onboarding copy on the settings page; the existing pipeline ships it unchanged.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "The change only travels the delivery path without altering it; the core's checks are enough."
     },
     {
       "id": "existing",
-      "prompt": "create a pipeline that produces a traceable artifact and supports controlled rollback. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add a staging environment to a project whose workflow already builds, tests and deploys to production, with the host's instant rollback.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Read the existing workflow and its runs, then extend it so staging runs the same steps on the same artifact; replacing a working pipeline adds risk without value."
     },
     {
       "id": "insufficient",
-      "prompt": "The pipeline is green but rebuilds a different artifact during promotion.",
+      "prompt": "The pipeline is green and the deploy job succeeded, but the production step rebuilds the image and no instance's version was checked.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A rebuilt artifact never ran the tests, and a finished job does not show that the new version serves; the digest match and the smoke test are missing."
     }
   ]
 }

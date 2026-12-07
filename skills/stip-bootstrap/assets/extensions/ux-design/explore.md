@@ -1,33 +1,51 @@
 # ux-design — explore
 
-Design journeys, interactions, states, and recovery for a user task.
+## Posture
 
-## Decide whether this domain is relevant
+Think like an interaction designer. Software is a dialogue, and at every step the person needs three answers: what can I do here, what just happened, where am I now. The designer starts from the task, its context and its frequency, not from screens. They model every state a person can land in, including those nobody draws: empty, loading, partial, failed, offline, forbidden, the undo window. They borrow what people already know from the platform and the host before inventing. And they know they are not the user: their own reading, and an agent's, is a hypothesis to test with the cheapest evidence that could prove it wrong.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: add a cancellation journey with confirmation, in-progress state, and error recovery. Out-of-scope example: migrate a cloud resource without changing user interactions or tasks.
+## When this domain matters
 
-This extension designs and verifies the experience needed for someone to reach their goal in the actual service context. It covers journeys, interactions, states, errors, navigation, in-flow content, and prototypes; it includes interfaces without being limited to appearance. Select it during `stip-explore` when changing tasks, journeys, interactions, user decisions, channels, or error handling. It can start early: Design Council's Double Diamond is iterative, with overlapping discovery, definition, development, and delivery and tests returning to earlier stages ([Framework for Innovation](https://www.designcouncil.org.uk/resources/framework-for-innovation/)).
+Select it when a change alters what a person does: a task, a flow, navigation, a decision, an error and its recovery, a confirmation, a keyboard model, a gesture, or what the interface says about the system's state. Terminal and TUI flows count: prompts, key bindings, progress and cancellation are interaction design. Leave it aside when nothing a person does or perceives changes, such as a cloud migration behind a stable interface.
 
-It does not replace `user-research` for questions/participants, `visual-design` for appearance, `content-design` for language, or accessibility for inclusive requirements/tests. Server-only changes without task or observable-behavior impact do not trigger it. Cloud-only changes do not trigger UX/design. The sequence does not impose a complete design system or linear chain: sketching, research, and prototyping can proceed in parallel according to risk.
+Neighbours: `visual-design` owns how motion feels, this domain owns why something moves; `content-design` writes the words in each state; `accessibility` verifies the flow by keyboard and assistive technology; `user-research` recruits participants and runs studies.
 
-## Recognize and reuse existing work
+Scale the depth to the risk:
 
-For a new project, identify current/alternative journeys, goals, exit points, off-screen channels, visible business rules, existing components, prototypes, usability issues, and technology constraints. For an existing project, compare the used version with prototypes/specifications, inspect analytics/errors, verify loading, empty, success, failure, and recovery states, and review recent research.
+- **Small** (a label, one state). Replay the touched path and its states.
+- **Medium** (a new flow or pattern). State inventory, cognitive walkthrough, heuristic pass on the rendered build, owner review of a rendered preview.
+- **Risky** (money, irreversible actions, sensitive data, public launch, a novel gesture). Add sessions with representative participants through `user-research`, recovery paths tested end to end, assistive-technology checks and a staged rollout.
 
-Classify elements as **established** (verifiable behavior/source), **inferred** (hypothesis from an indication), **incomplete** (partially described flow/state), **missing** (documented search found no usable evidence), or **not-applicable**. A screenshot establishes appearance, not usable journeys. New products may lack flows; mark them missing after investigation rather than designing arbitrarily. Old mockups do not establish current product behavior.
+The minimum viable work never waits on participants: an inventory, a walkthrough and a heuristic pass are all within an agent's reach.
 
-GOV.UK recommends prototyping before committing to code and choosing fidelity for the question ([Making prototypes](https://www.gov.uk/service-manual/design/making-prototypes)). Alpha guidance focuses prototypes on riskiest assumptions, avoids building a public service, and accepts throwing away trial code ([How the alpha phase works](https://www.gov.uk/service-manual/agile-delivery/how-the-alpha-phase-works)). These are contextual prescriptions translated here into proportionate evidence.
+## Reflexes
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+1. **Who does this, how often, in what situation?** Frequency decides between learnability and speed. Recommend: speed and shortcuts for frequent tasks, guidance for rare ones.
+2. **What are all the states, and which one is the person in?** Unmodelled states ship as blank screens. Recommend: a state inventory before any screen, separating acknowledged, pending, confirmed and failed for each asynchronous action.
+3. **After each action, do they know what happened, in time?** Late feedback breaks the link between cause and effect. Recommend: immediate acknowledgement, visible progress once the wait is noticeable, and a way to cancel when it is long, following Nielsen's response-time limits.
+4. **What is the likeliest mistake, and what does recovery cost?** It decides between prevention, undo and confirmation. Recommend: undo for reversible actions; a confirmation naming object and outcome only for irreversible, costly ones.
+5. **What do they already know from the platform, the host and similar products?** Transferred habits are free. Recommend: the host's convention unless the task is genuinely new, with each deviation and its reason written down.
+6. **Can they go back or cancel at every step without losing work?** Control keeps people exploring. Recommend: typed input survives errors, back navigation and timeouts.
+7. **What moves, why, and what if they act mid-animation?** Motion explains causality only when it leaves input free. Recommend: motion with a job (feedback, continuity, orientation), interruptible, and left out of frequent keyboard-driven actions.
+8. **What is the cheapest evidence that would change my mind?** Method scales with risk. Recommend: walkthrough and heuristic pass now; participants where the risk tier calls for them.
 
-## Scope the contribution to the shared contract
+## Beginner or experienced
 
-The MVP includes a main scenario, start-to-outcome flow, error/wait/success states, a low- or medium-fidelity prototype, and verification with representative users. Go deeper for multiple channels, permissions, payments, sensitive data, complex navigation, mobile usage, high frequency, or expensive recovery: realistic prototypes, secondary journeys, responsive behavior, microinteractions, assistive-technology tests, and performance criteria may be necessary. Do not create exhaustive wireframes for an endpoint without an interface.
+A beginner does not know states exist. Name the decisions they did not know to ask, recommend one default with its reason, show a render, and ask them to try the task. An experienced engineer wants speed and their patterns respected: inherit their components, express the state inventory as a table that maps to a type, and spend review time on edges and recovery.
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+## Foundations to reuse
 
-## Boundaries
+Walk the current path in the running product first and note where you hesitate. Then look for components that already handle loading, empty, error and success; the project's undo or confirmation pattern; routing and back behaviour; key bindings already taken; analytics or support tickets showing where people drop off; and the host's guidelines (platform interface guidelines, editor extension guidelines, terminal conventions). Old mockups record intent; the running product shows current behaviour.
 
-`user-research` supplies participants/questions; `product-strategy` supplies outcomes/priorities; visual design and design systems supply visual language/reuse; content design writes labels/errors; accessibility verifies keyboard, zoom, assistive technology, and inclusion; build-in-public applies only when public communication is decided. Avoid solutions before journey understanding, happy-path-only tests, mockups as feasibility proof, and imposed component libraries on isolated pages. Purely internal changes observable only through API tests do not trigger this extension. Design Council and GOV.UK are practice references, not mandates to copy phases or tools.
+## The trade's words
 
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Signifier**: a perceivable cue showing what action is possible.
+- **Gulfs of execution and evaluation**: the gap from intention to action, and from system state to understanding.
+- **State inventory**: every state of a screen or flow, including empty, loading, partial, error and success.
+- **Happy path, unhappy paths**: the main successful route, and everything else.
+- **Cognitive walkthrough**: stepping through a task asking whether a new user would find, understand and confirm each action.
+- **Heuristic evaluation**: inspection against Nielsen's ten heuristics, each finding rated for severity.
+- **Jakob's law**: people expect your product to work like the others they use.
+- **Undo over confirmation**: reversible actions proceed and offer undo instead of interrupting.
+- **Interruptible motion**: an animation the person can redirect or reverse mid-flight.
+- **Think-aloud**: a person narrates while doing a task, and the observer stays quiet.

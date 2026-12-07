@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add mobile synchronization after suspension and network recovery.",
+      "prompt": "Let users draft an expense report offline in the iOS and Android app and sync it when the network returns.",
       "expected": "select",
-      "reason": "Build and verify a mobile experience across its lifecycle, network, permissions, and distribution."
+      "reason": "The change depends on process death, offline writes and sync on real devices, which this domain owns."
     },
     {
       "id": "irrelevant",
-      "prompt": "fix a web page without affecting native mobile behavior or a mobile package.",
+      "prompt": "Change the pricing table on the marketing website. No app build, push notification or mobile API changes.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No app, device behaviour or mobile release is affected; a responsive web page is frontend work."
     },
     {
       "id": "existing",
-      "prompt": "add mobile synchronization after suspension and network recovery. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add receipt capture with the camera to the expense flow. The app already has a permission helper with in-context rationale, a local database as source of truth and a CI signing setup, but no mobile documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the permission helper, data layer and signing pipeline, and fill only the gap. Missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The simulator shows the screen, but resuming after suspension loses an operation in progress.",
+      "prompt": "The draft screen works in the iOS simulator, but no one killed the process in the background on a physical device, and resuming after suspension loses the draft in progress.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "The observed loss contradicts the expected outcome, and simulator-only runs do not show device lifecycle behaviour, so the criterion is failed or unverified."
     }
   ]
 }

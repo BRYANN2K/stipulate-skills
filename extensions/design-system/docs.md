@@ -1,9 +1,10 @@
 # design-system — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For consumers and maintainers: API, states, examples, usage rules, accessibility, compatibility, migration, ownership, and deprecation.
-
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+- **Consumers** (engineers and agents building screens) need, for each component: when to use it and when another fits better, how it works, its props, variants and states, its accessibility behaviour, and a real-content example. Undocumented parts get rebuilt.
+- **The same consumers need the tokens by purpose**, not only by value, grouped by role, with the theme and mode axes explained.
+- **Upgraders** need, per version, the changelog, deprecations with their replacements, and migration guides or codemods.
+- **Contributors** need the promotion criteria (useful, unique, used in more than one place), the naming taxonomy, the review path, the owner, and where to report issues.
+- **Designers** need the mapping between the design tool and code, and which side is the source of truth.
+- **An agent reading the repository** needs the same docs as plain files beside the code, so it reuses components instead of inventing new ones.
