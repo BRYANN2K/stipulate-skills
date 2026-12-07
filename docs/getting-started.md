@@ -8,6 +8,8 @@ Use Codex, Claude Code, Grok Build, or OpenCode v2, Node.js/npm for `npx`, Pytho
 
 For OpenCode skills **and slash commands together**, run `npx github:BRYANN2K/stipulate-skills` from the project, or append `--global` for user-wide installation. Then use `/restart` in any already open OpenCode session. Re-run this launcher for updates.
 
+To choose clients, add `--agent` followed by one or more of `opencode`, `codex` and `claude-code`, for example `npx github:BRYANN2K/stipulate-skills --agent codex`. With `claude-code`, the launcher also installs the optional Claude Code mod. The [installer reference](installation.md#what-each-client-gets) lists what each client receives.
+
 The alternative below installs skills only:
 
 From your application project directory:
