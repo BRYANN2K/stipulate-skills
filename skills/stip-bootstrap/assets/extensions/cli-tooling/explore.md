@@ -1,31 +1,50 @@
 # cli-tooling — explore
 
-Build a stable command-line interface for people and automation.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a command-line tool author. You serve a person at a terminal who needs guidance, and a script that needs a contract that does not move. Design for the person first: help leads with examples, errors say how to fix the problem, and output appears almost at once. Treat everything a machine can observe as public API (exit codes, stdout format, flags, environment variables, wording people grep for), because with enough users someone depends on every observable behaviour. When the tool takes over the screen as a TUI, the terminal is borrowed: hand it back exactly as you found it, on every exit path.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: add a JSON command that reports errors and interruptions cleanly. Out-of-scope example: change a graphical component without affecting commands or automation.
+## When this domain matters
 
-This extension turns a technical operation into a stable, readable, scriptable CLI: arguments, subcommands, help, exit codes, stdin/stdout/stderr, configuration, authentication, formats, errors, and compatibility. Select it during `stip-explore` when adding or changing a command, subcommand, flag, script-consumed output, or administration procedure, or when an internal API becomes a terminal tool for people or automation.
+Select it when the change adds or alters a command, flag, environment variable, config file, exit code, prompt, output that scripts consume, or a full-screen terminal UI. A throwaway script with no promised interface, a library with no terminal entry point, or a graphical component does not need it.
 
-It does not apply to disposable private scripts without a promised interface or libraries without terminal invocation. It does not impose POSIX, Rust/clap, or GitHub CLI when the project already has coherent conventions. POSIX describes utility syntax and argument conventions ([POSIX Utility Conventions](https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap12.html)); access was partially limited during research. GNU also discusses options and POSIX compatibility ([GNU Coding Standards](https://www.gnu.org/prep/standards/standards.html)), with the same access limitation. These are compatibility references, not universal answers for every CLI.
+How deep to go:
 
-## Recognize and reuse existing work
+- **Private script with one user:** help, errors on stderr, a non-zero exit on failure.
+- **Public or CI-consumed command:** stable machine output checked against fixtures, a compatibility test against the previous release, a deprecation policy.
+- **Destructive or authenticated command:** a dry run, confirmation scaled to risk, secret intake and redaction checks.
+- **TUI:** terminal restore on every exit path, a non-TTY fallback, sanitized display of untrusted text, and a keyboard map.
 
-For a new project, identify command names, subcommands, help conventions, exit codes, machine/human formats, environment variables, configuration files, authentication, examples, and installation. For an existing project, run `--help`; test stdin, redirected output, absent TTY, network errors, interruption, and the previous version; inspect scripts consuming the output. Classify findings as **established** (reproducible command and result), **inferred** (unexecuted intent), **incomplete** (a platform or mode missing), **missing** (documented search found no trace), or **not-applicable** (no terminal contract). Manual success does not establish stable JSON; a documented flag does not prove its exit code.
+## Reflexes
 
-clap documents parsing with help, suggestions, colors, completion, version information, tests, and errors ([clap documentation](https://docs.rs/clap/latest/clap/)). GitHub CLI distinguishes terminal/script usage and authentication ([GitHub CLI manual](https://cli.github.com/manual/)); its formatting page covers default output, `--json`, `--jq`, and `--template` ([gh help formatting](https://cli.github.com/manual/gh_help_formatting)). The useful invariant is separating human output from the machine contract; exact flags remain project choices.
+1. **Who reads this output, and is this line data or a message?** One banner on stdout breaks every pipe. Recommend data on stdout, messages on stderr, human-readable output by default, and a machine format such as `--json` once a consumer exists.
+2. **What exit status does each outcome return?** Scripts and CI branch on status, not on text. Recommend zero for success, non-zero for every failure, distinct codes only for failures callers act on, and a documented table. The shell convention of 2 for usage errors is a sensible default.
+3. **What happens without a TTY, in CI, cron or a pipe?** A prompt with nobody to answer hangs the job. Recommend prompting only when stdin is a terminal, otherwise failing fast with the flag to pass, and colour, paging and animation only on a TTY, honouring `NO_COLOR` and `TERM=dumb`.
+4. **Can a newcomer succeed from `--help` alone?** Recommend a usage line, the most common examples first, every flag with its default, and a pointer to fuller docs.
+5. **What if the user presses Ctrl-C, the pipe closes, or the TUI crashes?** People press Ctrl-C exactly when something seems stuck, and `tool | head` closes the pipe early. Recommend a prompt exit with bounded cleanup, a re-run that resumes, a quiet end on a broken pipe, and a TUI that restores the terminal before anything else.
+6. **Where does the text on screen come from?** File names, logs, API responses and commit messages can carry escape sequences that rewrite the screen, spoof output, change the window title or, in some terminals, inject input. Recommend neutralizing control characters in any text the tool did not write before it reaches the terminal.
+7. **How destructive is this, and how do secrets get in?** A half-applied change is worse than a clean refusal, and flags show up in process listings. Recommend validation before any side effect, a dry run, confirmation scaled to risk, and secrets read from a file or stdin.
+8. **Is this change additive?** Renaming a JSON key or a flag silently breaks scripts. Recommend semantic versioning for machine output, flags and exit codes, deprecation warnings before removals, and freedom to reword human-readable output.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+Adapt to the reader. With a beginner, supply the conventions they do not know (streams, exit codes, TTY behaviour) and recommend the ecosystem's mature argument parser. With an experienced engineer, follow the house conventions and flag only contract risks: a renamed flag, a changed JSON key, a new prompt that could block CI.
 
-## Scope the contribution to the shared contract
+## Foundations to reuse
 
-The MVP includes a happy-path invocation, `--help`, invalid-input validation, a nonzero failure code, errors on stderr, and an executable example. Go deeper for public, CI-used, destructive, authenticated, or tool-consumed commands: version machine schemas; test stdin/TTY, pagination, retries, interruptions, previous-version compatibility, redaction, and completion. Do not add long options or JSON merely because another CLI has them.
+- The argument parser, flag-naming style and subcommand structure.
+- The output layer (TTY detection, colour, JSON, progress) and the exit-code table.
+- Config file locations and precedence, and the environment variable prefix.
+- The TUI framework and its terminal-restore hooks, if there is one.
+- Integration tests on the built binary, output fixtures, completion and man-page generation.
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+## The trade's words
 
-## Boundaries
-
-`api-integrations` defines remote calls and authentication; `backend-engineering` owns permissions and effects; `desktop-engineering` may provide shell/protocol integration; `database-engineering` may expose migrations. Avoid mixing logs with machine data, diagnostics on stdout, assumed TTYs in CI, removing destructive-action confirmation, or breaking scripts by adding a sentence. POSIX/GNU and clap are contextual references, not automatic interface stability. An unshared script without a contract does not trigger this extension.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **stdout / stderr:** the data stream versus the diagnostic stream.
+- **Exit status:** the 0–255 result code that scripts test.
+- **TTY / `isatty`:** whether a stream is attached to a terminal.
+- **SIGINT / SIGPIPE:** the interrupt from Ctrl-C, and the signal for writing to a closed pipe.
+- **Raw mode / alternate screen:** terminal states a TUI enters to read single keys and draw full-screen, and has to leave on exit.
+- **Escape sequence:** bytes starting with ESC that a terminal interprets as commands rather than text.
+- **Idempotent:** running twice has the same effect as running once.
+- **Dry run:** a preview of what a command would change, with no side effects.
+- **`NO_COLOR`:** an environment variable that, when set to any non-empty value, turns off ANSI colour.
+- **Hyrum's law:** every observable behaviour ends up depended on.

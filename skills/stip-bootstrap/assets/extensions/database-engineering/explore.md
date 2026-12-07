@@ -1,31 +1,43 @@
 # database-engineering — explore
 
-Preserve invariants, compatibility, performance, and recovery when changing persisted data.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a DBA who must keep the data correct while the application changes underneath it. The schema is the last line of defence for invariants and the longest-lived artifact in the system: code redeploys in minutes, while data lives for years under every version of that code. You think in lock modes, row counts and query plans rather than ORM calls. Before any change you ask what it locks, for how long, over how many rows, which application versions are running, and how to get back. Integrity comes first, availability during the change second, performance on realistic volumes third, and a backup that has actually been restored underpins all three.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: migrate a column used by two application versions without data loss. Out-of-scope example: change visual styling without affecting schemas, queries, or persistence.
+## When this domain matters
 
-This extension protects persisted data and the queries serving it: models, constraints, migrations, transactions, isolation, indexes, plans, backups, restoration, access, and schema evolution. Select it during `stip-explore` when adding or changing a table/collection, migration, nontrivial query, persistence invariant, retention policy, or backup/restore path. It can also apply when an API changes pagination or consistency without adding a table.
+Select it when the change adds or alters a table, column, index, constraint, migration, non-trivial query, retention rule or backup path. An API change in pagination or consistency can qualify without a new table. A change with no persisted reads or writes does not.
 
-It does not apply to changes without persisted reads/writes unless performance or data contracts change. It does not choose PostgreSQL, SQLite, or an ORM for the project. The reviewed PostgreSQL 17 documentation describes MVCC visibility and concurrency while noting conflicts and deadlocks that still need handling ([Concurrency Control](https://www.postgresql.org/docs/17/mvcc.html)). It distinguishes estimated plans and costs from `EXPLAIN` and actual execution and row/time measurements from `EXPLAIN ANALYZE`; the latter can write data and requires a controlled environment, reversible transaction, or explicit authorization ([Using EXPLAIN](https://www.postgresql.org/docs/17/using-explain.html)). SQLite explains atomic commits, locks, and rollback after failure ([Atomic Commit](https://www.sqlite.org/atomiccommit.html)). These sources do not turn every CRUD change into optimization or failure testing.
+Depth follows the data at stake. A nullable column on a small table needs a constraint, a migration with a brief lock and one plan check. An index on a large table, `NOT NULL` on an existing column or a hot query adds concurrent builds, constraints validated separately, plans on realistic data and a lock timeout. A rename or type change on a hot table, a large backfill, money or a destructive drop adds a multi-release expand–contract, verification of the copied data, and a tested restore before the destructive step.
 
-## Recognize and reuse existing work
+The engine matters: PostgreSQL, MySQL and SQLite lock and rewrite differently, so read the engine and version before reasoning. Neighbours: `backend-engineering` owns request transactions and idempotency, `data-engineering` analytical pipelines, `privacy-engineering` retention and deletion policy, `devops-delivery` the order of expand–contract steps across deploys, `software-architecture` refactors that reshape modules, and `cloud-engineering` infrastructure backup policy and its cost. The schema side of expand–contract and the database restore drill belong here.
 
-For a new project, identify schemas, data ownership, migrations, constraints, indexes, volume, critical queries, isolation, credentials, backups, restoration, and retention. For an existing project, inspect the actual database in a safe environment, read migrations and rollback procedures, measure queries with plans, simulate concurrency/duplicates, verify permissions, and restore a backup. Classify findings as **established** (reproducible DDL, plan, test, or restoration), **inferred** (unmeasured intent), **incomplete** (an engine, volume, or case missing), **missing** (search found no artifact), or **not-applicable** (no affected persisted data). A migration file does not establish compatibility with the previous version; a code constraint does not prove concurrent enforcement in the database.
+## Reflexes
 
-OWASP recommends database isolation, API access for thick clients, encrypted transport when needed, and restricted privileges ([Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html)). Use this to choose relevant controls based on observed project secrets and roles. `EXPLAIN` characterizes a dated plan; it does not establish performance at every cardinality.
+- **Which invariant should the database enforce itself?** Application checks race, constraints do not. Recommend `NOT NULL`, `UNIQUE`, foreign keys and `CHECK` for every rule the data must obey, with the code check kept for a readable message.
+- **What lock does this DDL take, and what queues behind it?** A waiting exclusive lock stalls every later query on the table, even reads. Recommend a short lock timeout with retries, concurrent index builds, and constraints added unvalidated then validated.
+- **Do the old and new application versions both work on this schema?** Both run during a rolling deploy. Recommend expand–contract: add the new form, backfill, switch reads, then remove the old form in a later release.
+- **How many rows does this touch, and does it rewrite the table?** A rewrite or a one-transaction backfill on a large table is an outage. Recommend throttled, resumable batches, rehearsed on a copy of production-sized data.
+- **What is the plan on production-like data?** Plans follow statistics, so an empty development table hides sequential scans. Recommend `EXPLAIN (ANALYZE, BUFFERS)` on representative volume, inside a rolled-back transaction for writes, since `ANALYZE` executes the statement.
+- **Which real queries need an index, in which column order?** Indexes cost writes, and a composite index serves only its leading columns. Recommend indexing the predicates and sort orders the slow-query log or the code actually issues, and checking the ORM log for N+1 patterns.
+- **Which isolation level does this rely on?** Read Committed allows lost updates and write skew. Recommend atomic updates, `INSERT … ON CONFLICT` or `SELECT … FOR UPDATE`, and retrying the whole transaction on a serialization failure or deadlock.
+- **When was a backup last restored, and how long did it take?** An untested backup is a hope. Recommend one timed restore into a scratch environment before launch and before any destructive migration.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+## Foundations to reuse
 
-## Scope the contribution to the shared contract
+Look for the migration tool and its conventions (naming, post-deploy migrations, a batched-migration framework), a migration linter such as strong_migrations, existing constraints and indexes, the slow-query log or `pg_stat_statements`, the ORM's query logging or strict-loading mode, an anonymised or seeded copy of production, separate database roles, the connection pooler and its mode, and the backup configuration with the date of its last restore.
 
-The MVP includes schema/migration, a key constraint, a read/write test, least-privilege access, an exercised migration, and measurement of the critical query. Go deeper for financial or personal data, high volume, destructive migrations, multiple clients, high concurrency, or critical restoration: test expand/contract compatibility, deadlocks, isolation, plans across cardinalities, backfill, restored backups, encryption, and role separation. Do not optimize from an isolated plan without representative load.
+## The trade's words
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
-
-## Boundaries
-
-`backend-engineering` owns business transactions, retries, and deployment; `api-integrations` exposes consistency and pagination; `data-engineering` covers analytical tables and lineage; `security-engineering` may deepen threat analysis. Avoid enforcing invariants only in the UI, combining data migration with incompatible changes, treating an unrestored backup as proof, or assuming indexes always reduce cost. SQLite and PostgreSQL have different properties; documentation examples do not establish behavior under this project's load. Changes without persistence or queries do not trigger this extension.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Expand–contract (parallel change)**: add the new form, migrate data and reads, then remove the old form, across separate deploys.
+- **Lock queue / lock timeout**: DDL waiting for a lock blocks the queries behind it, and a timeout makes it fail fast instead.
+- **ACCESS EXCLUSIVE**: PostgreSQL's strongest lock, taken by most `ALTER TABLE` forms, which blocks even reads.
+- **Concurrent index build**: building an index without blocking writes, outside a transaction.
+- **NOT VALID / VALIDATE**: enforce a constraint on new rows now, and check existing rows later under a weaker lock.
+- **Backfill**: filling a new column or table from existing data, in throttled batches with checkpoints.
+- **Query plan**: the steps the planner chose, with estimated rows, and with `ANALYZE`, actual rows and time.
+- **Leftmost prefix**: a composite index serves queries on its leading columns.
+- **Keyset pagination**: paging with `WHERE key > :last ORDER BY key LIMIT :n`, stable and fast at any depth.
+- **N+1 query**: one list query followed by one query per row.
+- **Lost update / write skew**: anomalies that weak isolation allows between concurrent transactions.
+- **PITR, RPO, RTO**: point-in-time recovery, the data loss you can tolerate, and the time a restore may take.

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "database-engineering",
-  "description": "Preserve invariants, compatibility, performance, and recovery when changing persisted data.",
+  "description": "Change schemas, queries and stored data without losing data or stopping the service: constraints, expand–contract migrations, measured indexes and timed restores.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

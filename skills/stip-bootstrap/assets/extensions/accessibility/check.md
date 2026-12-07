@@ -1,21 +1,39 @@
 # accessibility — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Start with the critical task by keyboard, then read the accessibility tree, then use a screen reader on the routes in scope. Acceptable work passes the scanner and the keyboard walkthrough. Good work also announces what changes, moves focus predictably, holds up under zoom, forced colours and reduced motion, and reports precisely what was and was not tested.
 
-- The declared critical task works using only a keyboard with visible focus, predictable order, and observable activation/state feedback; automated reports alone are insufficient.
-- Nontext information, fields, controls, errors, and dynamic changes have alternatives or accessible names verified in the intended environment.
-- A matrix links every selected WCAG/contractual requirement to a state, test method, date, and result; untested requirements remain unverified.
-- Critical journeys/components are replayed with declared browsers/technologies, and blocking defects have verified fixes. Default acceptance of a defect leaves the criterion unverified until an explicitly approved contract revision.
-- In-scope statements/audits identify coverage, limits, known issues, contact paths, remediation plans, and a version.
+## Observations that count as evidence
 
-Candidate IDs belong to this reference. During `stip-validate`, explicitly map them to unique `AC-n` IDs in `spec.md`; the engine does not do this automatically. Unverified criteria cannot pass check without evidence or an approved contract revision.
+- A keyboard walkthrough of the task, recording each step, where focus went and whether it was visible.
+- Accessibility-tree snapshots per state, showing role, name and state.
+- Automated scan results with tool, version, screen, state and date, and "needs review" items listed as manual work.
+- Renders at high zoom and narrow width, in forced colours and with reduced motion enabled, each labelled with its setting.
+- Contrast measurements per theme against the declared level.
+- Screen-reader transcripts or recordings for the declared pairings, with versions.
+- A matrix mapping each in-scope requirement to method, environment, date and result.
 
-## Reconcile evidence
+A green scanner on its own, a pattern-library component copied without testing, an overlay vendor's report, and a statement listing criteria nobody tested describe intentions, not access.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+## The failure path to exercise
 
-Counterexample to report: **The automated scan passes, but keyboard focus leaves the dialog and prevents task completion.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+Accessibility breaks in dynamic moments. Open and close the dialog, trigger an error, change route, load results asynchronously, start an animation, and follow focus and announcements each time. The classic finding: the automated scan passes, but keyboard focus leaves the dialog and the task cannot be completed.
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`:
+
+- The main task can be completed with only a keyboard, in a logical order, with focus always visible, unobscured and never trapped.
+- Every interactive element exposes a role, an accessible name containing its visible label, and its current state, captured for each state of the flow.
+- Errors and status changes are announced and tied to their fields, and focus moves predictably when dialogs open and close.
+- Text and interface components meet the contrast level declared in `spec.md` in every theme, and no information depends on colour alone.
+- Content reflows at narrow widths and high zoom, text scales to the declared level, and native apps honour the system text size.
+- Under the reduced-motion setting, interaction-triggered motion becomes a non-spatial or instant change with the same meaning; flashing stays within the declared standard's limit; auto-moving content can be paused.
+- Targets meet the declared size or spacing, and every drag has a single-pointer alternative.
+- A matrix maps each in-scope requirement to method, environment, date and result, and blocking defects on critical paths have verified fixes.
+- Terminal output reads well through a screen reader: static progress text, status given in words, and tables available as lists.
+
+## Limits
+
+An agent can scan, walk by keyboard, snapshot the tree, emulate settings and sometimes drive a screen reader. It cannot stand in for disabled people: whether the task is usable for them needs participants through `user-research`, and one participant does not represent a disability. Assistive technologies the agent cannot run in its environment, and any independent audit the contract requires, stay `unverified` with that reason.

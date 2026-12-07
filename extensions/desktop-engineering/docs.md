@@ -1,9 +1,10 @@
 # desktop-engineering — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For developers and support: platforms, processes, IPC, files, permissions, diagnostics, builds, updates, and recovery.
+- **Developers** need the process map, the preload or IPC API with what each call may do, the list of entitlements or capabilities with the reason for each, the data directories per OS, and the save and recovery strategy.
+- **Support** needs the log location on each OS, where documents and settings live, what recovery offers after a crash, how to collect a crash report, and how to uninstall cleanly.
+- **The release owner** needs a signing and notarization runbook, who holds the signing and updater keys and where they are backed up, the update channels and staged percentages, the rollback procedure, and the steps to take if a key is compromised.
+- **Users** need release notes in their words, any new permission the app asks for and why, and where their files live if they back them up.
 
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Keep the entitlements list next to the configuration that grants them, because a reason recorded elsewhere drifts the first time someone adds a permission.

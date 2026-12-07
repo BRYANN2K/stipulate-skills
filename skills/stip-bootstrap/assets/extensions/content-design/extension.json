@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "content-design",
-  "description": "Help people understand and complete their task through clear content in the right context.",
+  "description": "Write the text people read to act: labels, errors, empty states, notifications, terminal messages and documentation.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

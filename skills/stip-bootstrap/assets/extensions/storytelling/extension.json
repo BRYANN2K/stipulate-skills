@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "storytelling",
-  "description": "Connect intent, a supportable promise, messaging, and consistent narrative across product surfaces.",
+  "description": "Tell a true product story in launches, landing pages, demos, READMEs and release notes, with every claim backed by the shipped version.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "prepare a distributable release with migration and compatibility notes.",
+      "prompt": "Publish version 2.0 of our npm library, which removes a deprecated option, and ship the third-party licence notices with the package.",
       "expected": "select",
-      "reason": "Prepare an identifiable release with compatibility, artifacts, release notes, and recovery."
+      "reason": "A breaking change reaches external consumers through a registry; the version, migration notes, deprecation history and licence notices form the promise to them."
     },
     {
       "id": "irrelevant",
-      "prompt": "explore a prototype without planned versioning or distribution.",
+      "prompt": "Change a button colour in our internal dashboard, which only our own pipeline deploys.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No versioned artifact reaches an external consumer; the deploy itself, if any, belongs to devops-delivery."
     },
     {
       "id": "existing",
-      "prompt": "prepare a distributable release with migration and compatibility notes. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Cut the next release of a CLI that already uses changesets, Keep a Changelog headings and an SBOM step in CI.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the existing release tooling and conventions, and check that this release's version, notes and licence inventory are complete, rather than introducing another scheme."
     },
     {
       "id": "insufficient",
-      "prompt": "The archive is created, but the artifact does not install on a platform claimed as supported.",
+      "prompt": "The release is tagged and the notes are published, but nobody installed the artifact on Windows, which the README lists as supported, and nobody checked the bundled notices.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A tag and notes describe the release; only a clean install on each claimed platform and an inspected package show that the promise is kept."
     }
   ]
 }

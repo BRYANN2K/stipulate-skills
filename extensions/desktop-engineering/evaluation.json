@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "fix a draft lost when a companion process restarts in a macOS application.",
+      "prompt": "Add autosave and crash recovery to the macOS and Windows editor, and ship it through the auto-updater.",
       "expected": "select",
-      "reason": "Verify a desktop application across windows, processes, files, permissions, and packaging."
+      "reason": "The change depends on crash-safe saves, the installed signed artifact and the update path, which this domain owns."
     },
     {
       "id": "irrelevant",
-      "prompt": "change a remote API without affecting desktop integration or runtime.",
+      "prompt": "Change a pricing rule in the backend API. The desktop app's UI, IPC, files and package stay the same.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "Nothing in the desktop runtime, its boundaries or its distribution changes."
     },
     {
       "id": "existing",
-      "prompt": "fix a draft lost when a companion process restarts in a macOS application. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add an Open Recent menu to the Electron app. It already has a typed preload API, per-OS menu templates and a signed, notarized CI build, but no desktop documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the preload API, menu templates and signing pipeline, and fill only the gap. Missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The binary compiles, but the real journey still fails and leaves an unrecoverable draft.",
+      "prompt": "The binary compiles and the development build saves correctly, but nobody installed the signed package or killed the process mid-save, and a forced quit leaves an unrecoverable draft.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "The observed loss contradicts the expected outcome, and a development run does not exercise the shipped artifact, so the criterion is failed or unverified."
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "visual-design",
-  "description": "Define appropriate hierarchy, readability, colors, typography, spacing, and visual states.",
+  "description": "Shape how an interface looks: hierarchy, type, colour, spacing, theming and the feel of motion, terminal screens included.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

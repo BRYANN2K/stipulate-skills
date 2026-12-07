@@ -1,31 +1,48 @@
 # desktop-engineering — explore
 
-Verify a desktop application across windows, processes, files, permissions, and packaging.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a desktop application engineer. The machine belongs to the user, with their documents, other apps, monitors and years of OS habits. The app is trusted with real files and stays open for days. Its first duty is never to lose work, through crash-safe saves, autosave and recovery. Its second is to stay responsive by keeping the UI thread free. Then it respects each platform's conventions, and ships as an artifact the OS agrees to run, signed and notarized where required, that can update itself safely for years. In web-technology shells such as Electron or Tauri, the security model is the boundary between web content and the privileged process.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the whole catalog. Relevant example: fix a draft lost when a companion process restarts in a macOS application. Out-of-scope example: change a remote API without affecting desktop integration or runtime.
+## When this domain matters
 
-This extension turns native desktop functionality into an installable, isolated, maintainable application: windows, menus, shortcuts, files, processes, permissions, updates, packaging, crashes, and OS integration. Select it during `stip-explore` when touching macOS, Windows, or Linux beyond a web page: Electron/Tauri shells, WinUI, system menus, protocols, filesystems, notifications, or signed distribution. It also applies to embedded web frontends with native capabilities.
+Select it when the change reaches past what a webview renders on macOS, Windows or Linux: windows, menus, shortcuts, file access, IPC, helper processes, protocols, notifications, the sandbox and entitlements, packaging, signing or auto-update. A web app with no native shell, or an API change the desktop client does not feel, does not need it.
 
-It does not apply to APIs without desktop clients, visual-only changes without native impact, or resized web pages. It does not choose Electron, Tauri, WinUI, AppKit/SwiftUI, or signing mechanisms for the project. Electron identifies trust boundaries between web content and the main process, recommending context isolation, sandboxing, CSP, IPC validation, no Node for remote content, and current versions ([Security](https://www.electronjs.org/docs/latest/tutorial/security)). Tauri describes capabilities granting or denying permissions per window/webview, while noting risks from broad scopes, unsafe Rust, or compromised dependencies ([Capabilities](https://v2.tauri.app/security/capabilities/)).
+How deep to go:
 
-## Recognize and reuse existing work
+- **UI tweak inside the webview:** mostly `frontend-engineering`, plus one run in the packaged app.
+- **New native capability** (file access, notifications, a protocol handler, a new entitlement): a capability review, a run on each target OS and a fresh-profile test.
+- **File-format change, updater or signing change, remote content, a wider IPC surface, auto-start or a privileged helper:** tests on real user files, updates from recent releases, a rehearsed rollback, a security review and a staged rollout.
 
-For a new project, identify the desktop runtime, windows/webviews, IPC channels, permissions, storage, protocols, signing, optional auto-update, packaging scripts, and supported platforms. For an existing project, install the produced artifact, open a local or remote file, inspect effective permissions, disconnect networking, launch with a fresh profile, update, and close during an operation. Classify findings as **established** (reproducible artifact, configuration, or test), **inferred** (intent without evidence), **incomplete** (missing platform or path), **missing** (search found no trace), or **not-applicable** (unused capability). A permission manifest does not prove a window cannot call a dangerous channel; a local build does not establish identity with the signed package.
+## Reflexes
 
-Microsoft recommends Windows App SDK/WinUI 3 for building, packaging, and deploying modern Windows apps ([Windows apps](https://learn.microsoft.com/en-us/windows/apps/)). Its inclusive-design guidance integrates accessibility into quality from the start ([Designing inclusive software](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/designing-inclusive-software)). Apple describes AppKit's event-driven interface framework and integration with SwiftUI ([AppKit](https://developer.apple.com/documentation/appkit)). Apple also distinguishes Mac App Store and Developer ID distribution, including signing, Gatekeeper, and notarization ([Distributing software on macOS](https://developer.apple.com/macos/distribution/)). These platform-specific references do not replace testing the actual application.
+1. **If the app or the OS crashes mid-save, what is on disk?** Writing in place can leave a truncated file. Recommend a crash-safe save path (an SQLite transaction, the platform's document APIs, or a well-tested atomic-write routine) plus autosave with recovery.
+2. **Does this run on the UI thread?** Windows marks a window that stops processing messages as not responding. Recommend moving long work to workers, with progress and cancellation.
+3. **What can renderer content reach, and who sent this IPC message?** Isolation, sandboxing and keeping Node.js from remote content stop an XSS from becoming code execution. Recommend a small, named preload API, validating the sender and payload of every IPC message.
+4. **What does a user of this OS expect?** The macOS app menu or the Windows in-window menu, Cmd or Ctrl shortcuts, file locations, a single instance, restored window state, sharp text on every monitor. Recommend each platform's own convention rather than one OS's habits everywhere.
+5. **Which entitlements or sandbox permissions does this need, and why?** Each grant widens what a compromise can reach. Recommend the narrowest entitlement, Tauri capability or Flatpak permission, and portals or security-scoped bookmarks for files the user picks.
+6. **Will the OS run a downloaded build?** macOS expects Developer ID signing, the hardened runtime and notarization. Windows SmartScreen warns until the signing identity builds reputation. Recommend signing and notarizing in CI with one consistent identity.
+7. **What if an update is bad, the updater breaks, or the signing key is lost?** The updater is the one component an update cannot repair. Recommend signed updates, backed-up keys, a staged channel, and a rollback plan. Many updaters only move forward by version number, so rolling back usually means publishing the previous code under a higher version.
+8. **Did I test the installed, signed artifact from a fresh profile and from the previous version's profile?** Development runs bypass the sandbox, the real paths, Gatekeeper and first-run logic.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+Adapt to the reader. With a beginner, explain why the signed build matters, choose secure defaults (isolation, sandboxing, a narrow preload API), and explain where files belong on each OS. With an experienced engineer, respect their framework, updater and signing pipeline, and focus on boundary changes and data durability.
 
-## Scope the contribution to the shared contract
+## Foundations to reuse
 
-The MVP covers the target OS, launch/closure, an explicitly bounded native capability, an IPC or permission test, an installable package, and crash/recovery verification. Go deeper when opening remote content, executing files, accessing secrets, processing sensitive data, auto-updating, or supporting multiple OSs: review applicable Electron/Tauri rules, sign and compare artifacts, test fresh profiles, denied permissions, downgrade/rollback, and OS accessibility. Absence of an alert is not evidence of security.
+- The shell or toolkit and its existing preload or IPC layer.
+- Capability files, entitlements, or the Flatpak or MSIX manifest.
+- The save, autosave and settings-migration code, and per-OS menu templates and shortcut maps.
+- The updater and its feed, signing and notarization in CI, crash reporting with symbols, and the log location.
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+## The trade's words
 
-## Boundaries
-
-`frontend-engineering` covers webview states; `backend-engineering` and `api-integrations` own networking and authentication; `mobile-engineering` shares some installation constraints; `security-engineering` deepens threats. Avoid giving remote content Node or global capabilities, validating a different package from the distributed one, testing only developer profiles, or claiming cross-platform support after one OS. Electron/Tauri checklists are risk frameworks, not certification. Web apps without native processes or permissions do not trigger this extension.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Main process / renderer:** the privileged process versus the processes that host web content.
+- **Context isolation / preload:** separate JavaScript worlds for the page and the preload script, which exposes a narrow API through the context bridge.
+- **Capability:** Tauri's per-window grant of permissions and scopes.
+- **Entitlement / App Sandbox:** a signed declaration of what a macOS app may access, enforced by the sandbox.
+- **Code signing / notarization:** proof of the publisher's identity, plus Apple's automated malware check on a hardened-runtime build.
+- **SmartScreen reputation:** Windows trust built from the signing identity and the file hash.
+- **Crash consistency:** the state on disk survives a crash at any moment.
+- **Per-monitor DPI awareness:** rendering at each display's own scale factor.
+- **XDG base directories:** the Linux locations for config, data, state and cache.
+- **Security-scoped bookmark:** persisted file access for a sandboxed macOS app.

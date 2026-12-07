@@ -1,9 +1,10 @@
 # sre-operations — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For operators: objectives, measurements, windows, owners, alerts, runbooks, escalation, limits, and authorized follow-up.
-
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+- **The person on call:** one runbook entry per alert, in this order: what it means for users, how to confirm it, the first mitigation with its exact command, how to verify recovery, and whom to escalate to. Mitigation comes before diagnosis because that is the order of work during an incident.
+- **Developers:** how to log (the fields, the request id, what stays out of logs), how to add a metric or an alert, and where errors appear with their release tag.
+- **The owner:** the state of the operability baseline, the SLO and its window if one exists, who receives pages and what happens at night, and the open follow-ups.
+- **The team after an incident:** a blameless review with the timeline, user impact, contributing factors, what helped, and follow-ups with owners and dates.
+- **The ship step:** the signals that say "working" after a deploy (error groups, latency, probe status) and the thresholds that trigger a rollback.
+- **Future maintainers:** a decision record for an SLO target, an error-budget policy or an on-call arrangement, because each is a product commitment with a cost.

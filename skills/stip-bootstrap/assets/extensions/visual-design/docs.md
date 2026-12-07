@@ -1,9 +1,11 @@
 # visual-design — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For designers and developers: rules, semantic values, rendered examples, exceptions, limits, and asset licenses.
-
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+- **Designers and engineers extending the product** need the named direction, its adjectives, and one line on how type, colour, shape, density and motion express it, so new screens keep the same voice.
+- **The same readers need the scales and roles**: type scale, spacing, colour roles per theme, and motion tokens with a note on when productive or expressive motion applies. Show each value beside a rendered example, and keep the examples next to the tokens so they change together.
+- **Whoever touches an exception next** needs its reason and location, to tell a deliberate break from drift.
+- **Whoever ships or audits assets** needs their provenance: font licences and the distribution they cover, image and icon sources, and which content is synthetic.
+- **The owner and later reviewers** need the validated preview, findable by path and digest, beside the captures that compare it with the shipped render, each with its capture context.
+- **Maintainers of terminal surfaces** need the mapping from colour roles to ANSI colours, the symbols used for each state, and the behaviour with colour disabled.
+- **Readers of release notes** for a visible change need before-and-after renders of the affected screens.

@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "add a JSON command that reports errors and interruptions cleanly.",
+      "prompt": "Add an export command with --json output, clear errors and a non-zero exit on failure, used by CI scripts, plus an interactive picker when run in a terminal.",
       "expected": "select",
-      "reason": "Build a stable command-line interface for people and automation."
+      "reason": "The change defines a terminal contract for people and scripts: streams, exit codes, machine output, TTY behaviour and a terminal UI."
     },
     {
       "id": "irrelevant",
-      "prompt": "change a graphical component without affecting commands or automation.",
+      "prompt": "Restyle a card on the web dashboard. No command, flag, output format or terminal UI changes.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No command-line interface or terminal behaviour is affected."
     },
     {
       "id": "existing",
-      "prompt": "add a JSON command that reports errors and interruptions cleanly. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add a --dry-run flag to the sync command. The tool already has an exit-code table, a TTY-aware output layer and integration tests on the built binary, but no CLI documentation.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the exit-code table, output layer and binary tests, and fill only the gap. Missing documentation does not mean the practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The command works in a terminal but prints a banner to stdout, breaking JSON in a pipeline.",
+      "prompt": "The command works in the author's terminal, but it prints a banner to stdout that breaks JSON in a pipeline, and a crash in the interactive picker leaves the terminal in raw mode.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Both observations contradict the expected outcome, and an interactive run in one terminal does not exercise pipes or crash paths, so the criteria are failed or unverified."
     }
   ]
 }

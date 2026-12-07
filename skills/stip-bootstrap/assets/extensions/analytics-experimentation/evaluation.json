@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "instrument and prepare a conversion experiment with a primary metric and guardrails.",
+      "prompt": "Measure whether a new checkout flow increases completed purchases: define the success metric, guardrails and events before building, and decide whether an A/B test is warranted.",
       "expected": "select",
-      "reason": "Connect a hypothesis, instrumentation, and analysis method to a measurable decision."
+      "reason": "The change must show it worked; the signal, its instrumentation and the choice of test design belong here."
     },
     {
       "id": "irrelevant",
-      "prompt": "correct a typo without a measurement question or product hypothesis.",
+      "prompt": "Fix a typo on a help page with no measurement question or product hypothesis.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No metric, event or usage-based decision is affected."
     },
     {
       "id": "existing",
-      "prompt": "instrument and prepare a conversion experiment with a primary metric and guardrails. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Add a success metric for a new export feature; the project already uses an analytics SDK with a tracking plan and naming convention, but has no metric definition for exports.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the platform, tracking plan and naming; add only the missing events and definition rather than a parallel setup."
     },
     {
       "id": "insufficient",
-      "prompt": "A dashboard shows an increase, but assignment is imbalanced and the analysis window has not ended.",
+      "prompt": "A dashboard shows conversion up after launch, but assignment between variants is imbalanced and the declared analysis window has not ended.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "A sample ratio mismatch voids the comparison until diagnosed, and reading before the window closes is peeking; the effect is unverified."
     }
   ]
 }

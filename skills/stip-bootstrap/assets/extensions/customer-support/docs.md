@@ -1,9 +1,10 @@
 # customer-support — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For support and users: symptoms, diagnosis, steps, minimal data collection, recovery, escalation, ownership, and limits.
+- **Users** need help articles titled by symptom, one task each, simplest fix first, ending with how to reach a person and what to include. Where the product shows error codes, they need a reference that explains each code and its next step.
+- **Whoever answers support** needs the saved replies, a known-issues list with workarounds and expected fix versions, the escalation path with severity levels and the handoff template, and a short guide to reading diagnostics and looking a user up by reference ID.
+- **Engineers on call** need a recovery runbook for every failure that puts data or money at risk: how to confirm the impact, the recovery steps, how to verify them, and who to tell.
+- **The product owner** needs the contact reasons for the release, with counts over a dated window and links from recurring causes to backlog items, so that support feeds product decisions.
 
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Write each piece in the vocabulary customers use, keep the article, the saved reply and the error message saying the same thing, and update an article each time a support conversation reveals that it fell short.

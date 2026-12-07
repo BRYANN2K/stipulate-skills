@@ -1,12 +1,23 @@
 # content-design — sources
 
-Editorial synthesis based on research reviewed on September 7, 2026. The phase procedures are our adaptation to the v1 contract, not certification by the cited organizations. Verify the version and applicability of evolving standards or documentation before deriving a current requirement.
+Accessed 2026-12-06. Primary sources unless marked secondary.
 
-- [About this guide](https://guides.18f.org/content-guide/) — 18F; understandable, actionable content, feedback, and context.
-- [Technical and interface writing](https://guides.18f.org/content-guide/our-style/technical-and-interface-writing/) — 18F; short instructions, action verbs, interface labels, states, and examples.
-- [Gather feedback](https://guides.18f.org/content-guide/our-approach/gather-feedback/) — 18F; stage-appropriate feedback, iteration, and purpose/message before microcopy.
-- [Content and publishing guidance](https://guidance.publishing.service.gov.uk/) — GOV.UK; digital content standards, types, and editorial updates.
-- [Learning about users and their needs](https://www.gov.uk/service-manual/user-research/start-by-learning-user-needs) — GOV.UK Service Manual; researched needs, user vocabulary, and continuous validation.
-- [Concise, SCANNABLE, and Objective: How to Write for the Web](https://www.nngroup.com/articles/concise-scannable-and-objective-how-to-write-for-the-web/) — Nielsen Norman Group; concision, scanning, and objectivity as web-content heuristics.
+- [What is content design?](https://contentdesign.london/content-design/what-is-content-design/) — Sarah Winters, Content Design London, 2019, reviewed 2024. User needs, vocabulary, review dates.
+- [Understand content design](https://guidance.publishing.service.gov.uk/writing-to-gov-uk-standards/plan-manage-content/understand-content-design/) — GOV.UK. Content design starts from a user need.
+- [Clear language](https://guidance.publishing.service.gov.uk/writing-to-gov-uk-standards/writing-guidelines/clear-language/) — GOV.UK. Short sentences; specialists prefer plain English too.
+- [Error message](https://design-system.service.gov.uk/components/error-message/) and [Button](https://design-system.service.gov.uk/components/button/) — GOV.UK Design System. Error wording matched to labels; button text describes the action.
+- [Error-Message Guidelines](https://www.nngroup.com/articles/error-message-guidelines/) — Neusesser and Sunwall, Nielsen Norman Group, 2023. Visibility, plain language, preserved input.
+- [F-Shaped Pattern of Reading](https://www.nngroup.com/articles/f-shaped-pattern-reading-web-content/) — Kara Pernice, NN/g, 2017. Scanning and front-loading.
+- [Writing](https://developer.apple.com/design/human-interface-guidelines/writing) — Apple Human Interface Guidelines. Voice and tone, verbs on buttons, empty states, device wording.
+- [Voice and tone](https://styleguide.mailchimp.com/voice-and-tone/) — Mailchimp Content Style Guide.
+- [Top 10 tips for Microsoft style and voice](https://learn.microsoft.com/en-us/style-guide/top-10-tips-style-voice) — Microsoft Writing Style Guide. Front-load, be brief, read aloud.
+- [Text size in translation](https://www.w3.org/International/articles/article-text-size) — W3C Internationalization. Text expansion by string length.
+- [Plural rules](https://cldr.unicode.org/index/cldr-spec/plural-rules) — Unicode CLDR. Languages with more than two plural forms.
+- [Unicode CLDR 47 and MessageFormat 2](https://blog.unicode.org/2025/03/unicode-cldr-47-release-messageformat-2.html) — Unicode, 2025. Whole messages with named placeholders.
+- [Diátaxis](https://diataxis.fr/) — Daniele Procida. Tutorials, how-to guides, reference and explanation.
+- [A simple technique for evaluating content](https://userresearch.blog.gov.uk/2014/09/02/a-simple-technique-for-evaluating-content/) — Pete Gale, GDS, 2014. The highlighter test.
+- [Command Line Interface Guidelines](https://clig.dev/) — Prasad, Firshman, Tashian, Parish. Terminal errors, key information last.
+- [Content precedes design](https://zeldman.com/2008/05/06/content-precedes-design/) — Jeffrey Zeldman, 2008.
+- [Strategic Writing for UX](https://www.oreilly.com/library/view/strategic-writing-for/9781492049388/) — Torrey Podmajersky, 2019. Secondary. The voice chart.
 
-All six pages were consulted on 2026-09-07. 18F, GOV.UK, and NN/g describe practices or standards in their own contexts; steps, `AC-CD-*` candidates, and evidence requirements are our synthesis for the core.
+The 18F Content Guide, cited by an earlier version of this extension, has been archived since January 2025 and is treated as frozen.

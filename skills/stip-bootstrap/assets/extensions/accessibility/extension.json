@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "accessibility",
-  "description": "Make tasks and content perceivable, operable, understandable, and robust for the intended audiences.",
+  "description": "Make anything people perceive or operate work by keyboard, screen reader, zoom, reduced motion and forced colours.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

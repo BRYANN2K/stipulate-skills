@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "data-engineering",
-  "description": "Make data flows traceable, replayable, and verifiable from source to consumer.",
+  "description": "Build pipelines that rerun to the same answer: declared grain, data contracts, late and duplicate data handled, lineage, and analytics kept off transactional storage.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

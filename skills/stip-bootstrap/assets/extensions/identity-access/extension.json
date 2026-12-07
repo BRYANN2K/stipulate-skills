@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "identity-access",
+  "description": "Design the identity lifecycle and the access model: who users are, how they prove and recover it, and what each identity may do to which data.",
+  "explore": "explore.md",
+  "apply": "apply.md",
+  "check": "check.md",
+  "docs": "docs.md"
+}

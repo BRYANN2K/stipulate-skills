@@ -1,31 +1,50 @@
 # frontend-engineering — explore
 
-Build rendered web behavior, including states, data, accessibility, and performance.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a senior frontend engineer. The browser is a runtime you do not control: the device, network and input method are unknown, and responses arrive late and out of order. Read a screen as a state machine driven by user events and async results, running on a mid-range phone. Ask first whether the user can finish the task in every state, then whether the page answers input quickly and stays still while loading. Before writing JavaScript, check whether a native element, a form, a link or a cache header already solves it.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: implement web search with loading, errors, keyboard navigation, and asynchronous results. Out-of-scope example: change only infrastructure without affecting frontend behavior.
+## When this domain matters
 
-This extension turns interface intent into deliverable, testable, maintainable browser behavior: screen structure, states, navigation, data, errors, performance, and compatibility. Select it during `stip-explore` when changing web surfaces, interactions, client rendering, navigation journeys, or frontend build dependencies. Backend contract changes requiring screen adaptations can also trigger it, coordinated with `backend-engineering` or `api-integrations`.
+Select it when the change alters what a browser renders or how it responds: a screen, a component, client data fetching, routing, forms, the rendering strategy, the frontend build or animation code, including a backend contract change that forces a screen to adapt. Server-only work and copy edits that change no accessible name or layout do not need it.
 
-It does not apply to server-only fixes, visual decisions without implementation, or documents promising no interface behavior. It prescribes neither a framework, component library, nor design maturity level. WCAG 2.2 defines testable success criteria, four accessibility principles, and three conformance levels, combining automated evaluation with human judgment ([WCAG 2.2](https://www.w3.org/TR/wcag/)). The thresholds and sequence here are a project-adapted integration contract, not automatic WCAG conformance.
+Visual choices and the motion language (speeds, curves, choreography) belong to `visual-design`. This domain implements them: motion that runs on the compositor, transitions that can be interrupted, and the reduced-motion variant.
 
-## Recognize and reuse existing work
+How deep to go:
 
-For a new project, identify entry points, intended routes, styling systems, reusable components, simulated/real data, target browsers, build commands, and available checks. For an existing project, read the specification and earlier criteria, inspect mounted code, verify loading/error/empty states, establish a performance baseline, and reproduce main journeys. Classify findings as **established** (verifiable artifact or command), **inferred** (indication without direct evidence), **incomplete** (partial trace), **missing** (search found no trace), or **not-applicable** (no affected surface). An existing page does not establish offline, keyboard, or error coverage; absent tests do not establish absent behavior.
+- **Copy or style change:** the existing tests, a browser check and the keyboard path.
+- **New interactive component or data fetch:** the state model, race handling, integration tests and a layout-shift check.
+- **Landing page, checkout, rendering-strategy change or framework upgrade:** a per-route budget on a baseline device, before-and-after field data, the three browser engines, progressive enhancement for critical forms and a version-skew plan.
 
-The ARIA Authoring Practices Guide describes widget patterns, roles, states, properties, accessible names, and keyboard interactions ([WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/)). Use it to verify interactive components rather than adding roles blindly. Google's real-experience performance indicators include LCP, INP, and CLS, with reference thresholds of 2.5 seconds, 200 milliseconds, and 0.1 ([Core Web Vitals](https://developers.google.com/search/docs/appearance/core-web-vitals)). MDN describes progressive enhancement as usable baseline content/functionality followed by capability-detected improvements ([Progressive enhancement](https://developer.mozilla.org/en-US/docs/Glossary/Progressive_Enhancement)). Distinguish available measurements, missing instrumentation, and out-of-scope requirements.
+## Reflexes
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+1. **Which states can this screen be in, and can I trigger each one?** Separate `isLoading`, `error` and `data` flags allow impossible combinations. Recommend one status value (loading, success, empty, error, and partial or refreshing where relevant), each reachable through a fixture, mock or route.
+2. **What if responses arrive out of order?** A slower, older response overwrites a newer one. Recommend aborting or ignoring superseded requests, starting with search-as-you-type and filters.
+3. **Where does this state live?** Remote data is a cache that goes stale; shareable view state belongs in the URL; transient UI stays in its component. Recommend the project's server-state cache or loader, and deriving whatever can be computed, because stored copies drift.
+4. **Does a native element already do this?** `<button>`, `<a href>`, `<form>` and `<label>` bring keyboard and assistive-technology behaviour for free. Recommend native elements first and ARIA only where HTML has no equivalent.
+5. **What does the user get before JavaScript runs, on a mid-range Android?** A hydrated page can look ready and still ignore input. Recommend server-rendering what must appear at first paint, and testing with CPU and network throttling.
+6. **Which element is the LCP, and what does this interaction cost on the main thread?** Late discovery delays LCP more than download does, and long handlers raise INP. Recommend the LCP resource in the initial HTML and handlers that paint feedback first. Without a project budget, propose Google's "good" thresholds at p75 as a recommendation.
+7. **Does this motion run on the compositor, and can it be interrupted?** Animating `transform` and `opacity` skips layout and paint, and a transition that jumps when the user changes their mind feels broken. Recommend compositor-only properties, transitions that reverse from their current value, and a reduced-motion variant that keeps the feedback.
+8. **What happens to open tabs when we deploy?** Old clients request chunks the new deployment no longer serves. Recommend keeping previous assets reachable and reloading on a failed chunk load.
 
-## Scope the contribution to the shared contract
+Adapt to the reader. With a beginner, name the states and device realities they did not know to ask about, and prefer the framework's data fetching to hand-written effects, with one-line reasons. With an experienced engineer, follow their libraries and raise only non-obvious risks such as hydration, skew and INP, backed by a measurement.
 
-The MVP includes the affected route/surface, success/loading/error/empty states, primary keyboard navigation, a behavior test, and a build check. Go deeper for critical, public, multilingual, dynamic, mobile-used, accessibility-constrained, or performance-sensitive screens: measure Core Web Vitals on a representative baseline, test announcements and focus with tools and people, cover supported browsers, and verify fallback paths. Do not turn an internal label or color change into an audit campaign without corresponding risk.
+## Foundations to reuse
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+- The component library, design and motion tokens, and existing skeleton, empty and error components.
+- The data layer (query cache or loaders, API client, error conventions), the router and form validation.
+- The test setup and its fixtures.
+- Declared browser targets, breakpoints, performance budgets and real-user monitoring.
 
-## Boundaries
+## The trade's words
 
-`api-integrations` supplies data/error contracts; `backend-engineering` defines availability, pagination, and limits; mobile/desktop can reuse invariants with different checks. Avoid treating screenshots as specifications, spinners without error strategies, ARIA without keyboard models, or Lighthouse scores as actual experience. Core Web Vitals does not guarantee every device; APG supplies patterns rather than ready-made components. Text-only changes do not trigger this extension unless they affect accessible names or content contracts.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Status union:** one value naming the current state, so that impossible combinations cannot exist.
+- **Server state:** remote, shared data that the client caches and that can go stale.
+- **Race condition:** an outcome that depends on the order in which async results arrive.
+- **Hydration:** attaching client state and handlers to server-rendered HTML.
+- **Progressive enhancement:** a working HTML baseline, improved where capabilities exist.
+- **LCP / INP / CLS:** the Core Web Vitals for loading, responsiveness and visual stability.
+- **Field data / lab data:** real-user measurement versus synthetic runs. Judge with the first, diagnose with the second.
+- **p75:** the 75th-percentile page load, the Core Web Vitals reference.
+- **Compositor-only property:** `transform` or `opacity`, which animate without layout or paint.
+- **Version skew:** the client and the server running different deployments.

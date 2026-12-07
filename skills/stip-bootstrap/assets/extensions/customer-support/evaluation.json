@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "prepare a procedure to diagnose stalled synchronization and recover data.",
+      "prompt": "sync can stall on large files; give users an error they can act on, a help article, a saved reply and an escalation path.",
       "expected": "select",
-      "reason": "Prepare diagnosis, assistance, and escalation for problems users actually encounter."
+      "reason": "A failure reaches real users; the error, help content, saved reply and escalation decide whether they get unstuck in one contact and whether the cause reaches the backlog."
     },
     {
       "id": "irrelevant",
-      "prompt": "refactor an internal function without affecting incidents, help, or user behavior.",
+      "prompt": "refactor an internal function with no change to errors, help content or user-visible behaviour.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "Nothing a user meets when things go wrong is affected."
     },
     {
       "id": "existing",
-      "prompt": "prepare a procedure to diagnose stalled synchronization and recover data. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "add a new import failure mode to a product that already has a help centre, saved replies, request IDs in its logs and an escalation rota.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Extend the existing articles, saved replies and escalation path in their own voice, and add the new error's reference ID and diagnostics."
     },
     {
       "id": "insufficient",
-      "prompt": "The FAQ describes the symptom, but its steps enable neither recovery nor escalation for the reproduced case.",
+      "prompt": "the help article describes the stalled-sync symptom, but followed literally on the reproduced case its steps neither recover the data nor reach escalation.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "An article that describes the symptom without resolving or escalating the reproduced case does not meet a resolution criterion."
     }
   ]
 }

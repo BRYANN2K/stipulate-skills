@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "security-bughunting",
-  "description": "Hunt for exploitable weaknesses in the change under development, on code and systems you are authorized to test.",
+  "description": "Attack what a change exposes (endpoints, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

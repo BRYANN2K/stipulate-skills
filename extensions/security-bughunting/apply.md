@@ -1,19 +1,27 @@
 # security-bughunting — apply
 
-Read the approved contract and only the selected references. Preserve existing user work, conventions, and authorizations; do not expand scope. This is authorized, defensive work on code you own or are permitted to test.
+## Method
 
-## Domain procedure
+Hunt each slice as it lands rather than the finished feature at the end, because the first slice sets the pattern the next ones copy.
 
-Work through the vulnerability classes selected during explore, one at a time, on the change under development. For each class:
+1. **Confirm the rules of engagement.** The change, its local or test fixtures, synthetic data, no third-party systems, nothing destructive on shared environments. A check against production happens only on the user's own system, with their authorization, and stays non-destructive.
+2. **Map the attack surface of the diff.** Entry points, roles, objects and their owners, outbound calls, sinks, and the built client artifacts.
+3. **Turn each claim into a hypothesis** for every class the change can reach: authorization by object, function and property; injection by sink; SSRF; business logic by sequence, limit and race; exposure in responses and artifacts.
+4. **Test cheaply.** Act as the owner, a second user, an anonymous caller and a lower role. Tamper with ids, fields, methods, order and concurrency. Trace source to sink in the code.
+5. **Prove minimally, as a failing test.** Write the shortest request sequence that shows impact, with expected versus actual, directly as an automated test at the HTTP or handler seam. It is the proof now and the regression guard later.
+6. **Fix at the class level.** Use the central authorization check, the sink's safe API or an allow-list, so the fix covers instances not yet found. The test turns green.
+7. **Run variant analysis.** Model the root cause, match the known bug exactly, generalize one element at a time, and stop when noise dominates. Where a pattern recurs, propose a CI rule.
+8. **Report each finding**: title, steps, expected versus actual, impact, fix, regression test, variants searched, and the limits of the evidence.
 
-- Confirm where the untrusted input reaches the sink, and whether a control already neutralizes it.
-- Implement the control that fits the stack and the project's conventions: parameterized queries and safe query builders rather than string-built queries; output encoding and a context-aware templating path rather than raw interpolation; an allow-list and canonicalization for paths and outbound hosts rather than denial by pattern; an object-level authorization check keyed to the caller's identity rather than a trust-the-id assumption; safe deserialization or a typed, bounded parser; secrets kept out of responses, logs, and artifacts.
-- Write a repeatable negative test that fails on the vulnerable version and passes once the control is in place, plus a positive test for the allowed path. Run both on an authorized fixture, never against a system you do not own.
+Before deploy, keep the negative tests in CI so fixed classes stay fixed. Scan the production build output, source maps included, for secrets. With only the public key, confirm that row-level security and bucket policies refuse access. Confirm that debug endpoints and admin panels are unreachable, and inventory the legacy routes that still answer.
 
-Keep a minimal, controlled reproduction rather than a live exploit. Patch or pin dependencies with known issues in scope, or record the residual risk and a dated follow-up and return to contract revision. Steps may overlap or be not-applicable with justification. Use [check.md](check.md) for the observable properties to confirm.
+## Pitfalls, stated as practice
 
-## Expected outcome
-
-Deliver a concrete, inspectable result: the controls added, the tests that demonstrate them, and evidence linked to the actual `AC-n` IDs. Record the commands, environment, and fixtures used, and what remains simulated rather than observed. If the hunt reveals a weakness the contract does not cover, return to contract revision and approval; do not weaken a criterion to make a result pass.
-
-This extension does not grant human approval, execute hooks, or authorize publication, external contact, intrusive testing, or deployment. Carry out previously authorized actions within their scope; request only authorization that is actually missing.
+- When testing authorization, use a second real account and a second tenant, because bugs stay invisible while you only touch your own objects (OWASP WSTG).
+- When you suspect a bug, prove it with a minimal reproduction before reporting it, and try it before dismissing it, because false alarms and untested doubts both cost trust.
+- When a fix filters input by pattern, move it to the sink's safe API, because pattern filters are bypassable (CISA).
+- When UI tests and the scanner pass, send raw requests beyond the UI and off the happy path, because logic flaws live there and scanners do not model intent.
+- When the source looks clean, inspect the built artifact and the live storage rules too, because that is where AI-built apps leak keys and open tables.
+- When showing impact, read a test record or a schema rather than real data, because a proof that copies data is itself an exposure (PTES).
+- When writing the regression test, run it against the vulnerable version first and watch it fail, because a test that never failed proves nothing.
+- When a fix lands, search for its siblings in other routes and modules, because fixing one instance leaves the variants open.

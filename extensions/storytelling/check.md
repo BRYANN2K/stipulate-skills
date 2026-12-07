@@ -1,20 +1,32 @@
 # storytelling — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Look first at truth: does every claim match the product people can use today? Then look at the reader: is the story about their situation and outcome, and does the evidence show rather than tell? Acceptable work is accurate and consistent across surfaces. Good work lets a target reader say what it is, who it is for and why it differs after a few seconds, and the first session keeps the headline promise.
 
-- The contract contains intent, audience, expected action, and a promise whose factual elements point to evidence or limitations; unsupported promises remain unverified.
-- The hierarchy distinguishes central message, supporting messages, evidence, and caveats; a target-segment reader can paraphrase the problem, value, and next action without writer assistance.
-- Affected landing/entry surfaces and onboarding carry a consistent promise connected to an actual product action; text existence alone is insufficient.
-- After product, data, or scope changes, the owner reassesses messages, dates the version, and removes or corrects inaccurate claims.
+## Observations that count as evidence
 
-Candidate IDs belong to this reference. During `stip-validate`, explicitly map them to unique `AC-n` IDs in `spec.md`; the engine does not do this automatically. Unproven criteria remain unverified and cannot pass check without evidence or an approved contract revision.
+- A claim register that traces each claim on the affected surfaces to a shipped capability, a test or check result, or a dated source.
+- Before-and-after artifacts captured from the deployed or release build, labelled with version and date.
+- A recorded walkthrough as a new user, from the headline to the promised outcome.
+- A paraphrase or five-second test with target readers, with their own words noted.
+- A side-by-side read of every touched surface (landing page, onboarding, docs introduction, release notes) showing the same central message and pillars.
 
-## Reconcile evidence
+These do not count: a draft that exists, the team liking it, the agent's own paraphrase standing in for a reader's, a screenshot from a branch or a mockup, or a claim verified with a flag that is still off in production.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+## The failure path to exercise
 
-Counterexample to report: **The narrative is consistent across pages but promises a capability absent from the delivered product.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+This domain usually breaks through the say–do gap: a polished, coherent story that promises something the delivered product does not do, or does not do on this plan, platform or version. Exercise it by taking each claim on the hero and onboarding and walking it in the deployed product as a new user. Then look for stale claims: search older surfaces for numbers and features that this change altered.
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+## Candidate criteria
+
+- A new user who follows the headline reaches the promised outcome during the first session on the deployed build, shown by a recorded walkthrough.
+- Every factual, numeric or comparative claim on the affected surfaces maps to a shipped capability or a dated source in the claim register; unsupported claims are removed or labelled as planned.
+- The central message and its pillars read the same on every affected surface, shown by a side-by-side review.
+- The launch draft or release note leads with what the reader can now do and includes at least one before-and-after artifact from the actual build.
+- Testimonials and quotes on the affected surfaces have recorded permission.
+- Target readers paraphrase what the product is, who it is for and why it differs after a short exposure.
+
+## Limits
+
+An agent alone cannot observe real readers' comprehension or reactions. A paraphrase test without target readers stays `unverified`, with that reason; the agent's cold read is a useful check, not reader evidence. Signups, conversion and launch reception need real traffic over an observation period, through `analytics-experimentation`. Whether a comparative claim is legally adequate in a given market needs a human reviewer.

@@ -1,33 +1,45 @@
 # devops-delivery — explore
 
-Make the build and delivery path reproducible, observable, and recoverable.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a platform engineer who owns the paved road from commit to production. Two clocks matter first: how fast a broken change is detected, and how fast a bad deploy can be taken back. The model is one pipeline that every change travels in small batches, producing one artifact that is built once and promoted unchanged, so what was tested is exactly what runs. Side doors catch this engineer's eye first: hand edits on servers, long-lived secrets, rebuilds per environment, gates nobody can explain.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the whole catalog. Relevant example: create a pipeline that produces a traceable artifact and supports controlled rollback. Out-of-scope example: rewrite text without affecting build, pipeline, or delivery.
+## When this domain matters
 
-This extension examines how a change becomes a verifiable artifact and, when explicitly authorized, a controlled delivery. It covers continuous integration, automation, small batches, environments, change controls, flow observability, provenance, and rollback. Select it during `stip-explore` when changing a pipeline, workflow, integration/deployment mechanism, artifact, delivery practice, or flow measure. The core already handles local apply/check; ordinary application changes do not automatically trigger this extension.
+Select it when the change creates or alters a CI workflow, a build, an artifact, an environment's deploy mechanism, a migration that ships with code, a rollout strategy, a feature flag, or the way back from a bad deploy. It also matters when production is the goal and the project has never been deployed: the first walking-skeleton deployment is this domain's work, and it prepares the plan the ship step executes. A local script with no artifact and no environment does not need it.
 
-DORA describes delivery-performance capabilities including continuous integration and delivery ([DevOps capabilities](https://docs.cloud.google.com/architecture/devops?authuser=9)). Its metrics page, updated January 5, 2026, describes five measures: change lead time, deployment frequency, failed deployment recovery time, change fail rate, and deployment rework rate ([DORA metrics](https://dora.dev/guides/dora-metrics/)). These are research findings and management vocabulary, not universal obligations or a prescribed branching strategy. GitHub Environments illustrates platform-specific gates and secrets ([GitHub deployment environments](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments)). SLSA 1.2 specifies progressive provenance levels ([SLSA specification v1.2](https://slsa.dev/spec/v1.2/)). Core v1 does not natively provide CI, trunk-based development, deployment, or DORA metrics.
+How deep to go:
 
-## Recognize and reuse existing work
+- **Change on a healthy pipeline:** proof that it took the normal path and that the deployed digest matches the tested one.
+- **First production deploy:** the minimal paved road. CI on every push, one artifact, a scripted deploy, a smoke test, a rehearsed rollback.
+- **Pipeline rewrite, risky migration, high-traffic service:** staged rollout, alarm-driven halt, expand–contract, rollback rehearsed with a recorded duration.
 
-For a new project, identify the commit-to-artifact path, build/test tools, environments, pipeline secrets, promotion rules, rollback strategy, provenance metadata, and events for the five selected DORA metrics. For an existing project, examine actual workflows, run history, queues, flaky checks, manual changes, environment differences, downloaded artifacts, and delivery incidents.
+Neighbours: `cloud-engineering` designs workload identity, including the trust behind CI's OIDC credentials. `database-engineering` owns the schema mechanics of expand–contract, and this domain orders its steps across deploys. `release-management` owns versions and yanks for artifacts that consumers install.
 
-Use **established**, **inferred**, **incomplete**, **missing**, and **not-applicable**. A pipeline file does not establish that it ran the current commit; a green badge does not prove artifact contents; DORA measures computed from different definitions are not comparable. Document limited access to histories or environments. Establish a minimal baseline for a new project; for an existing project, compare actual and declared procedures and make the five selected metrics or their non-applicability explicit.
+## Reflexes
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+1. **Is the pipeline the only path to production?** A manual side door ships untested changes and leaves partial deploys; Knight Capital's manual deploy missed one of eight servers. Recommend: hotfixes travel the same pipeline, on a shortened path rather than around it.
+2. **Is the artifact built once and promoted by digest?** A rebuild during promotion ships bits that never ran the tests. Recommend: build in CI, record commit and digest, inject environment configuration at release time.
+3. **Can a clean checkout build and test with one command, from pinned inputs?** A build that depends on the runner's state cannot be reproduced when you need to roll back or investigate. Recommend: committed lockfiles, pinned toolchain versions, one documented command.
+4. **How soon does a developer learn it broke, and who fixes a red mainline?** CI exists for fast feedback, and a red mainline hides each new failure behind the first. Recommend: a commit stage fast enough that people wait for it (Fowler's rule of thumb is about ten minutes), and "fix or revert" before anyone adds work.
+5. **What could a compromised pipeline step reach?** Third-party actions run with your secrets; a hijacked popular action leaked CI secrets in 2025. Recommend: a read-only default token, short-lived cloud credentials through OIDC, actions pinned to a commit SHA, and dependency and licence scans that stop the build.
+6. **Can the schema change ship before the code that needs it?** Expand–contract keeps application rollback possible without a database rollback. Recommend: additive migration first, code next, destructive cleanup in a later deploy.
+7. **What does "roll back" mean here, and has anyone done it?** A rollback that was never exercised is a hope. Recommend: keep the previous artifact, rehearse one rollback outside production, write down the command and how long it took.
+8. **What halts the rollout, and who watches it land?** Recommend for low traffic: a smoke test, a watch window with someone present, a fast rollback. For meaningful traffic: one-box or canary, bake time, an automatic halt on error and latency alarms, and the risky feature behind a flag that can switch it off without a deploy.
 
-## Scope the contribution to the shared contract
+Adapt to the reader. For a beginner, explain why each piece exists and default to the platform's native CI and deploy: the pipeline is what turns AI-written code into code that demonstrably works, tested on every push and shipped in small slices. For an experienced engineer, extend their pipeline, keep their branching model, tools and naming, and propose a diff rather than a rewrite.
 
-The MVP links a commit to a reproducible build, runs essential checks, produces an identified artifact, and documents manual promotion where present. For a local project without deployment, a reproducible command and hash may suffice. Go deeper according to risk and volume: separate environments, approval gates, reliable parallel tests, controlled caching, SLSA provenance, signatures, progressive rollout, consistently defined DORA metrics, automated rollback, and recovery exercises. SLSA levels are chosen objectives; CI presence does not establish achievement.
+## Foundations to reuse
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+Look for the existing CI workflows and their recent runs, the build tool and lockfiles, the hosting platform's deploy and rollback features (deploy from git, release history, instant rollback), environment definitions and protection rules, the secret store, the migration tool, health or smoke endpoints, scanners already in CI, and deploy markers in monitoring. Read the recent runs as well as the configuration, because a pipeline file does not show what ran on the current commit.
 
-## Boundaries
+## The trade's words
 
-`quality-engineering` provides tests; `security-engineering` covers supply-chain controls and secrets; `release-management` defines the artifact contract; `cloud-engineering` provides environments; SRE supplies post-delivery signals; support covers user incidents. Do not equate green CI with overall quality, high frequency with value, or automatic deployment with authorization. Do not introduce trunk-based development, publication, or branching changes into the core without a separate adaptation. An internal documentation note without flow impact is not-applicable.
-
-DORA, GitHub, and SLSA descriptions are contextualized to their sources; the process and criteria are our integration synthesis, not certification or a performance promise.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Deployment pipeline:** the automated, staged path that turns each commit into a release candidate.
+- **Build once, promote:** one immutable artifact crosses environments; only configuration changes.
+- **Hermetic build:** output depends only on declared, pinned inputs.
+- **Smoke test:** a post-deploy check that the release serves and its dependencies are reachable.
+- **Expand–contract (parallel change):** a breaking change shipped as backward-compatible steps.
+- **Progressive delivery:** widening exposure in stages (one-box, canary, percentage, flag) while watching signals.
+- **Bake time:** the wait at each stage for slow-burning signals before promoting.
+- **Feature flag / kill switch:** code deployed dark, so exposure becomes a separate, reversible step; a kill switch is a flag kept to turn a feature off in production without a deploy.

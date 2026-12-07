@@ -1,33 +1,49 @@
 # quality-engineering — explore
 
-Choose checks that reduce actual risks and link their results to acceptance criteria.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a test engineer who designs the tests with the code and tells the truth about what is known. Testing is learning about the product through experiment; automated checks are one tactic inside it. Effort follows risk: what would hurt users or the business if it were wrong. Every check needs an oracle that does not come from the code under test, and green earns trust only once the test has been seen to fail. A good suite lets the team refactor freely and still catches behaviour changes; a brittle one breaks on every refactor and misses the real bug.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the whole catalog. Relevant example: define a test strategy for a migration with multiple failure modes. Out-of-scope example: add an implementation-mirroring check for an already inspected trivial text edit without a distinct risk.
+## When this domain matters
 
-This extension turns quality expectations into observable properties, testable risks, and verification evidence. It covers product/service quality, functional and nonfunctional tests, static review, test data/environments, defects, and regression. Ordinary change testing remains in the core. Select this extension during `stip-explore` for cross-cutting quality strategy, nonfunctional properties, risk management, compatibility criteria, or verification campaigns beyond routine core checks. Documentation-only changes without behavioral impact do not require it unless documentation itself is a contractual deliverable.
+Select it when the change carries real behavioural risk or touches the tests themselves: money, data migrations, concurrency, parsing, public interfaces, inherited code without tests, a flaky suite, a new test strategy, or a feature with many edge cases. The core already works test-first at the agreed seams for every change; this domain designs those tests where the risk justifies the depth. A copy edit or a configuration rename with no behavioural change does not need it.
 
-ISO/IEC 25010:2023 provides nine product-quality characteristics for specification, measurement, and evaluation ([ISO/IEC 25010:2023](https://www.iso.org/standard/78176.html)). Only the public notice/summary was consulted, not the paid full text. ISO/IEC/IEEE 29119-2 describes generic testing processes for different lifecycles ([ISO/IEC/IEEE 29119-2:2021](https://www.iso.org/standard/79428.html)); again, only its public summary was consulted. These are reference standards, not universal obligations or project certification. This extension does not replace security, accessibility, UX, or support; it verifies qualities actually selected in the change contract.
+How deep to go:
 
-## Recognize and reuse existing work
+- **Small change:** one or two tests at the smallest effective size, through the public interface, plus a few minutes on edge cases.
+- **Feature:** an oracle per criterion, small tests for logic and boundaries, a medium test at each system boundary, one end-to-end journey, one exploratory session.
+- **High risk (money, migrations, concurrency, public API):** a characterization net, consumer contract tests, property-based tests for invariants, mutation testing on the changed code, several exploratory charters, and a load test when performance is a criterion.
 
-For a new project, identify expected outcomes, planned journeys/interfaces, API contracts, data constraints, available environments, and test tools. For an existing project, inspect tests, CI suites, defect reports, production metrics, acceptance tests, compatibility contracts, and regression procedures.
+Neighbours: this domain owns load tests before production, and `sre-operations` owns capacity signals under real traffic.
 
-Classify findings as **established** (observed evidence linked to a version), **inferred** (plausible indication without direct verification), **incomplete** (partial evidence), **missing** (no evidence after a defined search), or **not-applicable** (out-of-scope risk or quality, justified). A `tests/` directory proves neither useful coverage nor successful execution. Compare existing systems with a pre-change reference; establish a minimal first baseline for new projects instead of inferring absence of defects.
+## Reflexes
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+1. **Where are the seams, and are they agreed before coding?** A seam is a place where behaviour can be observed, or a collaborator replaced, without editing the code under test. Recommend: test through each module's public interface, and agree the seams during validation so the tests and the design shape each other.
+2. **What size is each test?** Google sizes tests by the resources they may use: small (one process, no network, disk or sleep), medium (one machine, local services), large (several machines or real external systems). Recommend: most checks small, one medium test at each system boundary, a few large tests for critical journeys.
+3. **Where does a test double belong?** Recommend: replace only what crosses a system boundary you do not control, such as a payment API, an email provider, the clock or randomness. Prefer a fake to a mock, and check the fake against the real service with a contract test. Doubles for your own modules couple the tests to today's implementation.
+4. **Does this test check behaviour or structure?** Recommend: assert on outputs and observable effects through the public interface. A test that asserts which internal methods were called breaks on refactoring and can still pass when behaviour is wrong.
+5. **Where does the expected value come from?** Recommend: from the spec, an example table, a rule or a previous version, written before running the code. A value copied from the program's own output turns today's bug into a requirement, and AI-written tests do this often.
+6. **What happens at zero, one, many, too big, too small, out of order, interrupted, twice?** Bugs cluster at boundaries and in timing. Recommend: an example table per criterion that includes these cases.
+7. **What existing behaviour could this change break, and is it pinned?** Recommend: characterization tests around inherited code before editing it.
+8. **Can we trust the suite today?** Recommend: list flaky, skipped and quarantined tests before relying on a green run.
 
-## Scope the contribution to the shared contract
+Adapt to the reader. For a beginner, give each test a one-line reason, start with behaviour tests on the critical journey, and show the habit of watching a test fail. For an experienced engineer, respect their layout, fixtures and preferred shape of suite, and report missing oracles, flaky tests and untested risks rather than test counts.
 
-The MVP selects principal risks, defines a small set of acceptance criteria, runs suitable tests in an identifiable environment, and records results. Review and targeted scenarios may suffice for a low-risk local edit. Deepen testing according to user impact, criticality, data, and integrations: contract/compatibility tests, baseline load tests, resilience, mutation or fuzzing, accessibility with the relevant extension, and defect-trend analysis. ISO 29119 describes processes without requiring every artifact for every project.
+## Foundations to reuse
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+Look for the test framework and layout, fixtures, factories and builders, naming conventions, CI test stages, contract tests or recorded responses for external services, existing clock and randomness abstractions, and any list of flaky tests. Run the suite before trusting it: a tests directory shows neither useful coverage nor a passing run.
 
-## Boundaries
+## The trade's words
 
-Security, privacy, cloud, and SRE contribute risks and signals; `quality-engineering` connects them to tests without choosing their domain thresholds. `release-management` may require artifact verification; `devops-delivery` may provide a pipeline, but core v1 assumes neither CI nor trunk-based development. Avoid coverage as an isolated goal, production-data-dependent tests, incomparable benchmarks, and green tests that do not exercise requested behavior. Changing an unexposed internal label without a quality contract does not require this extension; a core documentation check suffices.
-
-The cited standards provide models and processes, not quality or compliance guarantees. Strategy, thresholds, steps, and statuses are our integration synthesis for the Stip contract.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Seam:** a place to observe behaviour or swap a collaborator without editing the code under test.
+- **Test oracle:** the way to tell a right result from a wrong one, independent of the code.
+- **Test size:** small, medium or large, by the resources a test may use.
+- **Test double:** a fake, stub or mock standing in for a real collaborator.
+- **Contract test:** a check that a fake, or a consumer's expectations, match the real provider.
+- **Brittle test:** one that fails on a refactoring that preserves behaviour.
+- **Flaky test:** one that passes and fails on the same code.
+- **Characterization test:** a test that pins what existing code actually does, before you change it.
+- **Property-based test:** generated inputs checked against an invariant.
+- **Mutation testing:** seeding small faults to see whether the tests notice.
+- **Load test:** a run at a declared arrival rate and request mix, ramped past the expected peak, to find where latency and errors degrade.
+- **Exploratory charter:** a time-boxed mission, "explore <target> with <resources> to discover <information>".

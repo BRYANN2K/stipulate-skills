@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { installPlugin, preflightPlugin, opencodeConfigDirectory } from './plugin-install.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -59,7 +60,7 @@ if (selected.includes('opencode') && plugin) {
   } catch (error) { fail(error.message); }
 }
 if (dry) {
-  console.log(JSON.stringify({ agents: selected, scope: global ? 'global' : 'project', skills: 7, extensions: 28, commands: selected.includes('opencode') ? commandDir : null, plugin: pluginPreview, claudeCode }, null, 2));
+  console.log(JSON.stringify({ agents: selected, scope: global ? 'global' : 'project', skills: 7, extensions: JSON.parse(readFileSync(join(root, 'skills/stip-bootstrap/assets/extensions/catalog.json'), 'utf8')).extensions.length, commands: selected.includes('opencode') ? commandDir : null, plugin: pluginPreview, claudeCode }, null, 2));
   process.exit(0);
 }
 // Copy resources so installations do not depend on npm's temporary package cache.

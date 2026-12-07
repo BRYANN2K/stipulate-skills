@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "security-engineering",
-  "description": "Reduce abuse risks affecting assets and trust boundaries touched by the change.",
+  "description": "Threat-model a change that adds or moves a trust boundary: untrusted input, roles, secrets, dependencies, exposed services, LLM tools or the pipeline.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

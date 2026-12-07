@@ -6,6 +6,16 @@ The mod is built on Claude Code's function-hook plugin API ("mods"), which is **
 
 The seven `stip-*` skills remain the lifecycle interface. The mod adds enforcement and a live view; it does not add an eighth skill.
 
+## See it work
+
+One small change in a real Claude Code terminal session, from the first conversation to the archive commit.
+
+| 1. Explore | 2. Validate |
+| --- | --- |
+| <img src="../assets/screenshots/claude-code-1-explore.jpg" alt="Stip pane in Explore: the change greet-shout with its cli-tooling extension chip, the problem and five recorded decisions, next to the conversation with the orchestrator." width="440"> | <img src="../assets/screenshots/claude-code-2-validate.jpg" alt="Stip pane in Validate: Ready for your approval with the contract digest, 11 criteria and 5 tasks, the Approve contract button, and the plan graph of three writers feeding verify and docs." width="440"> |
+| **3. Apply** | **4. Archive** |
+| <img src="../assets/screenshots/claude-code-3-apply.jpg" alt="Stip pane in Apply: two Haiku workers running in isolated worktrees with their live steps, a third task ready to delegate, the plan graph and the criteria ruler at 0 of 11." width="440"> | <img src="../assets/screenshots/claude-code-4-archive.jpg" alt="Stip pane in Archive: every stage done, 11 of 11 criteria passed, 5 tasks with no correction, 6 minutes from explore to archive, the models used per task and the archive commit." width="440"> |
+
 ## Install
 
 Requirements: Claude Code with mod support, Python 3.10+ available as `python3`, and Git. The mod activates fully only in a project with a `.workflow/` folder at the session root. Elsewhere it registers only a read-only `/stip` that offers setup ([States](#states)); no tools, guards or engine calls.
@@ -79,6 +89,10 @@ While the change is **exploring**, the chips can be edited:
 Each press runs the engine's `select` for the change, which withdraws any approval: the contract must be validated and approved again. Outside exploring, the chips are read-only.
 
 Selecting is per change. Enabling is per project and happens in the Settings tab's **Extensions** card ([Extensions](#extensions)): an extension must be enabled before a change can select it.
+
+| Chips while exploring | Extensions card |
+| --- | --- |
+| <img src="assets/claude-code-explore-extensions.png" alt="Claude Code terminal with the Stip pane in Explore: the header shows a cli-tooling chip with a remove button and an add extension button, and the band sits below the prompt." width="480"> | <img src="assets/claude-code-settings-extensions.png" alt="Stip pane Settings tab with the cli-tooling chip under the header and the Extensions card: cli-tooling On, selected by greet-strip, and security-engineering Off." width="300"> |
 
 When a button puts a command in your prompt, a `✎ <command>` line confirms it: press Enter to send it. If your prompt already holds a draft, the draft is left as it is and the command is given in a notice instead.
 

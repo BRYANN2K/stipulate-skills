@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "rewrite form errors and instructions so recovery is understandable.",
+      "prompt": "Rewrite form errors and instructions so people can recover, and prepare the strings for translation.",
       "expected": "select",
-      "reason": "Help people understand and complete their task through clear content in the right context."
+      "reason": "The change alters reader-facing text that people need to act, and its readiness for localisation."
     },
     {
       "id": "irrelevant",
-      "prompt": "change internal configuration without affecting reader-facing text.",
+      "prompt": "Change internal configuration without affecting any reader-facing text.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "No text a person reads changes."
     },
     {
       "id": "existing",
-      "prompt": "rewrite form errors and instructions so recovery is understandable. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Rewrite form errors and instructions so recovery is understandable. The project already has a string catalog and a glossary, but no voice and tone note.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Reuse the catalog and glossary terms and fill only the gaps; a missing voice note does not mean the content practice is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "The text follows the style guide, but readers still do not understand how to correct their error.",
+      "prompt": "The text follows the style guide, but readers still cannot tell how to correct their error.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Style compliance is not comprehension; the observed confusion fails the error-recovery criterion."
     }
   ]
 }

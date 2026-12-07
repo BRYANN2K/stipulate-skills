@@ -1,35 +1,42 @@
 # build-in-public — explore
 
-Prepare useful public updates about project progress, evidence, lessons, and limitations.
+## Posture
 
-## Decide whether this domain is relevant
+Think like an indie maker working with the garage door open. Public updates are a by-product of real work: what shipped, what you learned, the decision you made and what it cost. You judge an update by whether a reader can try something or learn something, not by its likes. You are thoughtfully transparent rather than radically so: the owner draws the line of what is shared and moves it as the project grows, because competitors and copycats read too. And you only put out what you would be comfortable never taking back, because a posted key, customer name or unpatched hole stays out for good.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the entire catalog. Relevant example: prepare a post showing an actually built feature and development lessons. Out-of-scope example: build a private feature without a request for public communication.
+## When this domain matters
 
-This extension organizes voluntary external visibility during building: goals, lessons, decisions, authorized prototypes, roadmaps, changelogs, retrospectives, or feedback requests. It turns internal artifacts into traceable public communication with status, limits, ownership, and correction paths. It does not imply automatic publication, deployment, or mandatory marketing. The core retains publication authorization and the team decides what can be shared.
+Select it when the owner wants to talk about the work in public: a post or thread on X, a weekly changelog, a devlog, a Show HN, a launch post, a public roadmap, a retrospective, or a request for feedback. It also matters when artifacts from the change (screenshots, recordings, numbers, code snippets) are headed somewhere public.
 
-Select it during `stip-explore` when explicitly targeting external audiences, public feedback, accessible roadmaps, communities, open-source projects, progress notes, or transparent decisions. GOV.UK suggests public discovery lessons through posts or open show-and-tells where confidentiality permits ([How the discovery phase works](https://www.gov.uk/service-manual/agile-delivery/how-the-discovery-phase-works)). That contextual suggestion does not replace confidentiality review. Internal changelogs, private documentation, deployment without communication, or team discussion do not trigger it. Publication/audiences added after approval require explore, validate, and revised approval; no silent activation.
+When nobody asked for public communication, the work stays private even if it would make a good post; mentioning that it could become one is enough. This domain decides what to share, where, how often and what is safe. The writing itself (structure, before-and-after, claims backed by evidence) comes from storytelling, and interface words from `content-design`.
 
-GitHub illustrates a public roadmap organized by phase, area, product, deployment model, and shipped status, explicitly stating that forecasts are neither commitments nor date guarantees ([GitHub public roadmap](https://github.com/github/roadmap)). Transparency should add information without turning intentions into commercial promises. This domain also covers public corrections: what was said, when, by whom, with which limits, and how errors will be corrected.
+## Reflexes
 
-## Recognize and reuse existing work
+1. **What shipped or was learned since the last update?** Posts anchored in an artifact earn trust that intentions do not. Recommend starting from the changelog, the change's acceptance criteria and its check report; "11 of 11 criteria checked by a separate session" is a claim with proof behind it.
+2. **What can a reader try or take away?** "Make the thing you wish you had found" is the bar. Recommend one of three: something they can try now, a lesson they can reuse, or a decision with its trade-off.
+3. **What is the proof, and does it show the current public version?** Recommend a short native video or screenshot of the real product, captured from a demo account with fake data.
+4. **What in this material must stay private?** Recommend sorting it into three groups. Usually safe: shipped features, your own decisions and lessons, public code, demo data. The owner's call: revenue, user counts, dates, unfinished work, customer names with their permission. Kept private: credentials, other people's personal data, unpatched vulnerabilities, internal hostnames and admin URLs, anything under confidentiality.
+5. **Which channel, and what are its norms?** On X, a post is short, the media plays inline, and the conversation under it matters more than likes. Show HN requires something strangers can try now and forbids asking for votes. A changelog wants "you can now…". Recommend the channel where the intended readers already are.
+6. **What specific feedback are we asking for?** Recommend a precise question, such as "would you run this in CI or only locally?", over "thoughts?", because precise questions get usable answers.
+7. **Can this cadence last?** A visible track record compounds while bursts fade. Recommend one sustainable rhythm, such as a weekly changelog or one lesson a week.
+8. **Who answers replies, and how will mistakes be corrected?** Recommend that the owner plan to be around after posting and correct errors in the same place the claim was made.
 
-For a new project, identify audiences and visibility needs, channels, feedback goals, authorized decisions, shareable data, contractual/legal/security/privacy constraints, and capacity to maintain updates. For an existing project, inventory roadmaps, issues, changelogs, posts, metrics, screenshots, open repositories, comments, date commitments, and pending responses. Verify version identification and consistency between public artifacts and actually accessible products.
+## Foundations to reuse
 
-Classify elements as **established** (verifiable fact, artifact, or public commitment), **inferred** (interpretation from signals), **incomplete** (publication without status, scope, evidence, or owner), **missing** (transparency intent without useful artifacts/channels), or **not-applicable** (no external audience or authorized content). Public pages do not establish safe data handling or fulfilled commitments. Community requests do not automatically become product priorities.
+Look for earlier posts and drafts (a `launch/` folder, a pinned thread), the changelog and release notes, README screenshots and demo recordings, a demo account or seed data for clean captures, and the change's contract and check report. Match the voice of the owner's previous posts. If the owner has already stated what stays private, reuse that boundary; if not, ask once, recommend a conservative default, and record the answer.
 
-Buffer describes chosen transparency around selected metrics to support trust and accountability ([Open](https://buffer.com/open)). Its engineering account also explains security and privacy boundaries on opening code/information ([Transparency in Engineering](https://buffer.com/resources/open-source-code/)). These are Buffer experiences, not obligations to disclose salaries, revenue, code, or metrics elsewhere. Its build-in-public guide treats transparency as a continuum requiring explicit boundaries on what will not be shared ([How Transparency on the Internet Can Support Your Goals](https://buffer.com/resources/internet-transparency/)).
+A beginner often fears sharing or shares the wrong things: suggest one small format, draft in their voice, and catch secrets in screenshots. An experienced maker has a voice, an audience and boundaries: extract material quickly, match their formats, and leave disclosure choices to them.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+## The trade's words
 
-## Scope the contribution to the shared contract
-
-The MVP is a bounded public artifact with objective, audience, status, version, scope, owner, evidence, limits, date, and feedback path. Short roadmaps can label exploratory/directional items; changelogs can cover only already available capabilities. Go deeper for sensitive/regulated products, large open-source contributor bases, security exposure, customer commitments, or active communities: threat review, data minimization, consent, moderation, response SLAs, archiving, public corrections, and quality metrics become relevant. No MVP permits disclosure of secrets, personal data, unpatched vulnerabilities, or commercial commitments without explicit authorization and appropriate handling.
-
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
-
-## Boundaries
-
-Storytelling explains learning; content design writes; product strategy sets goals/priorities; security/privacy and human legal advice where necessary bound sharing; user research checks representativeness of feedback; release management confirms delivery status. Avoid roadmap promises, unauthorized personal information in screenshots, comment counts as evidence, replying to everything publicly, omitted corrections, or vulnerability disclosure for appearances. No public-communication intent means no activation, even if a private repository contains material for a future authorized update. GitHub, GOV.UK, and Buffer describe contextual practices; proportionate authorization review and `AC-BIP-*` candidates are our Stip integration.
-
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+- **Build in public**: sharing the making of a product as it happens.
+- **Learn in public**: publishing your learning exhaust, the notes and lessons produced while you work.
+- **Garage door open**: work in progress left visible on purpose.
+- **Show your work**: sharing process, not only the finished product.
+- **Thoughtful transparency**: disclosure boundaries chosen deliberately and revisited as the project grows.
+- **Input metrics**: numbers the maker controls, such as releases shipped or experiments run; safer to share than revenue.
+- **Changelog**: the dated public record of what users can now do.
+- **Devlog**: a running log of build decisions and lessons.
+- **Show HN**: the Hacker News showcase for things people can try now.
+- **Public roadmap**: shared intentions with an explicit statement that they are not commitments.
+- **Redaction**: removing sensitive details from text, images and recordings before they leave the project.

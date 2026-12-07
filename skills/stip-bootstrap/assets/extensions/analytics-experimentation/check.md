@@ -1,20 +1,35 @@
 # analytics-experimentation — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+The analyst reads the plumbing before the result. First: does each event fire once, on every path, with the right properties and identity? Then: was the plan dated before exposure, and does the analysis follow it? Acceptable work has events that arrive. Good work has a tracking-plan entry for every event, a dashboard that reconciles with raw counts, a sample-ratio check before any effect, and wording that separates causal claims from observational ones.
 
-- The specification connects hypothesis, population, primary metric, baseline, and expected decision; each definition is traceable in data or marked `incomplete` before approval.
-- Claimed exposure and assignment are observed in a dated report with guardrails and a pause rule. The planned SRM check passes or its discrepancy is diagnosed before any effect conclusion. A narrative cannot make `failed` or `unverified` pass.
-- Analysis uses the declared method/window, compares critical metrics with agreed thresholds, describes uncertainty, segments, and missing data, and does not turn repeated interim inspection into an implicit conclusion.
-- A post-experiment decision and post-launch observation are retained; before/after analysis is explicitly noncausal unless supported by additional design. Any non-applicable test is excluded before criterion approval.
+## Observations that count as evidence
 
-During `validate`, the agent maps selected `AC-AN-*` candidates to unique `AC-n` IDs in the combined specification; the engine does not perform this mapping.
+- A unit test at the tracking seam asserting the event name and properties for the user action.
+- The event observed arriving in a development project with the expected properties, then at a small production ramp.
+- A dashboard figure reconciled with a raw event count for the same sample window.
+- An experiment plan dated before exposure, a sample-ratio check result, and the primary metric and every guardrail reported with intervals.
+- A sample payload showing no personal data beyond what the stated purpose needs.
 
-## Reconcile evidence
+Tracking code in the diff, a dashboard screenshot, a p-value without an interval, or an uplift read before the window closes does not show a measured effect.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+## The failure path to exercise
 
-Counterexample to report: **A dashboard shows an increase, but assignment is imbalanced and the analysis window has not ended.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+Instrumentation usually breaks silently. An event fires twice on a re-render, never fires on the server error path or the mobile entry point, or splits one person into two at login. Trigger the action through each entry path in a development environment and count arrivals; sign in mid-flow and confirm that one person still counts as one user; block the client script and see whether server-side events still arrive. For an experiment, compare assignment counts with the configured split before reading any metric.
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`:
+
+- Each new or changed event has a tracking-plan entry with its name, trigger, properties, owner and the question it answers.
+- <event> arrives exactly once per <action>, on every entry path, with the expected properties, in a development project.
+- Event payloads contain none of <personal data the project excludes>, and collection follows the project's consent behaviour.
+- The experiment plan (hypothesis, primary metric, guardrails, unit, MDE, duration, decision rule) is dated before exposure.
+- The analysis opens with a sample-ratio check and reports effect sizes with intervals for the primary metric and every guardrail.
+- A dashboard figure reconciles with raw event counts for a sample window.
+- Before/after results are labelled as observational.
+
+## Limits
+
+Local tests verify the instrument, not the effect. Whether the change moved the metric needs production traffic over the declared window, so that criterion stays `unverified` until the window closes, with that reason. A result from simulated or seeded data shows that the pipeline works, not that users changed their behaviour.

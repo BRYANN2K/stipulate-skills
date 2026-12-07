@@ -1,9 +1,10 @@
 # content-design — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For writers, support, and developers: terms, source texts, content rules, localization, comprehension evidence, ownership, and deadlines.
-
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+- **Writers and engineers adding strings** need the glossary, a short voice and tone note with examples, the error anatomy, and the project's recorded choices on contractions, apologies and punctuation.
+- **Translators** need each string's key, its context, a description of each placeholder, and the room the layout leaves for growth.
+- **Support** needs error messages mapped to backend codes, worded the same way as their macros.
+- **Developers reading the docs** need each page to serve one Diátaxis type, and a map linking tutorials, how-to guides, reference and explanation.
+- **Readers of release notes** are served elsewhere: the "you can now…" story by `storytelling`, the formal changelog by `release-management`, the cadence of public updates by `build-in-public`. This domain keeps their terms aligned with the glossary.
+- **Whoever maintains the text** needs its owner and review trigger, so stale help gets caught.

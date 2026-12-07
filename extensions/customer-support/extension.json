@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "customer-support",
-  "description": "Prepare diagnosis, assistance, and escalation for problems users actually encounter.",
+  "description": "Get users unstuck when the product fails them: actionable errors with reference IDs, help articles, saved replies, escalation and ticket feedback.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

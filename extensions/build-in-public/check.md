@@ -1,21 +1,33 @@
 # build-in-public — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Look at safety first: nothing in the text or the assets that could not be taken back. Then truth: every claim holds for the public version. Then usefulness: one thing to try or learn, one piece of proof, one precise ask. Acceptable work is safe and true. Good work also fits the channel's norms and the owner's voice, and the owner can approve it in a single read.
 
-- Every public artifact identifies audience, objective, status, version/date, owner, scope, and limits; a public link without metadata is insufficient.
-- A sharing check verifies authorization, minimization, and handling of secrets, personal data, confidential information, and security details according to scope, retaining results with the published version.
-- Roadmaps and forecasts distinguish exploration, design, preview, delivered, and withdrawn states, explicitly explaining that intentions or indicative dates are not guarantees where they may be mistaken for them.
-- Feedback channels, triage owners, and critical-feedback statuses are accessible; public requests are not product decisions without recorded evidence and decisions.
-- Product, evidence, or risk changes trigger dated updates, corrections, or retirement, linking prior versions when safe and relevant or explaining withdrawal when confidentiality prevents it.
+## Observations that count as evidence
 
-Candidate IDs belong to this reference. During `stip-validate`, explicitly map them to unique `AC-n` IDs in `spec.md`; the engine does not do this automatically. Unverified criteria cannot pass check without evidence or an approved contract revision.
+- A redaction record per asset: what was checked (text, full-size images, recording scenes, metadata), the method (scanner, manual review), and the result.
+- Each claim mapped to the release, changelog entry or check result that supports it, with screenshots labelled by the version they show.
+- Channel checks: character counts computed the way the platform counts them, media attached, link placement, and for Show HN a logged-out private window in which a stranger can try the product.
+- Links in the draft opened from a logged-out browser.
+- The review packet handed to the owner, and the owner's decision once given.
+- After the owner posts, a log entry with channel, URL and date.
 
-## Reconcile evidence
+These do not count: "looks fine", a secret scan of the text alone when the risk sits in an image, a staging screenshot presented as the live product, or a draft the agent itself marked as approved.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+## The failure path to exercise
 
-Counterexample to report: **The draft was reviewed but contains a secret or presents a prototype as available; it cannot be declared ready.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+This domain usually fails with a reviewed draft that still leaks or overclaims: a token visible in one frame of a terminal recording, an email in a browser tab, a customer name in a sidebar, a private path in a stack trace, or a preview feature presented as available. Exercise it by stepping through every recording and viewing every image at full size, opening every link logged out, and comparing each claim with what a new user can do in the public product today.
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+## Candidate criteria
+
+- Every text and asset in the draft has a recorded redaction check covering credentials, personal data, internal infrastructure and unpatched vulnerabilities, with the method named.
+- Every factual claim maps to something available in the current public version, or is labelled as planned or preview.
+- Each post carries one concrete artifact (video, screenshot, demo link or number) and one takeaway or specific ask.
+- Each post meets the target channel's limits and rules, such as X's weighted character count or Show HN's requirement that people can try it now.
+- Every link in the draft resolves from a logged-out browser.
+- The review packet (text, assets, claims, redaction notes, timing, prepared answers) is ready for the owner, and publication is recorded as the owner's decision.
+
+## Limits
+
+Reach, replies, followers and sentiment cannot be observed before posting and depend on the platform; any criterion about them stays `unverified` with that reason. Whether something was published can be verified only after the owner posts, from the public URL. A recorded redaction check lowers the risk of a leak but cannot prove its absence, so report any residual doubt about an asset rather than passing it.

@@ -1,9 +1,12 @@
 # mobile-engineering — docs
 
-This reference contributes to **stip-docs**; it neither replaces core documentation nor creates an independent phase.
+## Readers and their needs
 
-For developers, QA, and release teams: device matrix, permissions, lifecycle, offline behavior, builds, signing, and distribution constraints.
+- **Developers** need the lifecycle map (what survives rotation, backgrounding, process death and an update), the data strategy and conflict rule, the permission moments, and how to reproduce process death and offline runs locally.
+- **QA** needs the device matrix, which checks ran on a physical device and which only in a simulator, and the test accounts.
+- **The release owner** needs a release runbook: signing, review notes and the demo account, the staged rollout steps, the crash and hang rates that stop it, how to halt it, and how a forced upgrade is triggered.
+- **The backend team** needs the supported-version policy and the compatibility window it implies.
+- **Support** needs to know how to find a user's app version, what each refused permission looks like to the user, and the minimum supported version.
+- **Whoever owns the store listings** needs the privacy manifest and data safety answers kept in step with what the code collects, because a mismatch fails review or misleads users.
 
-Find and update documents these readers already use before creating new ones. Document delivered behavior, decisions that help readers use or maintain it, examples actually verified, and evidence limitations. Link useful criteria and results without copying the entire research folder.
-
-Verify changed examples and links, protect secrets and personal data, and report changed paths and their purpose to the core. If no documentation is affected, explain why in the docs summary. Missing information needed by a reader remains a gap; a future operational milestone remains a separate, authorized follow-up. Archive closes the local change and does not publish these documents.
+Release notes for users describe what changed in their words, and mention any new permission request and why it exists.

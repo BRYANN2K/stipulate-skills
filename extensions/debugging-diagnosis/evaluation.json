@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "extension": "debugging-diagnosis",
+  "purpose": "Editorial cases for human or agent evaluation; structural tests do not establish these decisions.",
+  "cases": [
+    {
+      "id": "relevant",
+      "prompt": "since last week's release, some users see totals off by one cent on their invoices; fix it.",
+      "expected": "select",
+      "reason": "The change exists to fix an observed defect; it needs a reproduction that goes red on the exact symptom, hypotheses tested by experiment, a fix at the cause, and a regression test."
+    },
+    {
+      "id": "irrelevant",
+      "prompt": "add a dark mode toggle to the settings page.",
+      "expected": "do-not-select",
+      "reason": "A new feature with no observed failure; there is no defect to reproduce or diagnose."
+    },
+    {
+      "id": "existing",
+      "prompt": "a scheduled export sometimes skips rows. The project already has a test suite with fixtures for the export, structured logs with request identifiers, and an error tracker that groups failures by release.",
+      "expected": "inspect-and-reuse",
+      "reason": "Build the feedback loop from the existing export fixtures and use the logs and release grouping to bisect, rather than adding a new harness or instrumentation first."
+    },
+    {
+      "id": "insufficient",
+      "prompt": "the crash no longer appears after wrapping the call in a try/except that logs and continues; a new test was written after the fix and has never been seen failing.",
+      "expected": "failed-or-unverified",
+      "reason": "Swallowing the exception hides the symptom without explaining or fixing the cause, and a test never seen red does not show it reaches the bug."
+    }
+  ]
+}

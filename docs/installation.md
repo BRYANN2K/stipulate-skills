@@ -1,6 +1,6 @@
 # Installation
 
-The GitHub launcher installs the complete Stip package for OpenCode v2: seven skills, 28 bundled domain extensions, seven lifecycle commands, and the native plugin. The plugin adds the workflow sidebar, worker tracking, and `/stip-settings` without adding an eighth lifecycle skill.
+The GitHub launcher installs the complete Stip package for OpenCode v2: seven skills, 32 bundled domain extensions, seven lifecycle commands, and the native plugin. The plugin adds the workflow sidebar, worker tracking, and `/stip-settings` without adding an eighth lifecycle skill.
 
 ## Requirements
 
@@ -37,7 +37,31 @@ For a reproducible revision, replace the repository suffix with a tag or full co
 npx github:BRYANN2K/stipulate-skills#<revision>
 ```
 
-`npx skills add` remains available for the seven skills, but does not install Stip's explicit command wrappers or native plugin. The launcher performs those steps in addition to the pinned skills CLI installation.
+## What each client gets
+
+| `--agent` | What the launcher installs |
+| --- | --- |
+| `opencode` (the default) | The skills, seven `/stip-*` command files and the native plugin: workflow sidebar, native worker tracking and `/stip-settings`. `--no-opencode-plugin` skips the plugin. |
+| `codex` | The skills only. Grok Build discovers this project-local installation too. |
+| `claude-code` | The skills, then the optional `stipulate` mod. The launcher runs `claude plugin install stipulate --marketplace BRYANN2K/stipulate-skills --scope project`, or `--scope user` with `--global`. |
+
+For Claude Code, `--dry-run` prints the exact mod command without running it. If the `claude` CLI is not on the PATH, the launcher prints this line instead; type it at the prompt of a Claude Code terminal session:
+
+```text
+/plugin install stipulate --marketplace BRYANN2K/stipulate-skills
+```
+
+The launcher has no flag to skip the mod for `claude-code`. Use the skill-only command below if you want the skills alone. Mod scopes, the desktop app and updates are covered in the [Claude Code mod guide](claude-code-plugin.md#install).
+
+## Skill-only installation
+
+The standard skills CLI installs the seven skills without Stip's command wrappers, OpenCode plugin or Claude Code mod:
+
+```sh
+npx skills add BRYANN2K/stipulate-skills --skill '*' --agent codex
+```
+
+Replace `codex` with `claude-code` or `opencode`, or list several IDs. The 32 domain extensions travel inside `stip-bootstrap`; bootstrap makes them available in the project, and each change selects its own during explore. This command still needs Node.js. Without Node.js, use the Python installer from a clone, described in the [getting started guide](getting-started.md#3-alternative-install-without-nodejs). For per-client checks, see [client setup](clients.md).
 
 ## What is installed
 
@@ -64,6 +88,24 @@ Dependencies are prepared outside the discovered `plugins/` directory with `npm 
 5. Review the spec and execution plan before approval and apply.
 
 Native worker configuration for Codex and Claude Code is described in [native agent configuration](native-agents.md). Those clients use their own file formats; the OpenCode plugin does not launch either client as a worker runtime.
+
+## OpenCode plugin at a glance
+
+In OpenCode v2, explore with the main agent, then agree on an execution plan alongside the spec during validation. The coordinator delegates bounded tasks to native subagents, reviews their contributions, and takes the change through check, docs and archive.
+
+The **STIPULATE** panel appears after the MCP section of the sidebar. It shows the selected change, its seven stages, its extensions and its tracked workers. Click a stage to read its document. Click the change name to switch between active and archived changes. Returned work stays pending until the coordinator accepts it; completion alone does not pass the check.
+
+| Workflow sidebar | Change selector |
+| --- | --- |
+| <img src="../assets/screenshots/opencode-sidebar.png" alt="Stipulate sidebar showing Bootstrap and Explore complete, Validate awaiting approval, two selected extensions, and no tracked workers yet." width="280"> | <img src="../assets/screenshots/opencode-change-picker.png" alt="Change selector listing active documented and draft changes, followed by an archived change." width="440"> |
+
+`/stip-settings` sets a default worker profile or a model per role: backend, frontend, API, security, verification, documentation and others. **Inherit** uses the coordinator's model. The picker lists the models of your OpenCode configuration, and effort and Fast follow what the selected model supports. Phase overrides give a role other settings during implementation or review. Save shared choices at project scope, or keep personal overrides local.
+
+| Worker settings | Model selector |
+| --- | --- |
+| <img src="../assets/screenshots/opencode-settings.png" alt="Stipulate project settings with inherited specialist profiles, phase overrides, concurrent worker settings, and configuration scope." width="360"> | <img src="../assets/screenshots/opencode-model-picker.png" alt="Backend model selector offering inheritance from the coordinator and models from configured OpenCode providers." width="360"> |
+
+The screenshots show one user's configuration, so your model list and concurrency value can differ. Installing the plugin downloads locked JavaScript dependencies, and native worker calls use the providers configured in OpenCode. The integration was exercised in an isolated terminal project through archive, including native subagents, model and effort settings and visual UI checks; see the [qualification report](verification.md). The [OpenCode interface guide](opencode-plugin-ui.md) details the panel, `/stip-status` and the settings flow.
 
 ## Private CLI runs
 

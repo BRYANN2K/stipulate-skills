@@ -3,147 +3,162 @@
  "extensions": [
   {
    "id": "accessibility",
-   "description": "Make tasks and content perceivable, operable, understandable, and robust for the intended audiences.",
+   "description": "Make anything people perceive or operate work by keyboard, screen reader, zoom, reduced motion and forced colours.",
    "path": "accessibility"
   },
   {
    "id": "ai-engineering",
-   "description": "Scope and evaluate a model capability, including its tools, errors, costs, and human fallback.",
+   "description": "Features built on language models or relevance ranking, from prompts and agents to RAG and search: graded evals, grounding, injection tests, budgets and fallbacks.",
    "path": "ai-engineering"
   },
   {
    "id": "analytics-experimentation",
-   "description": "Connect a hypothesis, instrumentation, and analysis method to a measurable decision.",
+   "description": "Define and instrument how a change will show it worked: success metrics, guardrails, events, dashboards and A/B tests when traffic allows.",
    "path": "analytics-experimentation"
   },
   {
    "id": "api-integrations",
-   "description": "Define and verify an API boundary, including identities, errors, retries, and versions.",
+   "description": "Consume or expose APIs and webhooks across a party boundary: safe retries, verified webhooks, rate limits, scoped keys and compatible versioning.",
    "path": "api-integrations"
   },
   {
    "id": "backend-engineering",
-   "description": "Ensure consistent server behavior across success, failure, concurrency, and recovery.",
+   "description": "Keep server behaviour correct when requests repeat, race, time out or fail halfway, and enforce access on every object.",
    "path": "backend-engineering"
   },
   {
    "id": "build-in-public",
-   "description": "Prepare useful public updates about project progress, evidence, lessons, and limitations.",
+   "description": "Share real progress in public when the owner asks: posts, threads, devlogs and Show HN, redacted, backed by the shipped version and on a steady cadence.",
    "path": "build-in-public"
   },
   {
    "id": "cli-tooling",
-   "description": "Build a stable command-line interface for people and automation.",
+   "description": "Build command-line tools and terminal UIs that teach people, keep a stable contract for scripts, and always hand the terminal back clean.",
    "path": "cli-tooling"
   },
   {
    "id": "cloud-engineering",
-   "description": "Design reproducible cloud resources with access controls, recovery, health, and cost considerations.",
+   "description": "Build cloud environments from code on managed services, with workload identities, least privilege, backup policy, matching environments, cost limits and clean teardown.",
    "path": "cloud-engineering"
   },
   {
    "id": "content-design",
-   "description": "Help people understand and complete their task through clear content in the right context.",
+   "description": "Write the text people read to act: labels, errors, empty states, notifications, terminal messages and documentation.",
    "path": "content-design"
   },
   {
    "id": "customer-support",
-   "description": "Prepare diagnosis, assistance, and escalation for problems users actually encounter.",
+   "description": "Get users unstuck when the product fails them: actionable errors with reference IDs, help articles, saved replies, escalation and ticket feedback.",
    "path": "customer-support"
   },
   {
    "id": "data-engineering",
-   "description": "Make data flows traceable, replayable, and verifiable from source to consumer.",
+   "description": "Build pipelines that rerun to the same answer: declared grain, data contracts, late and duplicate data handled, lineage, and analytics kept off transactional storage.",
    "path": "data-engineering"
   },
   {
    "id": "database-engineering",
-   "description": "Preserve invariants, compatibility, performance, and recovery when changing persisted data.",
+   "description": "Change schemas, queries and stored data without losing data or stopping the service: constraints, expand–contract migrations, measured indexes and timed restores.",
    "path": "database-engineering"
   },
   {
+   "id": "debugging-diagnosis",
+   "description": "Fix a defect at its cause: reproduce it with a fast failing signal, find the cause by experiment, and keep a regression test that would have caught it.",
+   "path": "debugging-diagnosis"
+  },
+  {
    "id": "design-system",
-   "description": "Evolve shared primitives and components with their usage guidance, contracts, and migrations.",
+   "description": "Reuse, add or change shared tokens and components without breaking the products that consume them.",
    "path": "design-system"
   },
   {
    "id": "desktop-engineering",
-   "description": "Verify a desktop application across windows, processes, files, permissions, and packaging.",
+   "description": "Ship desktop apps that never lose work or freeze, follow each OS's conventions, and install, sandbox, sign and update safely.",
    "path": "desktop-engineering"
   },
   {
    "id": "devops-delivery",
-   "description": "Make the build and delivery path reproducible, observable, and recoverable.",
+   "description": "Take each commit to production as one tested artifact: CI, promotion across environments, progressive rollout behind flags, smoke tests and a rehearsed rollback.",
    "path": "devops-delivery"
   },
   {
    "id": "frontend-engineering",
-   "description": "Build rendered web behavior, including states, data, accessibility, and performance.",
+   "description": "Build web interfaces that hold up in every state, network and device, from state and async data to Core Web Vitals and compositor-friendly motion.",
    "path": "frontend-engineering"
   },
   {
+   "id": "identity-access",
+   "description": "Design the identity lifecycle and the access model: who users are, how they prove and recover it, and what each identity may do to which data.",
+   "path": "identity-access"
+  },
+  {
    "id": "mobile-engineering",
-   "description": "Build and verify a mobile experience across its lifecycle, network, permissions, and distribution.",
+   "description": "Ship iOS and Android apps, native or cross-platform, that survive process death, poor networks and refused permissions, feel native, and pass store review.",
    "path": "mobile-engineering"
   },
   {
    "id": "privacy-engineering",
-   "description": "Bound personal data processing through purpose, minimization, access, retention, and rights.",
+   "description": "Collect less personal data, and make its purpose, retention, consent and deletion work in code.",
    "path": "privacy-engineering"
   },
   {
    "id": "product-strategy",
-   "description": "Connect the problem, audience, value, alternatives, and tradeoffs to a product decision.",
+   "description": "Frame a change that commits product direction as a bet: the job, who it serves first, the evidence, what to cut and how to tell it paid off.",
    "path": "product-strategy"
   },
   {
    "id": "quality-engineering",
-   "description": "Choose checks that reduce actual risks and link their results to acceptance criteria.",
+   "description": "Design tests where behaviour is risky: oracles, seams and test sizes, boundary-only doubles, flaky tests, characterization of inherited code, and pre-production load tests.",
    "path": "quality-engineering"
   },
   {
    "id": "release-management",
-   "description": "Prepare an identifiable release with compatibility, artifacts, release notes, and recovery.",
+   "description": "Keep the promise to consumers of distributed artifacts: truthful versions, curated release notes, deprecation windows, and licence hygiene.",
    "path": "release-management"
   },
   {
    "id": "security-bughunting",
-   "description": "Hunt for exploitable weaknesses in the change under development, on code and systems you are authorized to test.",
+   "description": "Attack what a change exposes (endpoints, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test.",
    "path": "security-bughunting"
   },
   {
    "id": "security-engineering",
-   "description": "Reduce abuse risks affecting assets and trust boundaries touched by the change.",
+   "description": "Threat-model a change that adds or moves a trust boundary: untrusted input, roles, secrets, dependencies, exposed services, LLM tools or the pipeline.",
    "path": "security-engineering"
   },
   {
    "id": "seo-discoverability",
-   "description": "Make public content discoverable and indexable according to its purpose and constraints.",
+   "description": "Make public pages crawlable, indexable and well presented by search and AI engines, and keep private pages out.",
    "path": "seo-discoverability"
   },
   {
+   "id": "software-architecture",
+   "description": "Shape modules, boundaries, dependency direction, and hard-to-reverse decisions so the system stays cheap to change as it grows.",
+   "path": "software-architecture"
+  },
+  {
    "id": "sre-operations",
-   "description": "Connect user-perceived reliability, indicators, objectives, alerts, and responses to degradation.",
+   "description": "Connect user-perceived reliability to instrumentation, error tracking, objectives, alerts, and incident response.",
    "path": "sre-operations"
   },
   {
    "id": "storytelling",
-   "description": "Connect intent, a supportable promise, messaging, and consistent narrative across product surfaces.",
+   "description": "Tell a true product story in launches, landing pages, demos, READMEs and release notes, with every claim backed by the shipped version.",
    "path": "storytelling"
   },
   {
    "id": "user-research",
-   "description": "Reduce uncertainty about people, their tasks, and their context through proportionate observation.",
+   "description": "Test a costly belief about people with the least research that changes the decision, and run the participant studies other domains hand over.",
    "path": "user-research"
   },
   {
    "id": "ux-design",
-   "description": "Design journeys, interactions, states, and recovery for a user task.",
+   "description": "Design how people complete a task: flows, every state, feedback, recovery and the purpose of motion.",
    "path": "ux-design"
   },
   {
    "id": "visual-design",
-   "description": "Define appropriate hierarchy, readability, colors, typography, spacing, and visual states.",
+   "description": "Shape how an interface looks: hierarchy, type, colour, spacing, theming and the feel of motion, terminal screens included.",
    "path": "visual-design"
   }
  ]

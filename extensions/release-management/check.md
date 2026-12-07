@@ -1,19 +1,35 @@
 # release-management — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+Read the release as a consumer would. Does the version match the change? Can I find the breaking change and its migration in the notes within a minute? Does the artifact install and run on the platforms claimed? Do I know which licences I am receiving, and can I comply with them? Acceptable work has a version and notes. Good work has a version justified by the public-API diff, notes checked against the diff, an artifact verified by a clean install, and a licence inventory that ships inside it.
 
-- The chosen version matches the verified public API change, with a rationale consumers can understand.
-- Notes describe added, changed, removed, fixed, or security-related behavior and migration where needed.
-- The downloaded or tested artifact matches the expected digest and is linked to its commit/build; being listed in a release is insufficient.
-- An immutability or signature check passes for the chosen channel, or its absence is recorded as a risk and prevents stronger claims.
-- A breaking change is rejected by the compatibility test or accompanied by an explicitly revised and reapproved version/migration.
+## Observations that count as evidence
 
-## Reconcile evidence
+- A compatibility test, or the output of an API diff tool, showing which public symbols changed, matched with the chosen bump.
+- The changelog compared with the diff, with a migration step for each breaking change and deprecation.
+- A clean install of the built artifact on each supported platform, with the smoke usage output and the artifact's digest.
+- The SBOM produced from this build, the licence list, the notices present in the packaged artifact (from a listing of its contents), and the result of the copyleft review.
+- A test in which a deprecated call still works and emits its warning.
+- For a staged channel, the configured pre-release tag or phased release.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+What does not count: a tag, a release page, notes written from memory, an SBOM generated from another commit, or a LICENSE file present in the repository but absent from the package.
 
-Counterexample to report: **The archive is created, but the artifact does not install on a platform claimed as supported.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+## The failure path to exercise
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+Releases usually break consumers silently: a "minor" release that removes a field, an artifact that does not install on a claimed platform, a notice missing from the bundle. Exercise that path. Run the previous release's usage examples or a consumer's test suite against the new artifact. Install on the least common supported platform. Unpack the artifact and look for the notices.
+
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`:
+
+- The version change from <old> to <new> matches the public API diff, with breaking changes only in a major version.
+- The changelog for <new> lists every breaking change and deprecation with its migration step.
+- The artifact for <new> installs and runs <smoke usage> on <each supported platform>, and its digest matches the tested build.
+- The artifact contains an SBOM and the licence notices its components require, and no component's licence conflicts with <declared distribution model>.
+- Deprecated <feature> keeps working and warns until <announced version or date>.
+- A bad release, if any, is deprecated or yanked, and a fixed version is available.
+
+## Limits
+
+An agent cannot see how real consumers react, how fast installed clients adopt the new version, or whether a licence interpretation holds legally. A licence question with legal weight stays `unverified`, with its reason, until the owner or counsel decides. Store review and phased-release progress happen after publishing and belong to the ship step's observations.

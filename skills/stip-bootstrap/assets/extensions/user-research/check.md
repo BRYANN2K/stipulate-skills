@@ -1,21 +1,33 @@
 # user-research — check
 
-The points below are **candidates**, not a mandatory checklist or already approved criteria. During explore/validate, the agent selects and reformulates useful candidates as actual, unique `AC-n` criteria in `spec.md`. During check, verify only that contract; do not add requirements on the fly.
+## Review lens
 
-## Observable properties to adapt
+The researcher reads each finding and asks three things: who (which segment, how many), what was observed, and how far it generalises. Interpretation sits visibly apart from observation. Acceptable work answers the research questions. Good work names the decisions that changed, states its limits, and labels where each finding came from.
 
-- Every priority question links to a decision and method, with retrievable notes/data showing whether it was answered, partly answered, or left open.
-- The report states who participated, inclusion criteria, access needs, and limitations on generalization.
-- At least one realistic task is observed on the prototype or product; the report records behavior or observable outcomes, not just stated preferences.
-- After sharing, the specification, priorities, or research plan show the decision and next question; reports without traceable effects are insufficient.
-- Personal data and recordings are stored according to stated consent; delivered synthesis does not re-identify participants.
+## Observations that count as evidence
 
-Candidate IDs belong to this reference. During `stip-validate`, explicitly map them to unique `AC-n` IDs in the shared contract; the engine does not do this automatically. An `unverified` result remains unpassed without evidence or an approved revised contract.
+- A synthesis of existing feedback that names its source, date range, counts per theme, segments and known sampling bias, traceable to the export it came from.
+- Notes from sessions with real participants, with the screener criteria, the number of people per group and representative quotes.
+- Task attempts on the prototype or product: completion, errors, and where people got stuck.
+- A record of which decisions or contract items changed because of the findings.
 
-## Reconcile evidence
+An interview guide ready for use, the answers of a synthetic persona, a heuristic review and desk research each produce hypotheses, labelled as such. A stated preference ("they liked it") does not show that people can use the design.
 
-For each `AC-n`, compare observations with the expected outcome, recording the command or protocol, environment/version, covered data, and limits. A file's existence, a test merely being written, or a tool finishing is not sufficient evidence of behavior. Distinguish simulated tests, real observations, and objectives requiring an operational observation period.
+## The failure path to exercise
 
-Counterexample to report: **An interview guide is ready, but no session has occurred; understanding of users remains unverified.** Link the discrepancy to the applicable criterion; correct it or report `failed` / `unverified`. A failure observation may be useful without satisfying a success criterion. Do not change criteria or thresholds to make them pass; contract changes require revision and renewed approval.
+Research usually fails through its sample: every participant is convenient, from one segment, or already a fan, and the finding is applied to everyone. Compare the participants or the ticket sample with the target users named in the proposal, and list the groups that are missing. The second failure is privacy: search the delivered synthesis for names, emails, company names and unique details that could identify a participant.
 
-The core requires a report with the current subject digest and every exact criterion ID. The engine checks structure, statuses, and digests; it does not certify the truth of observations or domain relevance. Read the [evaluation cases](evaluation.json) to exercise selection and adoption judgment without presenting them as domain tests that have actually run.
+## Candidate criteria
+
+Shapes the contract can adopt as `AC-n`:
+
+- Each priority research question links to a decision, with retrievable notes showing whether it was answered, partly answered or left open.
+- The synthesis of existing feedback states its sources, date range, counts per theme and known biases.
+- Usability conclusions rest on observed task attempts by participants matching <target group>, not on stated preference.
+- The report states who took part, the inclusion criteria, access needs and the limits on generalisation.
+- Findings from desk research, expert review or simulation are labelled as hypotheses.
+- Stored data matches the stated consent, and shared artifacts are de-identified.
+
+## Limits
+
+An agent alone cannot recruit or interview real people. Any criterion about what real users do, need or understand stays `unverified` until sessions with real participants have taken place, with that reason stated. A synthetic persona's answers cannot move such a criterion to passed. Whether consent was properly obtained is for the owner to confirm.

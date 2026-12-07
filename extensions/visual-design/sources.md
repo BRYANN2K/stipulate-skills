@@ -1,12 +1,27 @@
 # visual-design — sources
 
-Editorial synthesis based on research reviewed on September 7, 2026. The phase procedures are our adaptation to the v1 contract, not certification by the cited organizations. Verify the version and applicability of evolving standards or documentation before deriving a current requirement.
+Accessed 2026-12-06. Primary sources unless marked secondary.
 
-- [Colour](https://design-system.service.gov.uk/styles/colour/) — GOV.UK Design System; functional palette, contrast, and color meaning.
-- [Type scale](https://design-system.service.gov.uk/styles/type-scale/) — GOV.UK Design System; tested scale, responsiveness, and readability.
-- [Layout](https://design-system.service.gov.uk/styles/layout/) — GOV.UK Design System; small-first layouts, grids, and line length.
-- [Typography](https://developer.apple.com/design/human-interface-guidelines/typography) — Apple Human Interface Guidelines; readability, hierarchy, and Dynamic Type.
-- [Color](https://developer.apple.com/design/human-interface-guidelines/color) — Apple Human Interface Guidelines; consistency, themes, and alternatives to color alone.
-- [Design principles](https://developer.apple.com/design/human-interface-guidelines/design-principles) — Apple Human Interface Guidelines; principles as decision tools rather than a single recipe.
+- [Refactoring UI](https://www.refactoringui.com/) — Adam Wathan and Steve Schoger. Hierarchy by de-emphasis, spacing and type systems, personality.
+- [Visual Hierarchy in UX](https://www.nngroup.com/articles/visual-hierarchy-ux-definition/) — Kelley Gordon, Nielsen Norman Group, 2021. Value contrast, grouping, the squint test.
+- [Typography in ten minutes](https://practicaltypography.com/typography-in-ten-minutes.html) — Matthew Butterick. Body text first; line length and spacing.
+- [Typography](https://developer.apple.com/design/human-interface-guidelines/typography) and [Color](https://developer.apple.com/design/human-interface-guidelines/color) — Apple Human Interface Guidelines. Default sizes, system fonts, one meaning per colour, themes, colour spaces.
+- [Content precedes design](https://zeldman.com/2008/05/06/content-precedes-design/) — Jeffrey Zeldman, 2008.
+- [Improving frontend design through skills](https://claude.com/blog/improving-frontend-design-through-skills) — Anthropic, 2025. Distributional convergence; banning one default shifts the pull.
+- [Style tiles and how they work](https://alistapart.com/article/style-tiles-and-how-they-work/) — Samantha Warren, 2012; see also [styletil.es](https://styletil.es/).
+- [Element collages](https://v3.danmall.com/articles/rif-element-collages/) — Dan Mall, 2012.
+- [Motion overview](https://carbondesignsystem.com/elements/motion/overview/) — IBM Carbon Design System. Motion as a foundation; productive versus expressive motion; duration and easing tokens.
+- [Material motion theming](https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md) — Google. Speed by size and distance; spatial versus effects motion.
+- [Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/) — Apple, WWDC 2018. Damping, momentum, motion as a family.
+- [Great animations](https://emilkowal.ski/ui/great-animations) — Emil Kowalski. Short durations, easing, interruptibility.
+- [forced-colors](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/forced-colors) — MDN. Forced colours replace author colours.
+- [Building a more accessible GitHub CLI](https://blog.github.com/engineering/user-experience/building-a-more-accessible-github-cli/) — GitHub, 2025. 4-bit palettes follow the user's terminal theme.
+- [Command Line Interface Guidelines](https://clig.dev/) — Prasad, Firshman, Tashian, Parish. Colour with intention, `NO_COLOR`.
+- [Webview UX guidelines](https://code.visualstudio.com/api/ux-guidelines/webviews) — Microsoft. Themeable views inside a host.
+- [Investigating the Homogenization of Web Design](https://vision.soic.indiana.edu/web-project) — Goree, Doosti, Crandall, Su, CHI 2021. Secondary (abstract). Web layouts growing more alike.
+- [Design Theater](https://arxiv.org/abs/2607.22928) — Imteyaz et al., 2026. Secondary (preprint). Generative UI tools converge in layout.
+- [The logo test in action](https://brandautopsy.com/2011/06/the-logo-test-in-action.html) — John Moore, Brand Autopsy. Secondary. Origin of the swap test.
 
-All pages were consulted on 2026-09-07. Integration steps and `AC-VD-*` candidates are a synthesis adapted to Stip.
+## Credit
+
+The direction method (observation, principle, adaptation; licence checked apart from originality; the product-name swap; judging choices in context rather than by global bans) adapts Stip's former design catalog, `design-direction` and `anti-slop-review`, removed on 2026-09-07 (last state at commit `f8cb630`).

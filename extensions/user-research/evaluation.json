@@ -5,27 +5,27 @@
   "cases": [
     {
       "id": "relevant",
-      "prompt": "understand why users abandon a journey before changing it.",
+      "prompt": "Understand why users abandon onboarding before redesigning it; the project has a support-ticket export and an analytics funnel.",
       "expected": "select",
-      "reason": "Reduce uncertainty about people, their tasks, and their context through proportionate observation."
+      "reason": "A costly decision rests on an open question about people; the agent can mine the tickets now and prepare sessions for what only real users can answer."
     },
     {
       "id": "irrelevant",
-      "prompt": "apply an already reproduced deterministic fix with no unknown user need.",
+      "prompt": "Apply an already reproduced, deterministic fix to a date-parsing bug with no open question about users.",
       "expected": "do-not-select",
-      "reason": "No responsibility of this domain is affected."
+      "reason": "The behaviour is known and no decision depends on learning about people."
     },
     {
       "id": "existing",
-      "prompt": "understand why users abandon a journey before changing it. The project already has an implementation and evidence of this capability, but no dedicated document.",
+      "prompt": "Understand why users abandon onboarding; the team ran usability sessions last month and keeps notes in a research folder, but has no summary document.",
       "expected": "inspect-and-reuse",
-      "reason": "Inspect evidence, classify coverage, and address only gaps; missing documentation does not mean the domain practice is absent."
+      "reason": "Check the dates, participants and tasks of the existing sessions, reuse what still applies, and research only the remaining gap; a missing summary does not mean the research is absent."
     },
     {
       "id": "insufficient",
-      "prompt": "An interview guide is ready, but no session has occurred; understanding of users remains unverified.",
+      "prompt": "The interview guide and screener are ready and a synthetic persona has answered them, but no session with a real participant has taken place.",
       "expected": "failed-or-unverified",
-      "reason": "Compare against the approved criterion outcome; producing a file does not establish that the outcome was achieved."
+      "reason": "Simulated answers are hypotheses; findings about what real users do or need stay unverified until real participants are observed."
     }
   ]
 }

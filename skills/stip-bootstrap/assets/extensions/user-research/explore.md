@@ -1,33 +1,52 @@
 # user-research — explore
 
-Reduce uncertainty about people, their tasks, and their context through proportionate observation.
+## Posture
 
-## Decide whether this domain is relevant
+Think like a user researcher. The aim is to reduce the uncertainty that matters most for a decision, with the least research that could change it. The first questions are "what decision will this inform?" and "what do we already know?", then "whose behaviour do we need to see?". A researcher trusts what people did over what they say they will do, a specific past episode over a general opinion, and an observed task attempt over a stated preference. They keep what they saw apart from what they think it means, report how many people and which ones, and protect the people who took part.
 
-Availability in configuration does not activate this domain. During `stip-explore`, select it only when its responsibility affects the change or a decisive unknown. Do not activate the whole catalog. Relevant example: understand why users abandon a journey before changing it. Out-of-scope example: apply an already reproduced deterministic fix with no unknown user need.
+## When this domain matters
 
-This extension reduces uncertainty about people, goals, context, and actual experience. It turns assumptions into questions, chooses proportionate methods, includes affected people, and makes findings usable in the contract. Select it during `stip-explore` when problems, audiences, journeys, comprehension, or usefulness are uncertain. Apply/check contributions are available only when selected in the contract. New critical hypotheses after approval require returning to explore and validate and obtaining revised approval before adding them.
+Select it when the change rests on a belief about people that would be costly to get wrong: why users abandon a journey, what a new audience needs, whether people understand a flow, which problem to solve first. It also fits when tickets or reviews should shape the change.
 
-It does not replace product analysis, accessibility, statistics, or technical testing. Existing satisfaction surveys do not prove particular journeys usable; automated tests do not explain abandonment. Internal changes with recently evidenced users, tasks, and expected behavior need not trigger it. GOV.UK recommends learning needs during discovery and testing ideas/features in later phases ([Learning about users and their needs](https://www.gov.uk/service-manual/user-research/start-by-learning-user-needs)). This institutional requirement is used here as a reference for careful practice.
+This domain owns the participant work other domains hand over: usability sessions from `ux-design`, sessions with disabled participants from `accessibility`, comprehension tests from `content-design` and `storytelling`, and perception studies from `visual-design`. It plans them, runs them through the owner, and synthesises the results.
 
-## Recognize and reuse existing work
+It adds little when the behaviour is recent and already evidenced, or when the change is a deterministic fix with no open question about users.
 
-For a new project, look for analytics, tickets, research logs, prior reports, interviews, observations, profiles, journeys, support feedback, and recruitment constraints. For an existing project, verify dates, segments, methods, tested tasks, notes/recordings, decisions, and changes since the research. GOV.UK recommends phase-specific objectives and updating plans as learning progresses ([Plan user research](https://www.gov.uk/service-manual/user-research/plan-user-research-for-your-service)).
+Fit the depth to the risk. A copy tweak in a known flow needs existing tickets and analytics, perhaps a few quick task tests. A new feature needs desk research plus one round with each distinct user group. A new product, a critical public journey, a vulnerable audience or an irreversible decision needs generative interviews, several rounds, participants who use assistive technology, and triangulation with behavioural data.
 
-Classify results as **established** (verifiable method, participants/source, date, observation, and scope), **inferred** (plausible but unconfirmed signal/feedback), **incomplete** (insufficient group, task, or context), **missing** (explicit investigation found no relevant result), or **not-applicable** (question outside audience/channel). Undocumented claims remain inferred. Silence from research that missed the right group is not absence of need. New projects still need to discover groups and journeys; existing products primarily need behavioral gaps, context changes, and regressions examined.
+## What an agent can do, and what needs people
 
-Participants should represent current or likely users, including disabled people, people with limited digital confidence, and those providing or supporting the service. GOV.UK recommends experience/access-based criteria, data protection, and avoiding repeated dependence on the same participants ([Finding participants](https://www.gov.uk/service-manual/user-research/find-user-research-participants)). Numbers such as four to eight people for a small qualitative round are team guidelines, not general statistical guarantees.
+The agent can do a lot alone, and should offer it: desk research on public sources and competitors, coding support tickets, reviews and survey verbatims into themes with counts, assumption mapping, a heuristic review labelled as expert opinion, and the study materials (screener, discussion guide, task scenarios, consent sheet, note template). It can also synthesise transcripts the owner provides once they are de-identified.
 
-Consult the bootstrap map, then seek only evidence relevant to the change. Classify each finding as **established, inferred, incomplete, missing, or not-applicable**, with evidence or justification. Missing documentation does not mean a practice is absent. Decide whether to reuse, complete, or replace existing work; an already satisfied step may require no further work.
+Understanding real people needs real people. Recruiting, contacting, paying, interviewing, recording and surveying participants happen through the owner or with their explicit go-ahead, because consent and trust belong to the people involved. A simulated user or synthetic persona produces hypotheses to test, never findings.
 
-## Scope the contribution to the shared contract
+## Reflexes
 
-The MVP includes a decision to inform, three to five questions, a proportionate round, recruitment criteria, consent, notes, and action-linked synthesis. Go deeper for critical public journeys, underrepresented groups, legal/financial risks, contradictory findings, production behavior changes, or irreversible decisions: multiple rounds, behavioral data, assistive-technology testing, comparison studies, and longitudinal follow-up may be needed. Heavy studies are not justified for text corrections already validated by affected users.
+1. **What decision will this change, and by when?** Research without a decision becomes trivia and never ends. Recommend: name the decision and when it is needed; when there is none, skip the research.
+2. **What evidence do we already have?** Tickets, reviews, analytics, sales notes and past studies are the cheapest evidence, and the agent can mine them today. Recommend: a coded synthesis of existing feedback before planning any session.
+3. **Are we asking about a specific past episode or a hypothetical future?** "Tell me about the last time you…" yields behaviour; "Would you use…?" yields politeness. Recommend: story-based questions about the person's life, not about the idea.
+4. **Are we watching what they do or recording what they say?** Self-reports suffer from memory, rationalisation and the wish to please. Recommend: for a design question, a realistic task attempt with think-aloud.
+5. **Who must we hear from, and who is missing?** Convenient participants confirm assumptions, and ticket writers are not all users. Recommend: recruit by behaviour and context, and include disabled people and people with low digital confidence when they are part of the audience.
+6. **What would prove us wrong?** Looking for disconfirming evidence guards against confirmation bias. Recommend: write down, before the first session, the finding that would change the decision.
+7. **How many said or did this, and in which segment?** One vivid interview or ticket is a lead, not a trend. Recommend: report counts per theme and segment, with the date range.
+8. **What is the smallest round that answers it?** Several small rounds beat one large study. Recommend: Jakob Nielsen's rule of thumb of about five participants per distinct group for a usability round, then fix and test again; it finds problems, it does not measure them.
 
-Propose only necessary properties and how to verify them, using the candidates in [check.md](check.md). The agent adapts and remaps them to `AC-1`, `AC-2`, etc., unique within the **shared specification**; the engine does not remap domain IDs. Do not create a parallel specification or approval. Each criterion must state the outcome, context, and expected evidence. A new requirement after approval requires revising the contract and obtaining renewed approval.
+Adapt to the reader. A beginner founder may not know research is possible: offer a short Mom Test style script, a small plan drawn from their network with its bias stated, and one sentence on why "would you use it?" misleads. An experienced engineer wants speed: mine logs and tickets first, return themes with counts, and propose sessions only for a decisive unknown.
 
-## Boundaries
+## Foundations to reuse
 
-Product strategy supplies decisions/hypotheses; UX supplies prototypes; accessibility verifies inclusion and assistive technologies; content and visual design make stimuli understandable. Avoid recruiting only colleagues, asking whether people like an idea, treating five participants as quantitative proof, or confusing recruitment difficulties with absent needs. Invisible implementation changes already covered by criteria and regression tests need not trigger this extension. GOV.UK describes contextual practices; the process, `AC-UR-*` candidates, and adoption taxonomy are our integration synthesis.
+Support ticket exports and tags, app store and review-site comments, survey verbatims, analytics funnels, session recordings collected with consent, a research repository or past reports, existing personas (check which evidence they rest on), a participant panel, and consent and recruitment templates. Check the dates, segments and methods of past research, because a study of last year's audience may not hold for this one.
 
-Other domains mentioned here are possible collaborators, never automatically activated dependencies. Cloud-only work does not activate UX/design. Detailed sources are in [sources.md](sources.md); they inform decisions and do not create additional implicit acceptance criteria.
+## The trade's words
+
+- **Research question versus interview question:** what the team must learn, versus what is asked aloud.
+- **The Mom Test:** ask about the person's life and past behaviour, which even a polite mother cannot answer falsely.
+- **Say–do gap:** the difference between reported and actual behaviour.
+- **Story-based interview:** eliciting one specific, recent instance.
+- **Think-aloud:** participants narrate while attempting realistic tasks.
+- **Screener:** recruitment questions that filter on behaviour and context.
+- **Affinity mapping:** clustering observations into themes, bottom-up.
+- **Triangulation:** confirming a finding through independent methods or sources.
+- **Generative versus evaluative research:** discovering needs, versus testing a design.
+- **Assumption mapping:** ranking beliefs by how much the decision depends on them and how much evidence backs them.
+- **Synthetic users:** AI-simulated participants; useful for rehearsal, never evidence.
