@@ -187,7 +187,7 @@ Each skill carries the tech lead's craft for its phase. The engine keeps the few
 
 | Skill | What it does | The craft it brings |
 | --- | --- | --- |
-| [stip-bootstrap](skills/stip-bootstrap/SKILL.md) | Adopts a new or existing project. | A project map, a **production map** (environments, deploy, data and backups, secrets, monitoring, rollback) and a glossary. |
+| [stip-bootstrap](skills/stip-bootstrap/SKILL.md) | Adopts a new or existing project. | A dependency-free **scan** for facts (stack, CI, deploy, docs and doc drift), a conversation to agree on what you want, a project and **production map**, a glossary, and a recommended first change: `foundations` for a new project, `docs-alignment` for an existing one. |
 | [stip-explore](skills/stip-explore/SKILL.md) | Turns an idea into shared understanding. | A **tech-lead interview** in numbered rounds, each question with a recommended answer: the problem before the feature, appetite, the smallest useful version, one-way or two-way door, a premortem, the success signal in production. |
 | [stip-validate](skills/stip-validate/SKILL.md) | Turns the discussion into a contract you approve. | Observable `AC-n` criteria, an explicit out-of-scope list, a **walking skeleton** then **vertical slices**, agreed test seams, interface-first splits, expand–contract and a rollback path. |
 | [stip-apply](skills/stip-apply/SKILL.md) | Builds within the approved scope. | Prefactoring first, one slice at a time, **red, green, refactor** at the agreed seams; a test is never weakened to pass. |

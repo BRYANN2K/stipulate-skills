@@ -15,7 +15,7 @@ def generated_files():
     result[ROOT/'packages/opencode/assets/workflow.py'] = ROOT/'scripts/workflow.py'
     result[ROOT/'packages/claude-code/assets/workflow.py'] = ROOT/'scripts/workflow.py'
     bootstrap = ROOT/'skills/stip-bootstrap'
-    for name in ('setup_stip.py', 'install_extensions.py', 'install_opencode_commands.py'):
+    for name in ('setup_stip.py', 'install_extensions.py', 'install_opencode_commands.py', 'scan_project.py'):
         result[bootstrap/'scripts'/name] = ROOT/'scripts'/name
     for source in sorted((ROOT/'extensions').rglob('*')):
         if source.is_symlink():

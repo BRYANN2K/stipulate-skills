@@ -13,7 +13,7 @@ Explore turns an idea into a shared understanding of the problem and its decisio
 
 ## Open the change
 
-1. Read `project.md` (project map, production map, glossary) and the current specs the idea touches. Use `extensions` to inspect available enabled extension references, and select only the domains this change touches.
+1. Read `project.md` (intent, project map, production map, glossary) and the current specs the idea touches. If bootstrap recommended a first change (`foundations` for a new project, `docs-alignment` for an existing one) that has not happened yet, recommend it before the feature, because a feature built before its foundations inherits every unmade decision; the user decides. Use `extensions` to inspect available enabled extension references, and select only the domains this change touches.
 2. Run `explore <id> --title ...` with `--extension <id>` for each selected domain. For an evolution, use `--target <existing-spec-name>`: spec.md starts from that accepted contract. To continue an existing exploration, edit its files instead of recreating it.
 3. Read the selected explore references, then run the interview.
 
