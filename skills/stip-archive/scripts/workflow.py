@@ -294,6 +294,8 @@ def contract(root, p, s):
             files[name] = q.read_text()
     value = {'files': files, 'target': s['target'],
              'extensions': extension_data(root, s['extensions'])}
+    if s.get('org'):
+        value['org'] = org_files(root)  # Only changes opened under an org; others keep their digest.
     if s['schema_version'] == 2:
         value['schema_version'] = 2
         value['execution_plan'] = validate_task_plan(root, p, s)
@@ -308,6 +310,612 @@ def criteria(p):
     require(not re.search(r'\b(TODO|TBD|FIXME)\b|\{\{', text), 'Unresolved template placeholder in spec.')
     require((p / 'proposal.md').read_text().strip(), 'Empty proposal.')
     return ids
+
+# --- Engineering organization as code: .workflow/org/ ---------------------------------------
+# A strict YAML subset read with the standard library, the org schema, and the spec lines that
+# record a change's lane and gate decisions. See docs/org.md.
+
+ORG_DIR = '.workflow/org'
+ORG_SCHEMA = 'stip-org/1'
+ORG_HOSTS = ('claude-code', 'codex', 'opencode')
+ROLE_NAME = re.compile(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')
+NATIVE_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$')
+YAML_KEY = re.compile(r'^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*)|[ \t]*)$')
+LANE_LINE = re.compile(r'^Lane:[ \t]*(\S+)[ \t]+(?:—|--|-)[ \t]+(\S.*)$')
+GATE_LINE = re.compile(r'^- ([^\s:]+):[ \t]*(\S+)[ \t]+(?:—|--|-)[ \t]+(\S.*)$')
+
+
+class _Yaml:
+    """Reader for the documented YAML subset; anything outside it is refused with its line."""
+
+    def __init__(self, text, name, first_line=1):
+        self.lines = text.lstrip('﻿').replace('\r\n', '\n').split('\n')
+        self.name, self.offset, self.i = name, first_line, 0
+
+    def fail(self, index, message):
+        raise WorkflowError(f'{self.name}:{index + self.offset}: {message}')
+
+    def significant(self):
+        """(indent, content) of the next line that is neither blank nor a comment."""
+        while self.i < len(self.lines):
+            line = self.lines[self.i].rstrip()
+            stripped = line.strip()
+            if stripped and not stripped.startswith('#'):
+                lead = line[:len(line) - len(line.lstrip(' \t'))]
+                if '\t' in lead:
+                    self.fail(self.i, 'Indent with spaces; tabs are not supported.')
+                if line in ('---', '...') or line.startswith(('--- ', '%')):
+                    self.fail(self.i, 'Document markers and directives are not supported; one file holds one document.')
+                return len(lead), line[len(lead):]
+            self.i += 1
+        return None
+
+    def parse(self):
+        found = self.significant()
+        if found is None:
+            return None
+        if found[0]:
+            self.fail(self.i, 'The document must start at the first column.')
+        value = self.node(0)
+        if self.significant() is not None:
+            self.fail(self.i, 'Unexpected content; check the indentation.')
+        return value
+
+    @staticmethod
+    def item(content):
+        return content == '-' or content.startswith('- ')
+
+    def node(self, indent):
+        return self.sequence(indent) if self.item(self.significant()[1]) else self.mapping(indent)
+
+    def mapping(self, indent):
+        result = {}
+        while (found := self.significant()) is not None and found[0] >= indent:
+            column, content = found
+            if column > indent:
+                self.fail(self.i, 'Unexpected indentation.')
+            if self.item(content):
+                self.fail(self.i, 'A list item cannot follow a key at the same indentation.')
+            match = YAML_KEY.match(content)
+            if not match:
+                self.fail(self.i, self.unsupported_key(content))
+            key, index = match.group(1), self.i
+            if key in result:
+                self.fail(index, f'Duplicate key: {key}')
+            self.i += 1
+            result[key] = self.after_key(indent, (match.group(2) or '').strip(), index)
+        return result
+
+    def unsupported_key(self, content):
+        if content[0] in '&*!':
+            return 'Anchors, aliases and tags are not supported.'
+        if content[0] in '"\'':
+            return 'Quoted keys are not supported.'
+        if content[0] in '?[{':
+            return 'Complex and flow keys are not supported.'
+        return 'Expected "key: value".'
+
+    def after_key(self, indent, rest, index):
+        if not rest or rest.startswith('#'):
+            found = self.significant()
+            if found is None:
+                return None
+            if found[0] > indent:
+                return self.node(found[0])
+            if found[0] == indent and self.item(found[1]):
+                return self.sequence(indent)
+            return None
+        return self.inline(rest, index, indent)
+
+    def sequence(self, indent):
+        result = []
+        while (found := self.significant()) is not None and found[0] >= indent:
+            column, content = found
+            if column > indent:
+                self.fail(self.i, 'Unexpected indentation.')
+            if not self.item(content):
+                break
+            index, rest = self.i, content[1:]
+            stripped = rest.strip()
+            if not stripped or stripped.startswith('#'):
+                self.i += 1
+                found = self.significant()
+                result.append(self.node(found[0]) if found and found[0] > indent else None)
+                continue
+            column = indent + 1 + len(rest) - len(rest.lstrip(' '))
+            if YAML_KEY.match(stripped) or self.item(stripped):
+                self.lines[index] = ' ' * column + stripped  # the item's first key or nested item
+                result.append(self.node(column))
+            else:
+                self.i += 1
+                result.append(self.inline(stripped, index, indent))
+        return result
+
+    def inline(self, text, index, indent):
+        if text[0] in '|>':
+            return self.block(text, index, indent)
+        value = self.flow(text, index) if text[0] in '[{' else self.scalar(text, index)
+        found = self.significant()
+        if found is not None and found[0] > indent:
+            self.fail(self.i, 'Unexpected indentation; a value on several lines needs | or >.')
+        return value
+
+    def trailing(self, rest, index):
+        rest = rest.strip()
+        if rest and not rest.startswith('#'):
+            self.fail(index, f'Unexpected text after the value: {rest}')
+
+    def scalar(self, text, index):
+        head = text[0]
+        if head == '"':
+            j = 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            if j >= len(text):
+                self.fail(index, 'Close the quoted value on the same line.')
+            try:
+                value = json.loads(text[:j + 1])
+            except ValueError:
+                self.fail(index, 'Unsupported escape in a double-quoted value.')
+            self.trailing(text[j + 1:], index)
+            return value
+        if head == "'":
+            out, j = [], 1
+            while j < len(text):
+                if text[j] == "'":
+                    if text[j + 1:j + 2] != "'":
+                        break
+                    j += 1
+                out.append(text[j])
+                j += 1
+            else:
+                self.fail(index, 'Close the quoted value on the same line.')
+            self.trailing(text[j + 1:], index)
+            return ''.join(out)
+        if head in '&*!':
+            self.fail(index, 'Anchors, aliases and tags are not supported.')
+        if head in '@`%?' or self.item(text):
+            self.fail(index, f'Quote a value that starts with {head!r}.')
+        cut = re.search(r'[ \t]#', text)
+        text = text[:cut.start()].rstrip() if cut else text
+        if ': ' in text or text.endswith(':'):
+            self.fail(index, 'Quote a value that contains ": ".')
+        if text in ('null', 'Null', 'NULL', '~'):
+            return None
+        if text in ('true', 'True', 'TRUE', 'false', 'False', 'FALSE'):
+            return text.lower() == 'true'
+        if re.fullmatch(r'[-+]?[0-9]+', text):
+            return int(text)
+        if re.fullmatch(r'[-+]?(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?', text):
+            return float(text)
+        return text
+
+    def flow(self, text, index):
+        close = {'[': ']', '{': '}'}[text[0]]
+        parts, current, quote, end, j = [], '', None, None, 1
+        while j < len(text):
+            ch = text[j]
+            if quote:
+                current += ch
+                if (ch == '\\' and quote == '"' or ch == quote == "'" and text[j + 1:j + 2] == "'") and j + 1 < len(text):
+                    current += text[j + 1]  # an escaped character, or '' inside a single-quoted value
+                    j += 1
+                elif ch == quote:
+                    quote = None
+            elif ch in '"\'' and (not current.strip() or re.search(r':[ \t]*$', current)):
+                quote, current = ch, current + ch
+            elif ch in '[{':
+                self.fail(index, 'Nested flow collections are not supported; use block style.')
+            elif ch in ']}':
+                if ch != close:
+                    self.fail(index, 'Mismatched flow brackets.')
+                end = j
+                break
+            elif ch == ',':
+                parts.append(current)
+                current = ''
+            else:
+                current += ch
+            j += 1
+        if end is None:
+            self.fail(index, 'Close the flow collection on the same line.')
+        self.trailing(text[end + 1:], index)
+        parts = [x.strip() for x in parts + [current]]
+        if parts == ['']:
+            return [] if close == ']' else {}
+        if not all(parts):
+            self.fail(index, 'Empty item in a flow collection.')
+        if close == ']':
+            return [self.scalar(x, index) for x in parts]
+        result = {}
+        for part in parts:
+            match = YAML_KEY.match(part)
+            if not match:
+                self.fail(index, 'Expected "key: value" in a flow mapping.')
+            if match.group(1) in result:
+                self.fail(index, f'Duplicate key: {match.group(1)}')
+            result[match.group(1)] = self.scalar(match.group(2).strip(), index) if match.group(2) else None
+        return result
+
+    def block(self, header, index, indent):
+        match = re.fullmatch(r'([|>])(-?)(?:[ \t]+#.*)?', header)
+        if not match:
+            self.fail(index, 'Supported block scalars: |, |-, > and >-.')
+        lines, column = [], None
+        while self.i < len(self.lines):
+            line = self.lines[self.i].rstrip()
+            if not line.strip():
+                lines.append('')
+                self.i += 1
+                continue
+            lead = line[:len(line) - len(line.lstrip(' \t'))]
+            current = len(line) - len(line.lstrip(' '))
+            if column is None:
+                if current <= indent:
+                    break
+                column = current
+            elif current < column:
+                break
+            if '\t' in lead[:column]:
+                self.fail(self.i, 'Indent with spaces; tabs are not supported.')
+            lines.append(line[column:])
+            self.i += 1
+        while lines and lines[-1] == '':
+            lines.pop()
+        text = '\n'.join(lines) if match.group(1) == '|' else _fold(lines)
+        return text if match.group(2) or not text else text + '\n'
+
+
+def _fold(lines):
+    """YAML folding: single breaks between text lines become spaces, blank lines become breaks."""
+    out = ''
+    for k, line in enumerate(lines):
+        if k:
+            prev = lines[k - 1]
+            indented = prev.startswith((' ', '\t')) or line.startswith((' ', '\t'))
+            if prev and not line:
+                following = next((x for x in lines[k:] if x), '')
+                out += '\n' if prev.startswith((' ', '\t')) or following.startswith((' ', '\t')) else ''
+            elif not prev:
+                out += '\n'
+            else:
+                out += '\n' if indented else ' '
+        out += line
+    return out
+
+
+def parse_yaml(text, name, first_line=1):
+    """Parse the documented YAML subset; refusals name the file and the line."""
+    return _Yaml(text, name, first_line).parse()
+
+
+def _org_keys(value, allowed, where):
+    require(isinstance(value, dict), f'{where} must be a mapping.')
+    unknown = sorted(k for k in value if k not in allowed and not k.startswith('x-'))
+    require(not unknown, f'{where}: unknown key {unknown[0] if unknown else ""} (extension keys start with x-).')
+    return value
+
+
+def _org_text(value, where):
+    require(isinstance(value, str) and bool(value.strip()), f'{where} must be non-empty text.')
+    return value.strip()
+
+
+def _org_id(value, where, pattern=SLUG):
+    require(isinstance(value, str) and bool(pattern.fullmatch(value)),
+            f'{where}: {value!r} must be a slug of lowercase letters, digits and hyphens.')
+    return value
+
+
+def has_org(root):
+    return safe(root, ORG_DIR + '/org.yaml').is_file()
+
+
+def org_files(root):
+    """sha256 of every file under .workflow/org/, dot files excepted; bound into an org change's contract."""
+    base = safe(root, ORG_DIR)
+    require(base.is_dir(), f'Missing {ORG_DIR}/; this change was opened under an org. Restore it, or explore a new change.')
+    files = {}
+    for current, dirs, names in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
+        for name in dirs + names:
+            require(not os.path.islink(os.path.join(current, name)), f'Symlink not allowed in {ORG_DIR}/: {name}')
+        for name in sorted(n for n in names if not n.startswith('.')):
+            path = Path(current) / name
+            files[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return files
+
+
+def _role_file(root, path):
+    rel = path.relative_to(root).as_posix()
+    text = path.read_text().lstrip('﻿').replace('\r\n', '\n')
+    lines = text.split('\n')
+    require(lines[0] == '---', f'{rel}:1: A role file starts with a --- line, then its frontmatter.')
+    end = next((k for k in range(1, len(lines)) if lines[k] == '---'), None)
+    require(end is not None, f'{rel}: Close the frontmatter with a --- line.')
+    meta = parse_yaml('\n'.join(lines[1:end]), rel, 2)
+    meta = _org_keys({} if meta is None else meta, {'description', 'phases', 'tier', 'effort', 'extensions'}, rel)
+    phases = meta.get('phases')
+    require(isinstance(phases, list) and phases and all(x in PLAN_PHASES for x in phases)
+            and len(set(phases)) == len(phases), f'{rel}: phases must list apply, check or docs, each once.')
+    extensions = meta.get('extensions', [])
+    require(isinstance(extensions, list), f'{rel}: extensions must be a list of extension ids.')
+    for value in extensions:
+        _org_id(value, f'{rel}: extension')
+    for key in ('tier', 'effort'):
+        if meta.get(key) is not None:
+            _org_id(meta[key], f'{rel}: {key}', SLUG if key == 'tier' else NATIVE_ID)
+    body = '\n'.join(lines[end + 1:]).strip()
+    require(bool(body), f'{rel}: The role needs a body: the craft this role brings.')
+    return {'description': _org_text(meta.get('description'), f'{rel}: description'), 'phases': phases,
+            'tier': meta.get('tier'), 'effort': meta.get('effort'), 'extensions': extensions,
+            'body': body, 'path': rel}
+
+
+def load_org(root):
+    """Read and validate .workflow/org/. Unknown keys are refused unless they start with x-."""
+    base = safe(root, ORG_DIR)
+    require(has_org(root), f'No {ORG_DIR}/org.yaml; run org init to create the default org.')
+    org_files(root)  # refuses symlinks before anything is read
+    for entry in sorted(base.iterdir()):
+        require(entry.name.startswith(('.', 'x-')) or entry.name in ('org.yaml', 'README.md')
+                or entry.name == 'roles' and entry.is_dir(),
+                f'{ORG_DIR}/{entry.name}: unexpected entry; the org holds org.yaml, roles/, README.md and x- entries.')
+    rel = ORG_DIR + '/org.yaml'
+    data = parse_yaml(safe(root, rel).read_text(), rel)
+    _org_keys(data, {'schema', 'name', 'tiers', 'lanes', 'gates', 'stages'}, rel)
+    require(data.get('schema') == ORG_SCHEMA, f'{rel}: schema must be {ORG_SCHEMA}.')
+    org = {'schema': ORG_SCHEMA, 'name': _org_text(data.get('name'), f'{rel}: name'),
+           'tiers': {}, 'lanes': [], 'gates': {}, 'stages': {}, 'roles': {}}
+    tiers = data.get('tiers') or {}
+    require(isinstance(tiers, dict), f'{rel}: tiers must be a mapping of tier names.')
+    for tier, hosts in tiers.items():
+        _org_id(tier, f'{rel}: tier')
+        _org_keys(hosts, set(ORG_HOSTS), f'{rel}: tiers.{tier}')
+        for host in ORG_HOSTS:
+            if host in hosts:
+                _org_id(hosts[host], f'{rel}: tiers.{tier}.{host}', NATIVE_ID)
+        org['tiers'][tier] = {h: hosts.get(h, 'inherit') for h in ORG_HOSTS}
+    lanes = data.get('lanes') or []
+    require(isinstance(lanes, list), f'{rel}: lanes must be a list.')
+    for lane in lanes:
+        _org_keys(lane, {'lane', 'when', 'prompt'}, f'{rel}: lane')
+        name = _org_id(lane.get('lane'), f'{rel}: lane')
+        require(name not in [x['lane'] for x in org['lanes']], f'{rel}: lane {name} is declared twice.')
+        entry = {'lane': name, 'when': _org_text(lane.get('when'), f'{rel}: lanes.{name}.when')}
+        if lane.get('prompt') is not None:
+            entry['prompt'] = _org_text(lane['prompt'], f'{rel}: lanes.{name}.prompt')
+        org['lanes'].append(entry)
+    gates = data.get('gates') or {}
+    require(isinstance(gates, dict), f'{rel}: gates must be a mapping of gate ids.')
+    for gate, spec in gates.items():
+        _org_id(gate, f'{rel}: gate')
+        _org_keys(spec, {'stage', 'when', 'prompt', 'by'}, f'{rel}: gates.{gate}')
+        require(spec.get('stage') in ('validate', 'check'), f'{rel}: gates.{gate}.stage must be validate or check.')
+        require(spec.get('by', 'person') in ('person', 'agent'), f'{rel}: gates.{gate}.by must be person or agent.')
+        org['gates'][gate] = {'stage': spec['stage'], 'when': _org_text(spec.get('when'), f'{rel}: gates.{gate}.when'),
+                              'prompt': _org_text(spec.get('prompt'), f'{rel}: gates.{gate}.prompt'),
+                              'by': spec.get('by', 'person')}
+    roles_dir = base / 'roles'
+    if roles_dir.is_dir():
+        for path in sorted(roles_dir.iterdir()):
+            if path.name.startswith('.'):
+                continue
+            where = f'{ORG_DIR}/roles/{path.name}'
+            require(path.is_file() and path.suffix == '.md', f'{where}: roles/ holds only <role>.md files.')
+            name = _org_id(path.stem, where, ROLE_NAME)
+            require(len(name) <= 48 and name not in ('discovery', 'coordinator'),
+                    f'{where}: discovery and coordination stay with the main session; pick another role name.')
+            org['roles'][name] = _role_file(root, path)
+    for name, role in org['roles'].items():
+        require(role['tier'] is None or role['tier'] in org['tiers'],
+                f'{role["path"]}: tier {role["tier"]} is not defined in org.yaml tiers.')
+    stages = data.get('stages') or {}
+    _org_keys(stages, set(PLAN_PHASES), f'{rel}: stages')
+    for phase in PLAN_PHASES:
+        if phase in stages:
+            role = stages[phase]
+            require(isinstance(role, str), f'{rel}: stages.{phase} must name one role.')
+            require(role in org['roles'], f'{rel}: stages.{phase} names role {role!r}, which has no roles/{role}.md.')
+            require(phase in org['roles'][role]['phases'], f'{rel}: stages.{phase}: role {role} does not list {phase} in its phases.')
+            org['stages'][phase] = role
+    return org
+
+
+def org_summary(org):
+    roles = {name: {k: v for k, v in role.items() if k != 'body'} for name, role in org['roles'].items()}
+    return {**{k: v for k, v in org.items() if k != 'roles'}, 'roles': roles}
+
+
+def _unfenced(text):
+    """Spec lines with fenced code blocks blanked, so examples never count as decisions."""
+    lines, fenced = [], False
+    for line in text.split('\n'):
+        if line.lstrip().startswith(('```', '~~~')):
+            fenced = not fenced
+            lines.append('')
+        else:
+            lines.append('' if fenced else line.rstrip())
+    return lines
+
+
+def spec_lane(lines, org):
+    found = [line for line in lines if line.startswith('Lane:')]
+    names = [lane['lane'] for lane in org['lanes']]
+    if not names:
+        require(not found, 'spec.md declares a lane, but the org declares no lanes.')
+        return None
+    require(len(found) == 1, f'spec.md needs exactly one line "Lane: <lane> — <reason>"; found {len(found)}. Lanes: {", ".join(names)}.')
+    require(not re.fullmatch(r'Lane:[ \t]*\S*[ \t]*(?:(?:—|--|-)[ \t]*)?', found[0]), 'The lane needs a reason: "Lane: <lane> — <reason>".')
+    match = LANE_LINE.match(found[0])
+    require(match, 'Malformed lane line; expected "Lane: <lane> — <reason>".')
+    require(match.group(1) in names, f'Unknown lane {match.group(1)}; the org declares: {", ".join(names)}.')
+    return {'lane': match.group(1), 'reason': match.group(2).strip()}
+
+
+def spec_gates(lines, org):
+    gates = sorted(k for k, g in org['gates'].items() if g['stage'] == 'validate')
+    heads = [k for k, line in enumerate(lines) if re.fullmatch(r'##[ \t]+Gates[ \t]*', line)]
+    require(len(heads) <= 1, 'spec.md has more than one "## Gates" section.')
+    if not heads:
+        require(not gates, 'spec.md needs a "## Gates" section with one line per validate gate: ' + ', '.join(gates) + '.')
+        return []
+    decisions, seen = [], set()
+    for line in lines[heads[0] + 1:]:
+        if re.match(r'#{1,2}[ \t]', line):
+            break
+        if not line.startswith('- '):
+            continue
+        match = GATE_LINE.match(line)
+        require(match, f'Malformed gate line "{line}"; expected "- <gate>: applies — <answer>" '
+                       'or "- <gate>: not-applicable — <reason>", with non-empty text.')
+        gate, decision, text = match.groups()
+        require(gate in gates, f'Unknown gate {gate}; the org\'s validate gates are: {", ".join(gates) or "none"}.')
+        require(gate not in seen, f'Gate {gate} is decided twice.')
+        require(decision in ('applies', 'not-applicable'), f'Gate {gate}: the decision is applies or not-applicable.')
+        seen.add(gate)
+        decisions.append({'id': gate, 'decision': decision, 'text': text.strip()})
+    missing = [g for g in gates if g not in seen]
+    require(not missing, 'spec.md must decide every validate gate; missing: ' + ', '.join(missing) + '.')
+    return decisions
+
+
+def org_decisions(root, p, s):
+    """Lane and validate-gate decisions of a change opened under the org; None for any other change."""
+    if not s.get('org'):
+        return None
+    org = load_org(root)
+    lines = _unfenced((p / 'spec.md').read_text())
+    return {'lane': spec_lane(lines, org), 'gates': spec_gates(lines, org)}
+
+
+def check_gates(root, s, report):
+    """Validate the check report's gate results; returns them, or [] for a change without an org."""
+    if not s.get('org'):
+        return []
+    org = load_org(root)
+    gates = {k: g for k, g in org['gates'].items() if g['stage'] == 'check'}
+    entries = report.get('gates', [])
+    require(isinstance(entries, list) and all(isinstance(x, dict) for x in entries), 'Expected a gates array of objects.')
+    require(gates or not entries, 'The org declares no check gates; leave the gates array out.')
+    seen = set()
+    for item in entries:
+        require(set(item) <= {'id', 'status', 'evidence', 'by'}, 'A gate result holds only id, status, evidence and by.')
+        gate = item.get('id')
+        require(gate in gates, f'Unknown check gate: {gate}. The org\'s check gates are: {", ".join(sorted(gates))}.')
+        require(gate not in seen, f'Gate {gate} is reported twice.')
+        seen.add(gate)
+        require(item.get('status') in ('passed', 'failed', 'not-applicable'), f'Gate {gate}: status is passed, failed or not-applicable.')
+        require(isinstance(item.get('evidence'), str) and bool(item['evidence'].strip()), f'Gate {gate} needs evidence or a reason.')
+        require(item.get('by', 'agent') in ('person', 'agent'), f'Gate {gate}: by is person or agent.')
+        if gates[gate]['by'] == 'person' and item['status'] == 'passed':
+            require(item.get('by') == 'person', f'Gate {gate} belongs to a person: record "by": "person" only after the person answered.')
+    missing = sorted(set(gates) - seen)
+    require(not missing, 'Report every check gate; missing: ' + ', '.join(missing) + '.')
+    return entries
+
+
+DEFAULT_ORG = {
+    'org.yaml': '''# How this project builds software: lanes, gates and the role behind each phase.
+# Read by Stip's engine and skills. Format and keys: docs/org.md in the Stip repository.
+schema: stip-org/1
+name: {name}
+
+# Model tiers map one model per client; a role picks a tier. A missing client keeps its own model.
+# tiers:
+#   strong: {{claude-code: opus, codex: inherit, opencode: inherit}}
+
+# Lanes: the path a change takes. Each change records one, with its reason, in spec.md.
+lanes:
+  - lane: bug
+    when: Something that used to work is broken.
+    prompt: Reproduce the failure with a test first, then fix the cause and keep the test.
+  - lane: fast
+    when: A small, reversible change in one place, with no effect on stored data, security or a public interface.
+    prompt: Keep the contract short, with one criterion per visible effect and no tasks.md unless it helps.
+  - lane: full
+    when: Any other change, and whenever in doubt.
+    prompt: Follow every step in full, from exploration to documentation.
+
+# Gates: questions a person or an agent answers at validate or check. None by default.
+# gates:
+#   schema-signoff:
+#     stage: validate
+#     when: The change alters a database schema, stored data or a public API.
+#     prompt: Confirm the migration plan and its rollback.
+#     by: person
+
+# The role that does each phase by default.
+stages:
+  apply: implementer
+  check: reviewer
+  docs: writer
+''',
+    'roles/researcher.md': '''---
+description: Answers one bounded question about the code, the documents or the domain, and returns sourced findings.
+phases: [apply, check, docs]
+---
+
+Answer the question you were given, and only that one. Read before you conclude. Name the file, line, command or page behind each finding, and keep what you observed apart from what you infer. Say what you could not check. Change no file.
+''',
+    'roles/implementer.md': '''---
+description: Implements one slice of the approved contract, with the tests that prove its criteria.
+phases: [apply]
+---
+
+Implement the slice you were given, inside its write paths. When the behaviour can be tested, start with a failing test on the agreed seam, then make it pass with the simplest change that fits the project's conventions. Keep the behaviour the contract does not change. Run the checks the project uses, and report what you ran and what you saw. When the contract turns out to be wrong or incomplete, stop and report it instead of working around it.
+''',
+    'roles/reviewer.md': '''---
+description: Checks a change against its acceptance criteria and looks for what breaks it.
+phases: [check]
+---
+
+Check each acceptance criterion against current evidence: run the test, read the output, open the file. Mark a criterion passed only when you observed it. Then look for what the criteria missed: edge cases, error paths, data and security risks, and behaviour the change broke elsewhere. Report each finding with its evidence and its severity. Do not fix findings yourself unless you are asked to.
+''',
+    'roles/writer.md': '''---
+description: Updates the documentation for verified behaviour, for the people who use, maintain or run the project.
+phases: [docs]
+---
+
+Document only behaviour that was verified. Find the documents the change affects and update them for their readers: users need what to do, maintainers need why and how, operators need how to run and recover. Keep the project's voice and structure, with short sections and concrete examples. List every file you changed.
+''',
+}
+
+
+def require_single_source(root):
+    require('orchestration' not in config(root),
+            'Remove the "orchestration" block from .workflow/config.json: with .workflow/org/, roles, models '
+            'and phases live in the org files. Move its settings into org.yaml tiers and roles/ first.')
+
+
+def org(root, args):
+    config(root)
+    base = safe(root, ORG_DIR)
+    if args.org_action == 'init':
+        require(not base.exists(), f'{ORG_DIR}/ already exists; edit it, then run org check.')
+        require_single_source(root)
+        name = json.dumps(root.name or 'project', ensure_ascii=False)
+        for rel, text in DEFAULT_ORG.items():
+            write(base / rel, text.format(name=name) if rel == 'org.yaml' else text)
+        result = load_org(root)
+        return {'status': 'created', 'files': sorted(org_files(root)), 'org': org_summary(result)}
+    require(has_org(root), f'No {ORG_DIR}/org.yaml; run org init to create the default org.')
+    require_single_source(root)
+    data = load_org(root)
+    if args.org_action == 'check':
+        return {'status': 'valid', 'org': org_summary(data), 'files': org_files(root)}
+    helper = Path(__file__).resolve().with_name('configure_agents.py')
+    require(helper.is_file(), 'org sync needs configure_agents.py next to workflow.py; run it from a Stip skill\'s scripts directory.')
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('stip_configure_agents', helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    capabilities = read_json(Path(args.capabilities)) if args.capabilities else None
+    try:
+        return module.configure(root, args.host, capabilities, args.coordinator_model, args.dry_run, org=data)
+    except (ValueError, TypeError) as exc:
+        raise WorkflowError(str(exc)) from exc
+
 
 def task_path(root, value, writable=False):
     require(isinstance(value, str) and bool(value) and value == value.strip(), 'Task paths must be nonempty relative paths.')
@@ -328,6 +936,7 @@ def validate_task_plan(root, p, s, data=None):
     tasks = data['tasks']
     require(isinstance(tasks, list) and 0 < len(tasks) <= 200, 'Execution plan requires 1 to 200 tasks.')
     criterion_ids = set(criteria(p))
+    roles = load_org(root)['roles'] if s.get('org') else None
     by_id = {}
     normalized = []
     fields = {'id', 'role', 'phase', 'criteria', 'depends_on', 'write_paths', 'objective'}
@@ -341,6 +950,9 @@ def validate_task_plan(root, p, s, data=None):
         require(identifier not in by_id, f'Duplicate task id: {identifier}')
         require(role != 'discovery', 'Discovery stays with the main coordinator; use research for a bounded helper task.')
         require(task['phase'] in PLAN_PHASES, f'Invalid task phase for {identifier}: use apply, check or docs.')
+        if roles is not None:
+            require(role in roles, f'Task {identifier}: role {role} is not a role of the org ({", ".join(sorted(roles)) or "none"}).')
+            require(task['phase'] in roles[role]['phases'], f'Task {identifier}: role {role} does not list the {task["phase"]} phase.')
         require(isinstance(task['objective'], str) and bool(task['objective'].strip()), f'Task {identifier} needs an objective.')
         require(isinstance(task['criteria'], list) and task['criteria'] and all(isinstance(x, str) for x in task['criteria'])
                 and len(set(task['criteria'])) == len(task['criteria']) and set(task['criteria']) <= criterion_ids,
@@ -542,6 +1154,12 @@ def status(root, args):
         key: s[key] for key in ('schema_version', 'id', 'target', 'extensions', 'phase', 'updated_at') if key in s}
     result['approval_current'] = s.get('approval', {}).get('contract_digest') == value
     result['contract_digest'] = value
+    if s.get('org'):
+        try:
+            result['org'] = {**org_decisions(root, p, s),
+                             'check_gates': s.get('check', {}).get('report', {}).get('gates', [])}
+        except WorkflowError as exc:
+            result['org'] = {'error': str(exc)}
     if s['schema_version'] == 2:
         result['plan'] = validate_task_plan(root, p, s)
         try:
@@ -590,6 +1208,7 @@ def explore(root, args):
     require(not safe(root, f'.workflow/archive/{args.id}').exists(), 'Id already archived; use a new change id.')
     selected = list(dict.fromkeys(args.extension))
     ext = extension_data(root, selected)
+    organization = load_org(root) if has_org(root) else None
     target = slug(args.target or args.id)
     current = safe(root, f'.workflow/specs/{target}.md')
     proposal = '# ' + (args.title or args.id) + '\n\n## Problem\n\n## Scope\n\n## Decisions and open questions\n'
@@ -599,8 +1218,13 @@ def explore(root, args):
     s = {'schema_version': 1, 'id': args.id, 'target': target, 'extensions': selected,
          'target_before': hashlib.sha256(current.read_bytes()).hexdigest() if current.exists() else None,
          'created_at': now()}
+    result = {'change': args.id, 'phase': 'exploring', 'extensions': ext}
+    if organization:
+        s['org'] = True
+        result['org'] = {'name': organization['name'], 'lanes': organization['lanes'], 'gates': organization['gates'],
+                         'stages': organization['stages'], 'roles': sorted(organization['roles'])}
     save(p, s, 'exploring')
-    return {'change': args.id, 'phase': 'exploring', 'extensions': ext}
+    return result
 
 def select(root, args):
     p, s = load(root, args.id)
@@ -615,19 +1239,24 @@ def select(root, args):
 def validate(root, args):
     p, s = load(root, args.id)
     ids = criteria(p)
+    decisions = org_decisions(root, p, s)
     value = contract(root, p, s)
     if s.get('approval', {}).get('contract_digest') != value:
         for key in ('approval', 'check', 'documentation'):
             s.pop(key, None)
         save(p, s, 'draft')
-    return {'criteria': ids, 'contract_digest': value, 'phase': s['phase'],
-            'semantic_review': 'User and agent must review meaning, scope and unresolved decisions.'}
+    result = {'criteria': ids, 'contract_digest': value, 'phase': s['phase'],
+              'semantic_review': 'User and agent must review meaning, scope and unresolved decisions.'}
+    if decisions is not None:
+        result['org'] = decisions
+    return result
 
 def approve(root, args):
     require(bool(args.by.strip()), 'Approval attribution is required.')
     require(args.ack_user_approval, 'Record approval only after explicit user agreement to this contract.')
     p, s = load(root, args.id)
     criteria(p)
+    org_decisions(root, p, s)
     s['approval'] = {'contract_digest': contract(root, p, s), 'by': args.by, 'recorded_at': now()}
     for key in ('check', 'documentation'):
         s.pop(key, None)
@@ -664,6 +1293,7 @@ def check(root, args):
     for item in entries:
         require(item.get('status') in allowed and isinstance(item.get('evidence'), str)
                 and bool(item['evidence'].strip()), 'Every result needs a status and inspectable evidence or gap explanation.')
+    gates = check_gates(root, s, report)
     pending = sorted(x['id'] for x in entries if x['status'] == 'pending-docs')
     if pending:
         docs_only = docs_only_criteria(root, p, s)
@@ -672,13 +1302,18 @@ def check(root, args):
                 + ', '.join(refused))
     s['check'] = {'subject': subject, 'report': report, 'at': now()}
     s.pop('documentation', None)
-    passed = all(x['status'] == 'passed' for x in entries)
-    ready = all(x['status'] in ('passed', 'pending-docs') for x in entries)
+    gates_ok = all(x['status'] in ('passed', 'not-applicable') for x in gates)
+    passed = all(x['status'] == 'passed' for x in entries) and gates_ok
+    ready = all(x['status'] in ('passed', 'pending-docs') for x in entries) and gates_ok
     write(p / 'evidence.md', '# Evidence\n\nSubject: `' + digest(subject) + '`\n\n' +
-          '\n'.join(f"- {x['id']}: {x['status']} — {x['evidence']}" for x in entries) + '\n')
+          '\n'.join(f"- {x['id']}: {x['status']} — {x['evidence']}" for x in entries) + '\n' +
+          ('\n## Gates\n\n' + '\n'.join(f"- {x['id']}: {x['status']} ({x.get('by', 'agent')}) — {x['evidence']}"
+                                        for x in gates) + '\n' if gates else ''))
     save(p, s, 'checked' if ready else 'applying')
     result = {'phase': s['phase'], 'all_passed': passed, 'pending_docs': pending,
               'note': 'Report consistency verified; evidence truth requires actual observations.'}
+    if gates:
+        result['gates'] = [{'id': x['id'], 'status': x['status']} for x in gates]
     if pending:
         result['next'] = ('Dispatch the docs-phase tasks, then re-run check with these criteria passed before docs or archive.')
     return result
@@ -1515,6 +2150,16 @@ def parser():
     a = sub.add_parser('archive'); a.add_argument('id'); a.add_argument('--message', required=True); a.add_argument('--paths', nargs='*', default=[])
     sub.add_parser('snapshot')
     sub.add_parser('extensions')
+    o = sub.add_parser('org', help='Engineering organization in .workflow/org/: check, sync native agents, init the default org',
+                       description='Read, validate and apply .workflow/org/. JSON on stdout; {"error"} on stderr with exit 1 on refusal.')
+    org_actions = o.add_subparsers(dest='org_action', required=True)
+    org_actions.add_parser('check', help='Validate the org files and print the parsed org')
+    org_actions.add_parser('init', help='Write the default org into a project that has none')
+    y = org_actions.add_parser('sync', help='Compile the org roles into one client\'s native agents')
+    y.add_argument('--host', choices=ORG_HOSTS, required=True)
+    y.add_argument('--capabilities', help='Verified, host-scoped model/option snapshot JSON, needed for explicit models or efforts')
+    y.add_argument('--coordinator-model', help='Known active model when a role sets an effort on an inherited model')
+    y.add_argument('--dry-run', action='store_true', help='Report what would change and write nothing')
     r = sub.add_parser('runtime', help='Host-neutral worker dispatch gates and registry',
                        description='Worker registry at .workflow/.runtime/<id>/state.json. JSON on stdout; {"error"} on stderr with exit 1 on refusal. '
                                    'Mutations take .workflow/.lock and replace files atomically.')
@@ -1566,7 +2211,8 @@ def main():
     require(root.is_dir(), 'Project directory does not exist.')
     require(root.resolve() == root, 'Use the physical project path, not a symlink alias.')
     read_only = args.command in ('snapshot', 'status', 'extensions') or args.command == 'plan' and not args.file \
-        or args.command == 'runtime' and args.runtime_action == 'show'
+        or args.command == 'runtime' and args.runtime_action == 'show' \
+        or args.command == 'org' and (args.org_action == 'check' or args.org_action == 'sync' and args.dry_run)
     require(read_only or not os.environ.get('STIP_WORKER'),
             'STIP_WORKER is set: workers cannot mutate the workflow lifecycle or worker registry; report to the coordinator.')
     if args.command == 'snapshot':
@@ -1577,6 +2223,8 @@ def main():
         result = plan(root, args)
     elif args.command == 'runtime' and args.runtime_action == 'show':
         result = runtime_show(root, args)
+    elif args.command == 'org' and read_only:
+        result = org(root, args)
     elif args.command == 'extensions':
         result = extension_data(root, [k for k,v in config(root)['extensions'].items() if isinstance(v,dict) and v.get('enabled') is True])
     else:

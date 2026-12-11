@@ -112,6 +112,7 @@ AGENTS.md          # Project instructions and workflow guidance
 .workflow/
   project.md       # Intent, project map, commands, known gaps
   config.json      # Available extensions and settings
+  org/             # Optional: roles, model tiers, lanes and gates, as code
   specs/           # Currently accepted behaviour
   extensions/      # Installed domain packages
   changes/<id>/    # proposal, spec, tasks, evidence, state
@@ -151,6 +152,7 @@ Stip works with the skills alone. Codex, and Claude Code without the mod, can de
 | [Domain extensions](docs/extensions.md) | Package installation, selection and contribution rules. |
 | [Writing for agents](docs/writing-for-agents.md) | How skills and extensions are written: craft, not rules. |
 | [Native orchestration](docs/orchestration.md) | Plans, tools, worker records, runtime commands and rebase. |
+| [Organization as code](docs/org.md) | Roles, model tiers, lanes and gates in `.workflow/org/`, compiled into each client's agents. |
 | [Claude Code mod](docs/claude-code-plugin.md) | Mod installation, use, settings, enforcement limits and re-qualification. |
 | [Before/after evaluation](docs/evaluations/2026-12-07-explore-before-after.md) | The small blind test of the old and new explore interview. |
 | [Contributing](CONTRIBUTING.md) | Engine changes and validation commands. |

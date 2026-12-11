@@ -221,6 +221,16 @@ class EvalBenchTests(unittest.TestCase):
             self.assertEqual(self.main('run', '--run-id', 'r1'), 0)
         self.assertEqual(self.call_count(), 21)
 
+    def test_an_explicit_config_runs_even_when_the_suite_does_not_list_it(self):
+        config = json.loads((self.evals/'configurations.json').read_text())
+        config['configurations']['draft'] = {'skills_ref': 'WORKTREE', 'runner': 'fake'}
+        (self.evals/'configurations.json').write_text(json.dumps(config))
+        with patch('builtins.print') as printed:
+            self.assertEqual(self.main('plan', '--suite', 'interview', '--config', 'draft'), 0)
+        self.assertIn('interview              draft            2 agent call(s)', [c.args[0] for c in printed.call_args_list])
+        with patch('sys.stderr'):
+            self.assertEqual(self.main('plan', '--config', 'missing'), 2)
+
     def test_failed_calls_and_invalid_judgments_are_retried_on_the_next_run(self):
         with patch.dict(os.environ, {'FAKE_FAIL': '1'}), patch('builtins.print'):
             self.main('run', '--run-id', 'r2', '--suite', 'verdict', '--config', 'new')
@@ -264,6 +274,31 @@ class EvalBenchTests(unittest.TestCase):
         text, _ = eval_bench.run_agent({'argv': [sys.executable, '-c', probe], 'temp_home': True}, '', 30)
         self.assertNotEqual(text, os.environ['HOME'])
         self.assertIn('stip-bench-', text)
+
+
+    def test_home_links_bring_only_the_listed_login_into_the_temp_home(self):
+        real_home = self.base/'real-home'
+        (real_home/'.local/share/tool').mkdir(parents=True)
+        (real_home/'.local/share/tool/credentials.toml').write_text('old token')
+        (real_home/'.claude').mkdir()
+        (real_home/'.claude/CLAUDE.md').write_text('private instructions')
+        probe = textwrap.dedent('''
+            import os, pathlib, sys
+            home = pathlib.Path(os.environ['HOME'])
+            login = home/'.local/share/tool/credentials.toml'
+            print((home/'.claude/CLAUDE.md').exists(), login.is_symlink(), login.read_text())
+            if len(sys.argv) > 1:
+                login.unlink(); login.write_text('new token')
+        ''')
+        runner = {'argv': [sys.executable, '-c', probe], 'temp_home': True,
+                  'home_links': ['.local/share/tool/credentials.toml']}
+        with patch.object(Path, 'home', return_value=real_home):
+            text, meta = eval_bench.run_agent(runner, '', 30)
+            self.assertEqual(text, 'False True old token')
+            self.assertNotIn('login_refreshed', meta)
+            text, meta = eval_bench.run_agent({**runner, 'argv': runner['argv'] + ['refresh']}, '', 30)
+        self.assertTrue(meta['login_refreshed'])
+        self.assertEqual((real_home/'.local/share/tool/credentials.toml').read_text(), 'new token')
 
 
 if __name__ == '__main__':

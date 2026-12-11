@@ -59,6 +59,24 @@
       "output_file": true,
       "clean_codex_home": true,
       "temp_home": true
+    },
+    "devin-swe": {
+      "argv": [
+        "devin",
+        "-p",
+        "--model",
+        "swe-2-1-medium",
+        "--process-model",
+        "in-process",
+        "--respect-workspace-trust",
+        "false",
+        "--permission-mode",
+        "normal"
+      ],
+      "temp_home": true,
+      "home_links": [
+        ".local/share/devin/credentials.toml"
+      ]
     }
   },
   "configurations": {
@@ -85,6 +103,6 @@
   },
   "judges": [
     "claude-opus",
-    "codex-gpt"
+    "devin-swe"
   ]
 }

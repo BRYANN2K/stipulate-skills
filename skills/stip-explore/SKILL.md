@@ -48,6 +48,14 @@ A **prototype** is throwaway code that answers a single question: does this libr
 
 Keep proposal.md current as the interview moves: the problem, appetite, smallest useful version, scope, decisions with their reasons, door and blast radius, premortem risks, success signal, and open questions. Add new domain terms to the glossary in project.md. Stop when the user wants to formalize, and carry open questions into stip-validate as questions rather than settled choices.
 
+## The project's organization
+
+When `.workflow/org/org.yaml` exists, `explore` reports the org's lanes, gates, stages and roles, and the change records that it was opened under the org. Read `org.yaml` alongside the project files: it is how this team builds software.
+- **Lane.** As the interview settles the problem, propose the lane whose `when` fits, with a one-line reason, and follow its `prompt` for the rest of the change. The user decides; when in doubt, take the fuller lane.
+- **Gates.** Name the gates whose `when` may apply, so their answers come out of the interview rather than being discovered at approval.
+
+Without an org, none of this applies and explore runs as described above.
+
 ## Using extension references in this phase
 
 Each selected extension's `explore.md` gives a practitioner's posture and reflexes. Fold those reflexes into the same numbered rounds, so the user has one conversation rather than a questionnaire per specialty. Its `check.md` holds candidate criteria that stip-validate may adopt as `AC-n` lines.

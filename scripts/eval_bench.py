@@ -168,6 +168,12 @@ def validate(bench: Bench) -> list[str]:
             errors.append(f'runner {name}: argv must be a non-empty list of strings')
         if runner.get('output_file') and not any('{output}' in a for a in argv or []):
             errors.append(f'runner {name}: output_file needs an {{output}} argument')
+        links = runner.get('home_links', [])
+        if links and not runner.get('temp_home'):
+            errors.append(f'runner {name}: home_links needs temp_home')
+        if not isinstance(links, list) or not all(isinstance(x, str) and x and not Path(x).is_absolute()
+                                                   and '..' not in Path(x).parts for x in links):
+            errors.append(f'runner {name}: home_links must list paths relative to the home directory')
     for name, item in configurations.items():
         if item.get('runner') not in runners:
             errors.append(f'configuration {name}: unknown runner {item.get("runner")!r}')
@@ -374,9 +380,19 @@ def run_agent(runner: dict, prompt: str, timeout: int) -> tuple[str, dict]:
                 linked.symlink_to(auth)
                 before = auth.read_bytes()
             env['CODEX_HOME'] = str(home)
+        links = []
         if runner.get('temp_home'):
-            # Some CLIs also discover user-level skills under HOME (for Codex, ~/.agents/skills).
+            # Some CLIs also discover user-level skills, rules and hooks under HOME (Codex: ~/.agents/skills;
+            # Devin: ~/.claude/CLAUDE.md, ~/.agents/skills and its config hooks). Only listed files, such as a
+            # login, are linked from the real home.
             env['HOME'] = work
+            for rel in runner.get('home_links', []):
+                real = Path.home() / rel
+                if real.is_file():
+                    link = Path(work) / rel
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(real)
+                    links.append((real, link, real.read_bytes()))
         started = time.monotonic()
         meta: dict = {}
         try:
@@ -396,6 +412,11 @@ def run_agent(runner: dict, prompt: str, timeout: int) -> tuple[str, dict]:
             shutil.copyfile(linked, auth)
             os.chmod(auth, 0o600)
             meta['login_refreshed'] = True
+        for real, link, before in links:
+            if not link.is_symlink() and link.is_file() and real.read_bytes() == before:
+                shutil.copyfile(link, real)  # same reason: keep a login the CLI rotated during the run
+                os.chmod(real, 0o600)
+                meta['login_refreshed'] = True
         return text.strip(), meta
 
 
@@ -421,9 +442,10 @@ class Run:
         for name in suites:
             suite = self.bench.suite(name)
             tasks = self.bench.tasks(name, suite)[:limit] if limit else self.bench.tasks(name, suite)
-            for cfg in suite['configurations']:
-                if configs and cfg not in configs:
-                    continue
+            # An explicit --config also runs configurations the suite does not list, such as WORKTREE ones.
+            for cfg in configs or suite['configurations']:
+                if cfg not in config['configurations']:
+                    fail(f'Unknown configuration: {cfg}')
                 item = config['configurations'][cfg]
                 pinned = manifest['configurations'].get(cfg)
                 if pinned is None:

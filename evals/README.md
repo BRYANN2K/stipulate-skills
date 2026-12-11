@@ -40,7 +40,7 @@ python3 scripts/eval_bench.py report --run-id my-run       # rewrite the report 
 - **Narrow a run** with `--suite`, `--config`, `--trials` and `--limit N` (first N tasks per suite). A one-task smoke run costs a few calls.
 - **Measure uncommitted skill edits** with `--config worktree-claude`, then compare with `after-claude`.
 - **Runs resume.** Running the same `--run-id` again skips finished cells and retries failed calls and invalid judgments. The manifest pins each configuration's commit, so a later commit does not change a run in progress.
-- **It costs real calls** on your Claude and Codex accounts. The full baseline makes 333 agent calls and 90 judge calls.
+- **It costs real calls** on your Claude and Codex accounts, and on Devin for the second judge. The full baseline makes 333 agent calls and 90 judge calls.
 
 ## Isolation
 
@@ -48,12 +48,13 @@ Each call is a fresh process started from an empty temporary directory, so no pr
 
 - **Claude** runs with `--setting-sources ""`, which keeps user and project `CLAUDE.md` files and settings out, plus no tools and no MCP servers.
 - **Codex** runs with a temporary `CODEX_HOME` that holds only a link to your login, which keeps your global `AGENTS.md` and config out, and with a temporary `HOME`, which keeps the skills you installed under `~/.agents/skills` out of its skill list. If Codex refreshes the login during a run, the script copies the new login back, so your next session still works.
+- **Devin** (the second judge, SWE-2.1 medium) runs with a temporary `HOME`, which keeps out `~/.claude/CLAUDE.md`, which Devin reads as a rule, along with your skills, MCP servers and the hooks in its config. A runner's `home_links` list links only the files it names from your real home, here the Devin login. A rotated login is copied back, as for Codex. It runs with `--respect-workspace-trust false`, since its temporary directory is never trusted.
 
 ## Reading the results, and the limits
 
 - **Agents cannot run commands.** They write `[would run/read: ...]` and reply as if they had not seen a result. The bench measures judgement and conversation, not execution.
 - **The interview rubric grades one reply on ten criteria**, while the skill spreads its questions over several rounds. A low score on risks or the production signal in the first reply may be a choice of order, not a gap. The per-task checklist is the sharper signal.
-- **Judges are models.** Two judges from different families reduce self-preference; the report shows how often they agree.
+- **Judges are models.** Two judges from different families reduce self-preference; the report shows how often they agree. The first baseline used Codex as its second judge; runs from 2026-12-11 on use Devin SWE-2.1, so compare scores only between runs graded by the same judges.
 - **The cases were written by the authors of the skills.** The `insufficient` cases often state the flaw outright, so a high score there is a floor, not a proof.
 - **Few trials.** Three runs per interview cell show a trend and its spread. Treat a gap smaller than the spread as noise.
 

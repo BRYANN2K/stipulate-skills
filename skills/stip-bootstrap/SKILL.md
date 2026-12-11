@@ -91,6 +91,15 @@ A missing item is a finding, not a failure. It tells stip-explore which question
 
 **Glossary.** The project's domain terms, one line each, with the name the code uses when it differs.
 
+## Write the default organization
+
+For a new project, run `org init` once setup is done. It writes `.workflow/org/`:
+- three lanes, `bug`, `fast` and `full`, each with when it fits and what it changes;
+- four roles, `researcher`, `implementer`, `reviewer` and `writer`, and the role behind each phase;
+- no gates and no model tiers.
+
+Tell the person in two sentences what it is: how this project builds software, versioned with the code, and optional to edit. For an existing project, offer it rather than run it, since every later change then records its lane. When `.workflow/config.json` already has an `orchestration` block, leave the org out until those settings move into it, because the engine accepts one source of truth. Without an org, the workflow runs as before.
+
 ## Propose the first change
 
 End by recommending the first change. The user decides, and may skip it.
@@ -142,7 +151,7 @@ All 32 domain packages are bundled under `assets/extensions/`, and setup makes e
 When adopting native orchestration:
 - Read [references/orchestration.md](references/orchestration.md).
 - Identify the current host, and preserve its existing model, agent and permission settings.
-- Prepare only that host's worker definitions with the bundled `configure_agents.py`. Unassigned roles inherit.
+- Prepare only that host's worker definitions: with an org, `org sync --host <client>`; without one, the bundled `configure_agents.py`. Unassigned roles inherit.
 - Leave existing approved changes unmigrated, and start no workers during setup.
 
 Keep project discovery with the main coordinator.

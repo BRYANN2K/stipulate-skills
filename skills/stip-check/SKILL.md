@@ -36,7 +36,8 @@ Classify each finding as **blocking**, to fix now within the contract through st
 
 1. Run `snapshot` after the last relevant source change. Create a results JSON outside the repository, or pass it through stdin: `{"subject_digest":"<snapshot digest>","criteria":[{"id":"AC-1","status":"passed","evidence":"<actual command/result or observation locator>"}]}`.
 2. Run `check <id> --results <file-or-dash>`. Cover each criterion exactly once. Valid statuses are passed, failed, unverified, not-applicable and, in a v2 plan, pending-docs. The change advances to checked only when every criterion is passed or pending-docs; otherwise the report is still recorded, the change stays in applying and the command exits with status 2. A not-applicable requirement needs a contract correction and reapproval rather than silent acceptance.
-3. Report the gaps and the code-health findings. Corrections go through stip-apply when authorized, then a new check. When the change is checked, proceed to stip-docs.
+3. For a change opened under `.workflow/org/` whose org declares check gates, add a `gates` array to the results: one `{"id","status","evidence","by"}` per check gate, with status passed, failed or not-applicable. A gate whose `by` is person needs the person's own answer: ask them, record `"by": "person"` only after they answered, and quote their answer in the evidence. The change reaches checked only when every gate is passed or not-applicable. Without check gates, the results format stays as above.
+4. Report the gaps and the code-health findings. Corrections go through stip-apply when authorized, then a new check. When the change is checked, proceed to stip-docs.
 
 Keep credentials and private payloads out of the evidence, since `evidence.md` is committed with the archive.
 

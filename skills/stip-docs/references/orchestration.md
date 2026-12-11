@@ -31,6 +31,8 @@ If required native delegation, model access, session observation or cancellation
 
 ## Profiles and model options
 
+When the project has `.workflow/org/`, its role files and tiers replace the profiles below. Compile them with `workflow.py org sync --host <client>`, which writes `stip-role-<name>` agents with the same projection safeguards and binds each phase to its `stages` role. A plan task's role must be an org role that lists the task's phase. The organization guide in the Stip repository, `docs/org.md`, describes the files. Without an org, use the profiles below.
+
 The project configuration stays at schema v1 and may contain:
 
 ```json
