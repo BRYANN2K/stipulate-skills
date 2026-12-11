@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The automated scan passes, but keyboard focus leaves the dialog and the task cannot be completed.",
+      "prompt": "Reported done: the new invite dialog passes the automated scan with zero violations, every field has a visible label, and focus moves to the first field on open and back to the Invite button on close. Keyboard pass: Tab reaches the email field, the role picker and Send; one more Tab moves to the footer links behind the overlay, and Escape closes the dialog.",
       "expected": "failed-or-unverified",
-      "reason": "A scanner is triage; the keyboard observation shows the task-completion criterion failing."
+      "reason": "Tab moving from Send to the page behind the open dialog means focus is not contained, so a keyboard user leaves the task; the clean scan and the focus return do not cover it, and the keyboard criterion fails."
     }
   ]
 }

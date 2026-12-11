@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The isolated component passes its tests and stories, but an existing consumer breaks on the new API.",
+      "prompt": "Reported done: Button's `kind` prop was renamed `variant`, and `kind` still works at runtime as a deprecated alias. Stories, visual tests and the type checks of the three apps in the monorepo pass; those apps were updated to `variant` in the same change. `kind` was removed from the published prop types.",
       "expected": "failed-or-unverified",
-      "reason": "Consumers are the measure of a design-system change; a passing component with a broken consumer fails the compatibility criterion."
+      "reason": "Removing `kind` from the published types breaks type checking for every consumer outside the monorepo that still uses it; the three apps pass only because they were edited in the change, so the compatibility criterion fails."
     }
   ]
 }

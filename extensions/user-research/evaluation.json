@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The interview guide and screener are ready and a synthetic persona has answered them, but no session with a real participant has taken place.",
+      "prompt": "Reported done: five usability sessions ran with participants who passed the screener, all five completed the task, and the findings are synthesised. Participants were recruited from the company's own support team, because they know the product well.",
       "expected": "failed-or-unverified",
-      "reason": "Simulated answers are hypotheses; findings about what real users do or need stay unverified until real participants are observed."
+      "reason": "Support staff are expert users who know the workarounds, so their success says little about the new users the study is about; the findings stay unverified for that audience."
     }
   ]
 }

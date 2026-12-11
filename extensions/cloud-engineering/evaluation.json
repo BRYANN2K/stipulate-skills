@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The Terraform plan applies cleanly and backups are enabled, but no restore was ever performed although the contract states an RTO of four hours.",
+      "prompt": "Reported done: point-in-time recovery is enabled, and a restore drill met the four-hour RTO: the 02:00 snapshot was restored into a new instance in 47 minutes and the application connected to it. The drill database holds 2 GB; production holds 1.8 TB.",
       "expected": "failed-or-unverified",
-      "reason": "Enabled backups do not show recovery; only a timed restore can be compared with the declared RTO and RPO."
+      "reason": "Restore time grows with data size, so 47 minutes for 2 GB says nothing about 1.8 TB; the RTO criterion stays unverified until a restore of representative size is timed."
     }
   ]
 }

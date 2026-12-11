@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The build passes and the unit tests are green, but in the browser the search shows results for an earlier query when responses arrive out of order.",
+      "prompt": "Reported done: the search box debounces input by 300 ms and aborts the previous request when a new one starts; tests cover typing, debouncing and empty results. One AbortController is created when the component mounts and passed to every fetch.",
       "expected": "failed-or-unverified",
-      "reason": "What the user sees contradicts the expected outcome. A green build is not evidence of rendered behaviour, so the criterion is failed or unverified."
+      "reason": "A controller aborts only once: reused after the first abort, every later request starts already aborted, so search stops after the first quick retype; the tests never type during a pending request, and the criterion fails."
     }
   ]
 }

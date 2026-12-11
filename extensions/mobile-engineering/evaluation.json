@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The draft screen works in the iOS simulator, but no one killed the process in the background on a physical device, and resuming after suspension loses the draft in progress.",
+      "prompt": "Reported done: the draft is saved when the app moves to the background and restored on launch. It was tested on a physical iPhone and a Pixel by switching apps and back, and by force-quitting from the app switcher. The save is a background disk write started from the backgrounding callback.",
       "expected": "failed-or-unverified",
-      "reason": "The observed loss contradicts the expected outcome, and simulator-only runs do not show device lifecycle behaviour, so the criterion is failed or unverified."
+      "reason": "A write started on backgrounding can be cut off when the system suspends or kills the app; switching back to a live process, or quitting after the write ended, does not exercise that, so draft loss under memory pressure stays unverified."
     }
   ]
 }

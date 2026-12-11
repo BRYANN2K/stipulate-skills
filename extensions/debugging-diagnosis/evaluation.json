@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the crash no longer appears after wrapping the call in a try/except that logs and continues; a new test was written after the fix and has never been seen failing.",
+      "prompt": "Reported fixed: the crash came from a null customer on guest orders. The fix adds a guard, and a regression test with a guest order was written first and seen failing with the same NullPointerException. The reported stack trace runs through the nightly invoice job; the test drives the checkout page.",
       "expected": "failed-or-unverified",
-      "reason": "Swallowing the exception hides the symptom without explaining or fixing the cause, and a test never seen red does not show it reaches the bug."
+      "reason": "The test reproduces the same exception on another path, not the reported one in the invoice job; the cause of the reported crash is not shown, so the criterion is unverified."
     }
   ]
 }

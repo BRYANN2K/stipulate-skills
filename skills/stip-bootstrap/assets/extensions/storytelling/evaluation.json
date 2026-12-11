@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the launch story reads consistently across landing page, onboarding and release note, but its headline promises a sync feature that is still behind a flag in production.",
+      "prompt": "Reported ready: the launch story is consistent across the landing page, the onboarding email and the release note, and product and legal reviewed each one. The headline says 'Sync across all your devices'; the release note lists the supported platforms as iOS, macOS and the web.",
       "expected": "failed-or-unverified",
-      "reason": "A claim that is false for the deployed version is a say–do gap; coherence across surfaces does not make it true."
+      "reason": "'All your devices' is false for Android and Windows users, which the release note leaves out; the headline overclaims, so the claim criterion fails."
     }
   ]
 }

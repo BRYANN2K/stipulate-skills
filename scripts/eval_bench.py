@@ -431,7 +431,8 @@ class Run:
         self.bench, self.dir = bench, Path(run_dir)
         self.manifest_path = self.dir / 'manifest.json'
 
-    def prepare(self, suites: list[str], configs: list[str] | None, trials: int | None, limit: int | None) -> dict:
+    def prepare(self, suites: list[str], configs: list[str] | None, trials: int | None, limit: int | None,
+                task_ids: list[str] | None = None) -> dict:
         config = self.bench.config
         manifest = read_json(self.manifest_path) if self.manifest_path.is_file() else {
             'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
@@ -439,9 +440,13 @@ class Run:
         for name, runner in config['runners'].items():
             manifest['runners'].setdefault(name, runner)
         known = {(c['suite'], c['task'], c['config'], c['trial']) for c in manifest['cells']}
+        found: set = set()
         for name in suites:
             suite = self.bench.suite(name)
             tasks = self.bench.tasks(name, suite)[:limit] if limit else self.bench.tasks(name, suite)
+            if task_ids:
+                tasks = [t for t in tasks if t['id'] in task_ids]
+                found.update(t['id'] for t in tasks)
             # An explicit --config also runs configurations the suite does not list, such as WORKTREE ones.
             for cfg in configs or suite['configurations']:
                 if cfg not in config['configurations']:
@@ -457,6 +462,9 @@ class Run:
                         if key not in known:
                             known.add(key)
                             manifest['cells'].append(dict(zip(('suite', 'task', 'config', 'trial'), key)))
+        unknown = sorted(set(task_ids or []) - found)
+        if unknown:
+            fail('Unknown task for the selected suites: ' + ', '.join(unknown))
         write_json(self.manifest_path, manifest)
         return manifest
 
@@ -729,6 +737,7 @@ def main(argv=None) -> int:
         p.add_argument('--config', action='append', help='Configuration to include (repeatable; default: each suite\'s list)')
         p.add_argument('--trials', type=int, help='Override every suite\'s number of trials')
         p.add_argument('--limit', type=int, help='Keep only the first N tasks of each suite')
+        p.add_argument('--task', action='append', help='Task to include, such as beginner-booking or ai-engineering.relevant (repeatable)')
         if name == 'run':
             p.add_argument('--run-id', default=datetime.now().strftime('%Y%m%d-%H%M%S'))
             p.add_argument('--jobs', type=int, default=4, help='Parallel agent calls')
@@ -756,7 +765,7 @@ def main(argv=None) -> int:
                     fail(f'Unknown suite: {name}')
             if args.command == 'plan':
                 with tempfile.TemporaryDirectory() as tmp:
-                    manifest = Run(bench, Path(tmp)).prepare(suites, args.config, args.trials, args.limit)
+                    manifest = Run(bench, Path(tmp)).prepare(suites, args.config, args.trials, args.limit, args.task)
                 counts: dict = {}
                 for cell in manifest['cells']:
                     counts[(cell['suite'], cell['config'])] = counts.get((cell['suite'], cell['config']), 0) + 1
@@ -766,7 +775,7 @@ def main(argv=None) -> int:
                 print(f'Total: {len(manifest["cells"])} agent call(s), up to {interview * len(manifest["judges"])} judge call(s).')
                 return 0
             run = Run(bench, runs / safe(args.run_id))
-            manifest = run.prepare(suites, args.config, args.trials, args.limit)
+            manifest = run.prepare(suites, args.config, args.trials, args.limit, args.task)
             run.run(manifest, args.jobs, args.timeout, not args.no_judge, log=lambda m: print(m, flush=True))
         run = Run(bench, runs / safe(args.run_id))
         if not run.manifest_path.is_file():

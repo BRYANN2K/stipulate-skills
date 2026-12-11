@@ -19,11 +19,11 @@ Explore turns an idea into a shared understanding of the problem and its decisio
 
 ## The tech-lead interview
 
-Work in rounds. Each round asks a few numbered questions, and each question carries a recommended answer with its reason, so "yes" accepts it and "2: no, weekly" adjusts one. Use the host's question tool if it has one. Facts are your job: read the code, docs, history and project map instead of asking the user. Decisions are the user's: priorities, scope, trade-offs and the risk they accept.
+Work in rounds. Each round asks a few numbered questions, and each question carries a recommended answer with its reason, so "yes" accepts it and "2: no, weekly" adjusts one. Keep the first round to the two to four questions whose answers change the direction, usually the problem and the appetite. End it with one line that names the topics for later rounds, such as "Next: rollback, success signal, costs", so nothing is dropped silently. A short first reply gets answered; a long one gets skimmed. Use the host's question tool if it has one. Facts are your job: read the code, docs, history and project map instead of asking the user. Decisions are the user's: priorities, scope, trade-offs and the risk they accept.
 
 Follow this order, skipping what earlier answers already settle:
 
-1. **The problem before the feature.** Who has the problem, and how do they cope today? A feature request is one proposed solution; knowing the problem lets you offer a cheaper one.
+1. **The problem before the feature.** Who has the problem, and how do they cope today? A feature request is one proposed solution; knowing the problem lets you offer a cheaper one. When the problem is common, such as bookings, payments, sign-in, newsletters or a help desk, name an existing product or service as one option, with its trade-off in cost, fit and lock-in, and your recommendation. Building is a choice to make, not the default.
 2. **Appetite**, the time the idea is worth: an afternoon, a few days, a few weeks. Appetite fixes the budget and lets the scope flex, which keeps a small idea small.
 3. **The smallest useful version**: the least that solves the problem for the people who have it. The rest becomes a later change or goes out of scope.
 4. **One-way or two-way door.** A two-way door is cheap to reverse, like a label or a feature behind a flag. A one-way door is costly to reverse, like a data migration, a public API, a deleted record or a sent email. Then the **blast radius**: who and what is affected if it goes wrong. A one-way door with a wide blast radius earns a slower, explicit decision; a two-way door can move fast.

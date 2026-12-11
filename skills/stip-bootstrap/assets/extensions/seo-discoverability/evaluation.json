@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the new page has a unique title, a meta description and valid JSON-LD, but production robots.txt still carries the staging Disallow rule.",
+      "prompt": "Reported done: the new pricing page has a unique title, a meta description, valid Product JSON-LD and a canonical tag, and it is listed in the sitemap; all of it was checked on staging. The canonical tag points to https://staging.example.com/pricing.",
       "expected": "failed-or-unverified",
-      "reason": "Metadata does not make a blocked page discoverable; the fetchability criterion fails on the production response."
+      "reason": "A canonical tag that points to the staging host tells search engines to prefer staging over the production page; the indexability criterion fails on that line."
     }
   ]
 }

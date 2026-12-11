@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The command works in the author's terminal, but it prints a banner to stdout that breaks JSON in a pipeline, and a crash in the interactive picker leaves the terminal in raw mode.",
+      "prompt": "Reported done: `report --json` prints valid JSON, shown by piping it to `jq .` on the 40-row fixture, which took 0.3 s; errors go to stderr with exit code 1, and `--help` documents every flag. A progress spinner appears on stdout when a run takes longer than two seconds.",
       "expected": "failed-or-unverified",
-      "reason": "Both observations contradict the expected outcome, and an interactive run in one terminal does not exercise pipes or crash paths, so the criteria are failed or unverified."
+      "reason": "On real data a run takes longer than two seconds, so the spinner's characters land in stdout and break the JSON; the pipe was only observed on a run too short to show it, and the machine-readable output criterion fails."
     }
   ]
 }

@@ -8,7 +8,7 @@
   },
   {
    "id": "ai-engineering",
-   "description": "Features built on language models or relevance ranking, from prompts and agents to RAG and search: graded evals, grounding, injection tests, budgets and fallbacks.",
+   "description": "Features whose quality must be judged on real cases: language models, and relevance ranking with or without a model (full-text search, embeddings, recommendations). Graded evals, grounding, injection tests, budgets and fallbacks.",
    "path": "ai-engineering"
   },
   {
@@ -118,7 +118,7 @@
   },
   {
    "id": "security-bughunting",
-   "description": "Attack what a change exposes (endpoints, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test.",
+   "description": "Attack what a change exposes (endpoints, objects by id, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test. Add it next to security-engineering whenever an attacker can reach what the change adds: one designs the boundary, this one probes it.",
    "path": "security-bughunting"
   },
   {

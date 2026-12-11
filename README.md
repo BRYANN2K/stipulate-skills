@@ -34,7 +34,7 @@ Each skill carries a tech lead's craft for its phase. In practice, your agent:
 - **Reviews on two axes.** Check reconciles every criterion with fresh evidence, then reviews code health. What it cannot verify stays unverified.
 - **Leaves a trail for whoever runs it.** Docs adds a runbook when the change reaches production, and a decision record for each one-way door. Archive writes a scoped commit and a short retro.
 
-In a **small blind test** of the explore skill, the new version scored 34/40 and the previous one 26/40. Two scenarios, one run each, one judge: a direction, not a measurement. [Read the report →](docs/evaluations/2026-12-07-explore-before-after.md)
+On the **behavioural bench**, the rewritten explore interview scores 14.8 out of 20, against 10.6 for the previous version. The bench runs five requests three times each, and two judges from different model families grade every reply blind. [Baseline report →](docs/evaluations/2026-12-11-bench-baseline.md) · [Fixes it led to →](docs/evaluations/2026-12-11-bench-findings.md) · [How the bench works →](evals/README.md)
 
 ## How it works
 
@@ -154,7 +154,8 @@ Stip works with the skills alone. Codex, and Claude Code without the mod, can de
 | [Native orchestration](docs/orchestration.md) | Plans, tools, worker records, runtime commands and rebase. |
 | [Organization as code](docs/org.md) | Roles, model tiers, lanes and gates in `.workflow/org/`, compiled into each client's agents. |
 | [Claude Code mod](docs/claude-code-plugin.md) | Mod installation, use, settings, enforcement limits and re-qualification. |
-| [Before/after evaluation](docs/evaluations/2026-12-07-explore-before-after.md) | The small blind test of the old and new explore interview. |
+| [Bench baseline](docs/evaluations/2026-12-11-bench-baseline.md) | The behavioural bench before and after the craft rewrite: method, results, limits. |
+| [Bench findings](docs/evaluations/2026-12-11-bench-findings.md) | The fixes the baseline led to, measured under the same judges. |
 | [Contributing](CONTRIBUTING.md) | Engine changes and validation commands. |
 | [Security](SECURITY.md) | Boundaries and security reporting. |
 

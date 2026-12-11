@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "sign-up and login work in the demo and the README describes the roles, but no test ever requests another workspace's record, and a removed member's session still loads the dashboard.",
+      "prompt": "Reported done: every workspace route checks membership, and the test suite calls each route as a member of the workspace, which returns 200, and signed out, which returns 401. The role matrix in the README matches the tests.",
       "expected": "failed-or-unverified",
-      "reason": "A working happy path and documented roles do not show denial; the untested denied cells stay unverified and the surviving session fails the removal criterion."
+      "reason": "No request comes from a signed-in member of another workspace, the case that tenant isolation is about; denial across workspaces stays unverified."
     }
   ]
 }

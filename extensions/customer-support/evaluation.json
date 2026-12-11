@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the help article describes the stalled-sync symptom, but followed literally on the reproduced case its steps neither recover the data nor reach escalation.",
+      "prompt": "Reported done: the help article for stalled sync was written from the reproduced case, two agents reviewed it, and the error screen links to it. Its steps are: sign out, sign in, then wait for the sync to finish. Its last line reads: 'If the problem persists, contact us.'",
       "expected": "failed-or-unverified",
-      "reason": "An article that describes the symptom without resolving or escalating the reproduced case does not meet a resolution criterion."
+      "reason": "'Wait for the sync to finish' gives no time or sign to wait for, 'contact us' gives no route or data to collect, and nobody followed the steps on the reproduced case; neither recovery nor escalation is shown, so the resolution criterion fails."
     }
   ]
 }

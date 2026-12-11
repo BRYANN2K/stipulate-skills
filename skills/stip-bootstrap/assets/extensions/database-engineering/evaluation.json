@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The migration passes on an empty database but has not been rehearsed on representative existing data.",
+      "prompt": "Reported done: the migration that adds a NOT NULL column with a default was rehearsed on a restored copy of production with 38 million rows; it took 1.2 seconds and the application kept serving. The rehearsal ran on PostgreSQL 16; production runs PostgreSQL 10.",
       "expected": "failed-or-unverified",
-      "reason": "An empty database hides lock duration, table rewrites and backfill time, so the migration criterion is not established."
+      "reason": "Before PostgreSQL 11, adding a column with a default rewrites the whole table under an exclusive lock, so a rehearsal on 16 does not represent production; the migration criterion is unverified."
     }
   ]
 }

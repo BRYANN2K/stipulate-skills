@@ -231,6 +231,15 @@ class EvalBenchTests(unittest.TestCase):
         with patch('sys.stderr'):
             self.assertEqual(self.main('plan', '--config', 'missing'), 2)
 
+    def test_task_filter_keeps_only_the_named_tasks(self):
+        with patch('builtins.print') as printed:
+            self.assertEqual(self.main('plan', '--suite', 'selection', '--task', 'alpha.relevant', '--trials', '3'), 0)
+        lines = [c.args[0] for c in printed.call_args_list]
+        self.assertIn('selection              new              3 agent call(s)', lines)
+        self.assertIn('selection              old              3 agent call(s)', lines)
+        with patch('sys.stderr'):
+            self.assertEqual(self.main('plan', '--suite', 'selection', '--task', 'nope.relevant'), 2)
+
     def test_failed_calls_and_invalid_judgments_are_retried_on_the_next_run(self):
         with patch.dict(os.environ, {'FAKE_FAIL': '1'}), patch('builtins.print'):
             self.main('run', '--run-id', 'r2', '--suite', 'verdict', '--config', 'new')

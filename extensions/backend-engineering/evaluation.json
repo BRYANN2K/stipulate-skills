@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The happy-path test passes, but in the fixture a retry after a lost reply credits the same account twice.",
+      "prompt": "Reported done: the transfer endpoint accepts an Idempotency-Key header, and a test shows that a retry with the same key returns the stored response without a second credit. Keys live in an in-memory map on each instance; production runs three instances behind the load balancer.",
       "expected": "failed-or-unverified",
-      "reason": "The exercised failure path shows a duplicate effect, so the idempotency criterion is not met regardless of the green happy path."
+      "reason": "A per-instance in-memory map lets a retry routed to another instance credit twice; the test used one instance, so the idempotency criterion is not met in production."
     }
   ]
 }

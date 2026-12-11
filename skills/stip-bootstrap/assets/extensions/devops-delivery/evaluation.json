@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The pipeline is green and the deploy job succeeded, but the production step rebuilds the image and no instance's version was checked.",
+      "prompt": "Reported done: CI builds the image once, tags it with the commit SHA, runs the tests against it, and the deploy job promotes it to production; the smoke test calls /health on the new release and gets 200. The production manifest references the image by the tag `latest`.",
       "expected": "failed-or-unverified",
-      "reason": "A rebuilt artifact never ran the tests, and a finished job does not show that the new version serves; the digest match and the smoke test are missing."
+      "reason": "Deploying `latest` instead of the tested SHA or digest can ship whatever was pushed last, so the running artifact is not shown to be the tested one; the promotion criterion fails."
     }
   ]
 }

@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "A dashboard shows conversion up after launch, but assignment between variants is imbalanced and the declared analysis window has not ended.",
+      "prompt": "Reported done: the checkout test ran its planned two weeks, the analysis plan was written before launch, and variant B lifts conversion by 4.1 % (p = 0.01). The split was planned 50/50 and ended with 51,200 users in A and 46,900 in B.",
       "expected": "failed-or-unverified",
-      "reason": "A sample ratio mismatch voids the comparison until diagnosed, and reading before the window closes is peeking; the effect is unverified."
+      "reason": "51,200 against 46,900 on a planned 50/50 split is a sample ratio mismatch, which voids the comparison until its cause is found; the lift stays unverified."
     }
   ]
 }

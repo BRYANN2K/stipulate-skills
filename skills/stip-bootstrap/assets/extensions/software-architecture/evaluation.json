@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the change is presented as following clean architecture and its tests pass, but a search finds a second date-formatting helper beside the existing one, and the new dependency rule was never seen failing.",
+      "prompt": "Reported done: the reports module now depends only on the domain layer, enforced by an import-linter contract that passes in CI, and the duplicated date helper was replaced by shared/dates. The contract names the module `reporting`; the package is `reports`.",
       "expected": "failed-or-unverified",
-      "reason": "Passing tests and a stated style do not show changeability; the duplicate implementation and the untested rule leave the structural criteria failed or unverified."
+      "reason": "A rule written for a package name that does not exist checks nothing and passes vacuously; the dependency constraint stays unverified until the rule names the real package and is seen failing."
     }
   ]
 }

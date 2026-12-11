@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "An attractive mockup is delivered, but real text overflows and a state relies on colour alone.",
+      "prompt": "Reported done: the new pricing cards match the approved mockup at 1440 px, use the design tokens, and every text and background pair meets 4.5:1 contrast. The mockup and the build use the placeholder plan names Basic, Pro and Team; the real plans include 'Professional Annual'.",
       "expected": "failed-or-unverified",
-      "reason": "A mockup shows intent, not the build; overflow with real content and colour-only state fail the readability criteria."
+      "reason": "Short placeholder names hide overflow; the longest real plan name was never rendered in a card, so the real-content criterion is unverified."
     }
   ]
 }

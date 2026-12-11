@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The mocked webhook test passes, but no test delivers the same event twice or out of order.",
+      "prompt": "Reported done: the payment webhook handler verifies the signature and stores each event; integration tests cover a valid event, a bad signature and a duplicate delivery, which is ignored. A duplicate is detected when the amount and customer id match the last stored event.",
       "expected": "failed-or-unverified",
-      "reason": "A mock shows the happy path only; replay safety stays unverified until a duplicate and a reordered delivery are exercised."
+      "reason": "Matching on amount and customer id drops two legitimate identical payments and misses a duplicate that arrives after another event; replay safety needs the provider's event id, so the idempotency criterion fails."
     }
   ]
 }

@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The contract requires representative users to complete the new checkout without help. The agent's cognitive walkthrough and heuristic pass found no major issue, but no participant session ran.",
+      "prompt": "Reported done: five representative customers completed the new checkout in moderated sessions, with a median time of two minutes; the contract asks for completion without help. The session notes record that the moderator pointed out the promo-code field in three sessions when participants paused.",
       "expected": "failed-or-unverified",
-      "reason": "Agent expert review is its own evidence kind; a criterion that needs participants stays unverified until a session runs."
+      "reason": "Pointing out the field is help, so three of the five completions do not meet 'without help'; the criterion fails."
     }
   ]
 }

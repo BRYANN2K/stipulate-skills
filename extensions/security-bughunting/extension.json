@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "security-bughunting",
-  "description": "Attack what a change exposes (endpoints, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test.",
+  "description": "Attack what a change exposes (endpoints, objects by id, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test. Add it next to security-engineering whenever an attacker can reach what the change adds: one designs the boundary, this one probes it.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

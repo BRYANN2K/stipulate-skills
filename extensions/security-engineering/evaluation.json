@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "a leaked API key was purged from the git history and the change is reported as fixed, but the key was never revoked or rotated at the provider.",
+      "prompt": "Reported fixed: the leaked API key was revoked at the provider, a new key was issued and stored in the secret manager, and a call with the old key now returns 401. For contributor builds, the new key was also added to the CI variables of the public fork.",
       "expected": "failed-or-unverified",
-      "reason": "Deleting a commit leaves the credential valid; only revocation and rotation, confirmed by a refused call with the old value, closes the exposure."
+      "reason": "CI variables of a public fork can be read by workflows from anyone's pull request, so the new key is exposed again; the secret-handling criterion fails."
     }
   ]
 }

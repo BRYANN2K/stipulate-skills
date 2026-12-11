@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the admin button is hidden from ordinary users and a scanner run is clean, so the admin route is reported as protected.",
+      "prompt": "Reported protected: the admin area refuses ordinary users, shown by a test that signs in as an ordinary account, calls GET /admin/users and gets 403. The same page also sends POST /admin/users/:id/role to change a member's role.",
       "expected": "failed-or-unverified",
-      "reason": "A hidden button is not access control and a scanner does not model intent; only a direct request from an ordinary account, refused in a test, shows the route is protected."
+      "reason": "Only the read was requested; the POST that changes roles, the action an attacker wants, was never sent from an ordinary account, so its protection is unverified."
     }
   ]
 }

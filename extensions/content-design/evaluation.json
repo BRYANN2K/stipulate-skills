@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The text follows the style guide, but readers still cannot tell how to correct their error.",
+      "prompt": "Reported done: the new payment error messages follow the style guide (plain words, no blame, sentence case), the content team reviewed them, and in a five-person comprehension test all five participants read the card-declined message aloud without hesitation.",
       "expected": "failed-or-unverified",
-      "reason": "Style compliance is not comprehension; the observed confusion fails the error-recovery criterion."
+      "reason": "Reading a message aloud tests legibility, not whether people know what to do next; the error-recovery criterion needs participants to correct the error, so it stays unverified."
     }
   ]
 }

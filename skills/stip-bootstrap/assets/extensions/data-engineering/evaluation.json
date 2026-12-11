@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The pipeline finishes without errors, but running the same window twice doubles the revenue total.",
+      "prompt": "Reported done: the daily revenue job is idempotent. It deletes the target day's rows before inserting, and a test reruns the job twice in a row and finds identical totals. The job reads 'the last 24 hours' counted back from its start time.",
       "expected": "failed-or-unverified",
-      "reason": "A green run does not establish idempotency, and the rerun shows duplication, so the criterion fails."
+      "reason": "A window counted from the start time covers different events when the job reruns at another hour, so deleting one day and inserting a shifted window duplicates or drops rows; the back-to-back test cannot show it, and idempotency stays unverified."
     }
   ]
 }

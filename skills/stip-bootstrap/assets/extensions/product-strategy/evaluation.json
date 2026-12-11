@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The feature shipped and a roadmap promises the next phase, but no baseline was recorded and nobody has read the success signal since launch.",
+      "prompt": "Reported done: the onboarding checklist shipped. Its success signal, defined before launch, is activation within seven days, with a baseline of 31 %; the week after launch shows 38 %. Launch week was also the paid campaign that doubled sign-ups from the partner channel, whose users historically activate at 45 %.",
       "expected": "failed-or-unverified",
-      "reason": "Shipping proves the output; without a baseline and a read signal, whether the bet paid off stays unverified."
+      "reason": "The rise can come from the shift toward a high-activation channel; without a comparison by segment or a holdout, the checklist's effect stays unverified."
     }
   ]
 }

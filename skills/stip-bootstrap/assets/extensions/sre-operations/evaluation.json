@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The dashboard shows error rates, but when the database was stopped in staging no alert fired and nobody was notified.",
+      "prompt": "Reported done: an alert fires when the 5xx rate stays above 2 % for five minutes. It was tested in staging by stopping the database: the alert fired after six minutes and posted to the on-call channel. The production alert rule posts to #alerts-staging.",
       "expected": "failed-or-unverified",
-      "reason": "A dashboard is not detection; the injected failure shows that the alert path is missing or broken."
+      "reason": "The production alert goes to the staging channel, so a real failure notifies nobody on call; the notification criterion fails in production."
     }
   ]
 }

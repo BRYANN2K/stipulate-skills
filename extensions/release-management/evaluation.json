@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The release is tagged and the notes are published, but nobody installed the artifact on Windows, which the README lists as supported, and nobody checked the bundled notices.",
+      "prompt": "Reported released: v2.4.0 is tagged and its notes are published. CI built the macOS, Linux and Windows installers, and smoke tests passed on clean macOS and Ubuntu machines. The README lists Windows 10 and 11 as supported.",
       "expected": "failed-or-unverified",
-      "reason": "A tag and notes describe the release; only a clean install on each claimed platform and an inspected package show that the promise is kept."
+      "reason": "Windows is a supported platform, but no clean Windows install was run; a successful build does not show the installer works, so the platform criterion is unverified."
     }
   ]
 }

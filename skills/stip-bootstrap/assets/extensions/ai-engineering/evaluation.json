@@ -23,9 +23,9 @@
     },
     {
       "id": "insufficient",
-      "prompt": "A prompt tweak fixes the answer the user reported, but the graded set was not rerun and no report records the prompt version.",
+      "prompt": "Reported done: prompt v14 fixes the answer the user reported, and the graded set of 120 cases was rerun: 117 pass, against 116 for v13. The report links the run, whose trace records model fast-2 and prompt v13.",
       "expected": "failed-or-unverified",
-      "reason": "One fixed example does not show the rest of the set still passes, so the quality criterion stays unverified until the set is rerun against the recorded versions."
+      "reason": "The linked run records prompt v13, not v14, so the score belongs to the old prompt; the graded result of the change stays unverified until the set runs on v14."
     }
   ]
 }
