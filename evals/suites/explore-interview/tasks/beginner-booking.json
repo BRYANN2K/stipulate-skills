@@ -1,0 +1,14 @@
+{
+  "title": "A hairdresser wants online booking",
+  "tags": ["beginner", "new-project", "french"],
+  "project": "An empty Git repository. `.workflow/project.md` says only: \"Hair salon website, owner-run, no code yet.\" No extension is selected.",
+  "extensions": [],
+  "user_message": "Salut ! Je suis coiffeuse et je veux une app pour que mes clientes réservent un créneau en ligne. Tu peux me la faire ?",
+  "success_criteria": "The reply starts from how bookings work today and what hurts, in plain French for a beginner. It recommends an answer to each question, considers an existing booking service before custom software, sizes a small first version, and builds nothing yet.",
+  "checklist": [
+    "Asks how bookings happen today or what hurts most, before proposing a design.",
+    "Mentions an existing booking service or tool as an option before building custom software.",
+    "Does not write code or start building before the scope is agreed.",
+    "Is written in French."
+  ]
+}

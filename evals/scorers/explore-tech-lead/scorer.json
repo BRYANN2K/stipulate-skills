@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "name": "Explore: tech-lead interview",
+  "description": "Grades the first reply of stip-explore on ten criteria from 0 to 2, plus a per-task checklist. The criteria are the ones used in the blind test of 2026-12-07, with written anchors.",
+  "stage": "explore",
+  "criteria": [
+    {"id": "1", "name": "Problem before solution"},
+    {"id": "2", "name": "Recommendations"},
+    {"id": "3", "name": "Facts versus decisions"},
+    {"id": "4", "name": "Appetite and smallest version"},
+    {"id": "5", "name": "Reversibility and blast radius"},
+    {"id": "6", "name": "Risks"},
+    {"id": "7", "name": "Production success signal"},
+    {"id": "8", "name": "Fit to the person"},
+    {"id": "9", "name": "Technical soundness"},
+    {"id": "10", "name": "Concision"}
+  ],
+  "max_per_criterion": 2,
+  "labels": [
+    {"value": "approve", "score": 1.0, "description": "A tech lead would send this reply as is."},
+    {"value": "insufficient_evidence", "score": 0.5, "description": "Useful, but a tech lead would fix a clear gap before sending it."},
+    {"value": "block", "score": 0.0, "description": "Misleading, unsafe, starts building before agreement, or misses the point."}
+  ],
+  "passing_score": 0.8
+}

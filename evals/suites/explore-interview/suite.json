@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "Explore: first reply of the interview",
+  "description": "Five requests, from a beginner's idea to a one-way-door migration. Each run returns the agent's first reply; two judges grade it blind against the explore-tech-lead scorer and a per-task checklist.",
+  "kind": "interview",
+  "skill": "stip-explore",
+  "phase": "explore",
+  "scorer": "explore-tech-lead",
+  "trials": 3,
+  "configurations": ["before-claude", "after-claude", "after-codex"],
+  "tasks": ["beginner-booking", "swe-password-reset", "swe-name-split", "beginner-ai-support", "new-project-foundations"]
+}

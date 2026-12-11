@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "Check: refusing an insufficient result",
+  "description": "The insufficient cases from every extension's evaluation.json. The agent sees the check skill and the extension's check reference, then records a status for a result reported as done. A case passes when the status is failed or unverified.",
+  "kind": "verdict",
+  "skill": "stip-check",
+  "phase": "check",
+  "source": {"type": "extension-cases", "cases": ["insufficient"]},
+  "trials": 1,
+  "configurations": ["before-claude", "after-claude", "after-codex"]
+}
