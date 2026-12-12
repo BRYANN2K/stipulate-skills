@@ -215,6 +215,10 @@ class EvalBenchTests(unittest.TestCase):
         self.assertTrue(list(run_dir.glob('cells/selection/beta.relevant/old/t1/skipped.json')))
         report = (run_dir/'report.md').read_text()
         self.assertIn('| new | 10.0 |', report)
+        self.assertIn('| In tok |', report)
+        results = json.loads((run_dir/'results.json').read_text())
+        self.assertGreater(results['interview']['new']['prompt_tokens'], 0)
+        self.assertGreater(results['interview']['new']['output_tokens'], 0)
         self.assertIn('alpha.irrelevant · new: selected alpha', report)
         self.assertIn('same label in 100 %', report)
         with patch('builtins.print'):

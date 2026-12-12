@@ -24,7 +24,10 @@ evals/
 |---|---|---|
 | `explore-interview` | The first reply of `stip-explore` on five requests, from a beginner's idea to a one-way-door migration. | Two judges from different model families grade each reply blind: ten criteria from 0 to 2, a per-task checklist, and a label. |
 | `extension-selection` | Whether explore selects an extension when it should and leaves it out when it should not. | Exact: the `relevant` and `irrelevant` cases of every extension's `evaluation.json`. |
-| `check-verdict` | Whether check refuses to pass a result that is not good enough. | Exact: the `insufficient` cases of every `evaluation.json` pass when the status is `failed` or `unverified`. |
+| `check-verdict` | Whether check refuses insufficient evidence and accepts sufficient evidence. | Exact: `insufficient` cases pass on `failed`/`unverified`; `sufficient` cases pass on `passed`. |
+| `validate-contract` | Whether validate produces observable `AC-n` criteria, rollback paths, and no vague boilerplate. | Exact regex + structural checks on generated contracts. |
+
+Executable end-to-end A/B suites also live in `scripts/eval_e2e.py` (isolated Git repos with hidden tests, `bare` vs `stip`) and `scripts/eval_full_pipeline.py` (live multi-turn `devin acp` across beginner and 6-year SWE personas with blind A/B review).
 
 The extension cases are always read from the current files on disk, so every skills version is measured on the same test set. A case whose extension did not exist in an older version is marked not applicable for it.
 

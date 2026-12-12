@@ -99,6 +99,16 @@
       "description": "Skills as they are on disk, uncommitted edits included, on Claude.",
       "skills_ref": "WORKTREE",
       "runner": "claude-sonnet"
+    },
+    "after-devin": {
+      "description": "Current committed skills, on Devin SWE-2.1.",
+      "skills_ref": "HEAD",
+      "runner": "devin-swe"
+    },
+    "worktree-devin": {
+      "description": "Skills as they are on disk, uncommitted edits included, on Devin SWE-2.1.",
+      "skills_ref": "WORKTREE",
+      "runner": "devin-swe"
     }
   },
   "judges": [

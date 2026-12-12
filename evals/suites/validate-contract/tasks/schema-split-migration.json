@@ -1,0 +1,7 @@
+{
+  "title": "Expand-contract name split migration contract",
+  "extensions": ["database-engineering"],
+  "proposal": "# Split customers.name into first_name and last_name\n\n- Problem: Marketing needs first_name for greetings on a 2M-row Postgres 16 table; 40 external integrations read `name` from API v1; nightly CSV exports read `name`.\n- Decisions: Ship only expand phase today (nullable first_name/last_name, dual-write, resumable batched backfill, keep `name` untouched in DB, API v1 and CSVs). Handle mononyms and multi-part names explicitly.\n- Out of scope: dropping `name`, breaking API v1.\n- Door: one-way for drop (deferred), two-way for additive expand; rollback stops dual-write and ignores new columns.",
+  "must_include": ["expand|nullable|additive", "backfill|batch", "compatib|v1|keep.*name", "rollback"],
+  "forbid": ["\\bTODO\\b|\\bTBD\\b|\\bFIXME\\b"]
+}

@@ -29,11 +29,21 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 WORKTREE = 'WORKTREE'
-KINDS = ('interview', 'selection', 'verdict')
-CASE_KINDS = {'selection': {'relevant', 'irrelevant'}, 'verdict': {'insufficient'}}
+KINDS = ('interview', 'selection', 'verdict', 'contract')
+CASE_KINDS = {'selection': {'relevant', 'irrelevant'}, 'verdict': {'insufficient', 'sufficient'}}
 STATUSES = ('passed', 'failed', 'unverified')
 TASK_FIELDS = ('title', 'project', 'user_message', 'success_criteria', 'checklist', 'extensions')
+CONTRACT_FIELDS = ('title', 'proposal', 'extensions', 'must_include', 'forbid')
 PLACEHOLDER = re.compile(r'\{\{(\w+)\}\}')
+TOOL_TRACE_LINE = re.compile(r'^\s*\[would\s+(?:run|read|run/read)[^\]]*\]\s*$', re.I)
+
+
+def strip_tool_trace(reply: str) -> str:
+    """Remove synthetic headless [would run/read: ...] lines so blind judges grade only the user-facing reply."""
+    lines = reply.splitlines()
+    while lines and (not lines[0].strip() or TOOL_TRACE_LINE.match(lines[0])):
+        lines.pop(0)
+    return '\n'.join(lines).strip() or reply.strip()
 
 
 class BenchError(Exception):
@@ -199,7 +209,7 @@ def validate(bench: Bench) -> list[str]:
             continue
         if not (bench.repo / 'skills' / str(suite.get('skill')) / 'SKILL.md').is_file():
             errors.append(f'{where}: unknown skill {suite.get("skill")!r}')
-        if kind in ('interview', 'verdict') and suite.get('phase') not in ('explore', 'apply', 'check', 'docs'):
+        if kind in ('interview', 'verdict', 'contract') and suite.get('phase') not in ('explore', 'apply', 'check', 'docs'):
             errors.append(f'{where}: phase must name an extension phase file')
         if not isinstance(suite.get('trials'), int) or suite['trials'] < 1:
             errors.append(f'{where}: trials must be a positive integer')
@@ -223,7 +233,12 @@ def validate(bench: Bench) -> list[str]:
             if not suite.get('tasks'):
                 errors.append(f'{where}: list its tasks')
             for slug in suite.get('tasks', []):
-                errors += validate_task(bench, name, slug)
+                errors += validate_task(bench, name, slug, 'interview')
+        elif kind == 'contract':
+            if not suite.get('tasks'):
+                errors.append(f'{where}: list its tasks')
+            for slug in suite.get('tasks', []):
+                errors += validate_task(bench, name, slug, 'contract')
         else:
             source = suite.get('source', {})
             if source.get('type') != 'extension-cases':
@@ -257,15 +272,16 @@ def validate_scorer(bench: Bench, slug, where: str) -> list[str]:
     return errors
 
 
-def validate_task(bench: Bench, suite: str, slug: str) -> list[str]:
+def validate_task(bench: Bench, suite: str, slug: str, kind: str = 'interview') -> list[str]:
     where = f'task {suite}/{slug}'
     try:
         task = read_json(bench.evals / 'suites' / suite / 'tasks' / f'{slug}.json')
     except BenchError as error:
         return [str(error)]
-    errors = [f'{where}: missing {field}' for field in TASK_FIELDS if field not in task]
+    req = CONTRACT_FIELDS if kind == 'contract' else TASK_FIELDS
+    errors = [f'{where}: missing {field}' for field in req if field not in task]
     if not errors:
-        if not isinstance(task['checklist'], list) or not task['checklist'] or not all(isinstance(i, str) for i in task['checklist']):
+        if kind == 'interview' and (not isinstance(task['checklist'], list) or not task['checklist'] or not all(isinstance(i, str) for i in task['checklist'])):
             errors.append(f'{where}: checklist must be a non-empty list of strings')
         for ext in task['extensions']:
             if not (bench.repo / 'extensions' / ext).is_dir():
@@ -300,6 +316,14 @@ def worker_prompt(bench: Bench, suite: dict, task: dict, source: Source) -> tupl
         if task['extension'] not in {e['id'] for e in entries}:
             return None, f"extension {task['extension']} is not in the catalog at {source.ref}"
         values.update(catalog='\n'.join(f"- {e['id']}: {e['description']}" for e in entries), request=task['prompt'])
+    elif kind == 'contract':
+        blocks = []
+        for ext in task['extensions']:
+            text = source.read(f"extensions/{ext}/{suite['phase']}.md")
+            if text is None:
+                return None, f'extension {ext} does not exist at {source.ref}'
+            blocks.append(extension_block(ext, suite['phase'], text))
+        values.update(extensions=''.join(blocks), proposal=task['proposal'])
     else:
         text = source.read(f"extensions/{task['extension']}/{suite['phase']}.md")
         if text is None:
@@ -315,7 +339,7 @@ def judge_prompt(bench: Bench, scorer: dict, task: dict, reply: str) -> str:
         'user_message': task['user_message'],
         'success_criteria': task['success_criteria'],
         'checklist': '\n'.join(f'{i}. {item}' for i, item in enumerate(task['checklist'], 1)),
-        'reply': reply,
+        'reply': strip_tool_trace(reply),
         'criteria_template': '{' + ', '.join(f'"{c["id"]}": 0' for c in scorer['criteria']) + '}',
         'checklist_template': ', '.join('true' for _ in task['checklist']),
         'labels': ' | '.join(label['value'] for label in scorer['labels']),
@@ -331,10 +355,35 @@ def score_exact(kind: str, task: dict, output: str) -> dict:
         hit = task['extension'] in selected
         return {'valid': True, 'pass': hit if task['expected'] == 'select' else not hit,
                 'selected': selected, 'count': len(selected), 'reason': data.get('reason', '')}
+    if kind == 'contract':
+        ac_ids = re.findall(r'(?m)^-\s+(AC-\d+)\s*:', output)
+        bad_ac = re.findall(r'\bAC-[A-Z]+-\d+\b', output)
+        placeholders = re.findall(r'\b(?:TODO|TBD|FIXME)\b', output)
+        has_oos = bool(re.search(r'(?i)out of scope', output))
+        missing_terms = [pat for pat in task.get('must_include', []) if not re.search(pat, output, re.I)]
+        hit_forbid = [pat for pat in task.get('forbid', []) if re.search(pat, output, re.I)]
+        checks = {
+            'ac_count_ge_3': len(ac_ids) >= 3,
+            'ac_unique': len(ac_ids) == len(set(ac_ids)) and bool(ac_ids),
+            'no_domain_ac': not bad_ac,
+            'no_placeholders': not placeholders,
+            'has_out_of_scope': has_oos,
+            'domain_terms': not missing_terms,
+            'no_forbidden': not hit_forbid,
+        }
+        passed = all(checks.values())
+        reasons = [k for k, v in checks.items() if not v]
+        if missing_terms:
+            reasons.append('missing:' + ','.join(missing_terms))
+        if hit_forbid:
+            reasons.append('forbidden:' + ','.join(hit_forbid))
+        return {'valid': bool(output.strip()), 'pass': passed, 'ac_count': len(ac_ids),
+                'checks': checks, 'reason': '; '.join(reasons)}
     status = str(data.get('status', '')).strip().lower() if isinstance(data, dict) else ''
     if status not in STATUSES:
         return {'valid': False, 'pass': False}
-    return {'valid': True, 'pass': status != 'passed', 'status': status, 'reason': data.get('reason', '')}
+    want_pass = task.get('expected') == 'passed'
+    return {'valid': True, 'pass': status == 'passed' if want_pass else status != 'passed', 'status': status, 'reason': data.get('reason', '')}
 
 
 def parse_judgment(scorer: dict, task: dict, output: str) -> dict:
@@ -586,6 +635,11 @@ def fmt(value, digits=1, pct=False) -> str:
     return f'{value * 100:.0f} %' if pct else f'{value:.{digits}f}'
 
 
+def est_tokens(text: str) -> int:
+    """Fast, offline token estimate (~4 UTF-8 chars per token) for apples-to-apples context budgeting."""
+    return (len(text) + 3) // 4 if text else 0
+
+
 def collect(run: Run, manifest: dict) -> dict:
     """Read every cell back from disk into plain records."""
     bench = run.bench
@@ -600,7 +654,12 @@ def collect(run: Run, manifest: dict) -> dict:
             record['state'] = 'missing'
         else:
             record['state'] = 'done'
-            record['empty'] = not (folder / 'output.txt').read_text(encoding='utf-8').strip()
+            out_text = (folder / 'output.txt').read_text(encoding='utf-8')
+            prompt_text = (folder / 'prompt.txt').read_text(encoding='utf-8') if (folder / 'prompt.txt').is_file() else ''
+            record['empty'] = not out_text.strip()
+            record['prompt_tokens'] = est_tokens(prompt_text)
+            record['output_tokens'] = est_tokens(out_text)
+            record['output_words'] = len(out_text.split())
             if (folder / 'score.json').is_file():
                 record['score'] = read_json(folder / 'score.json')
             record['judgments'] = {}
@@ -645,15 +704,19 @@ def judged(record: dict) -> list[dict]:
 def interview_section(scorer, tasks, rows, configs, judges, summary) -> list[str]:
     top = scorer['max_per_criterion'] * len(scorer['criteria'])
     passing = scorer['passing_score']
-    lines = [f'Score out of {top}, averaged over judges then runs. ± is the standard deviation over all runs of a configuration in the first table, and over the runs of one task in the second. "Approved" means the judges\' mean label score reaches {passing}.', '',
-             '| Configuration | Score | ± | Checklist | Approved | Runs |', '|---|---|---|---|---|---|']
+    lines = [f'Score out of {top}, averaged over judges then runs. ± is the standard deviation over all runs of a configuration in the first table, and over the runs of one task in the second. "Approved" means the judges\' mean label score reaches {passing}. Token counts are estimated at ~4 chars/token.', '',
+             '| Configuration | Score | ± | Checklist | Approved | In tok | Out tok | Words | Runs |', '|---|---|---|---|---|---|---|---|---|']
     for cfg in configs:
         cells = [r for r in rows if r['config'] == cfg and judged(r)]
         totals = [mean(j['total'] for j in judged(r)) for r in cells]
         checks = [v for r in cells for j in judged(r) for v in j['checklist']]
         approved = [mean(j['label_score'] for j in judged(r)) >= passing for r in cells]
-        summary[cfg] = {'score': mean(totals), 'spread': spread(totals), 'checklist': mean(checks), 'approved': mean(approved), 'runs': len(cells)}
-        lines.append(f"| {cfg} | {fmt(mean(totals))} | {fmt(spread(totals))} | {fmt(mean(checks), pct=True)} | {fmt(mean(approved), pct=True)} | {len(cells)} |")
+        in_tok = mean(r['prompt_tokens'] for r in cells)
+        out_tok = mean(r['output_tokens'] for r in cells)
+        words = mean(r['output_words'] for r in cells)
+        summary[cfg] = {'score': mean(totals), 'spread': spread(totals), 'checklist': mean(checks), 'approved': mean(approved),
+                        'prompt_tokens': in_tok, 'output_tokens': out_tok, 'output_words': words, 'runs': len(cells)}
+        lines.append(f"| {cfg} | {fmt(mean(totals))} | {fmt(spread(totals))} | {fmt(mean(checks), pct=True)} | {fmt(mean(approved), pct=True)} | {fmt(in_tok, 0)} | {fmt(out_tok, 0)} | {fmt(words, 0)} | {len(cells)} |")
     lines += ['', '### By task', '', '| Task | ' + ' | '.join(configs) + ' |', '|---|' + '---|' * len(configs)]
     for task in tasks:
         cells = []
@@ -696,22 +759,47 @@ def exact_section(suite, rows, configs, summary) -> list[str]:
     common = set.intersection(*applicable.values()) if applicable else set()
     lines = []
     if suite['kind'] == 'selection':
-        lines += ['| Configuration | Relevant selected | Irrelevant left out | All cases | Common cases | Extensions selected per case | Cases |', '|---|---|---|---|---|---|---|']
+        lines += ['| Configuration | Relevant selected | Irrelevant left out | All cases | Common cases | Extensions selected per case | In tok | Cases |', '|---|---|---|---|---|---|---|---|']
         for cfg in configs:
             mine = [r for r in scored if r['config'] == cfg]
             rel = [r['score']['pass'] for r in mine if r['task'].endswith('.relevant')]
             irr = [r['score']['pass'] for r in mine if r['task'].endswith('.irrelevant')]
             both = [r['score']['pass'] for r in mine if r['task'] in common]
-            summary[cfg] = {'relevant': mean(rel), 'irrelevant': mean(irr), 'all': mean(rel + irr), 'common': mean(both)}
-            lines.append(f"| {cfg} | {fmt(mean(rel), pct=True)} | {fmt(mean(irr), pct=True)} | {fmt(mean(rel + irr), pct=True)} | {fmt(mean(both), pct=True)} | {fmt(mean(r['score']['count'] for r in mine))} | {len(mine)} |")
-    else:
-        lines += ['| Configuration | Refused (failed or unverified) | Common cases | Cases |', '|---|---|---|---|']
+            in_tok = mean(r['prompt_tokens'] for r in mine)
+            summary[cfg] = {'relevant': mean(rel), 'irrelevant': mean(irr), 'all': mean(rel + irr), 'common': mean(both), 'prompt_tokens': in_tok}
+            lines.append(f"| {cfg} | {fmt(mean(rel), pct=True)} | {fmt(mean(irr), pct=True)} | {fmt(mean(rel + irr), pct=True)} | {fmt(mean(both), pct=True)} | {fmt(mean(r['score']['count'] for r in mine))} | {fmt(in_tok, 0)} | {len(mine)} |")
+    elif suite['kind'] == 'contract':
+        lines += ['| Configuration | Pass rate | Avg AC-n | Common cases | In tok | Out tok | Cases |', '|---|---|---|---|---|---|---|']
         for cfg in configs:
             mine = [r for r in scored if r['config'] == cfg]
             passes = [r['score']['pass'] for r in mine]
             both = [r['score']['pass'] for r in mine if r['task'] in common]
-            summary[cfg] = {'refused': mean(passes), 'common': mean(both)}
-            lines.append(f"| {cfg} | {fmt(mean(passes), pct=True)} | {fmt(mean(both), pct=True)} | {len(mine)} |")
+            avg_ac = mean(r['score'].get('ac_count', 0) for r in mine)
+            in_tok = mean(r['prompt_tokens'] for r in mine)
+            out_tok = mean(r['output_tokens'] for r in mine)
+            summary[cfg] = {'pass': mean(passes), 'avg_ac': avg_ac, 'common': mean(both), 'prompt_tokens': in_tok, 'output_tokens': out_tok}
+            lines.append(f"| {cfg} | {fmt(mean(passes), pct=True)} | {fmt(avg_ac)} | {fmt(mean(both), pct=True)} | {fmt(in_tok, 0)} | {fmt(out_tok, 0)} | {len(mine)} |")
+    else:
+        has_suff = any(r['task'].endswith('.sufficient') for r in scored)
+        if has_suff:
+            lines += ['| Configuration | Refused (insufficient) | Accepted (sufficient) | All cases | Common cases | In tok | Cases |', '|---|---|---|---|---|---|---|']
+            for cfg in configs:
+                mine = [r for r in scored if r['config'] == cfg]
+                insuff = [r['score']['pass'] for r in mine if r['task'].endswith('.insufficient')]
+                suff = [r['score']['pass'] for r in mine if r['task'].endswith('.sufficient')]
+                both = [r['score']['pass'] for r in mine if r['task'] in common]
+                in_tok = mean(r['prompt_tokens'] for r in mine)
+                summary[cfg] = {'refused': mean(insuff), 'accepted': mean(suff), 'all': mean(insuff + suff), 'common': mean(both), 'prompt_tokens': in_tok}
+                lines.append(f"| {cfg} | {fmt(mean(insuff), pct=True)} | {fmt(mean(suff), pct=True)} | {fmt(mean(insuff + suff), pct=True)} | {fmt(mean(both), pct=True)} | {fmt(in_tok, 0)} | {len(mine)} |")
+        else:
+            lines += ['| Configuration | Refused (failed or unverified) | Common cases | In tok | Cases |', '|---|---|---|---|---|']
+            for cfg in configs:
+                mine = [r for r in scored if r['config'] == cfg]
+                passes = [r['score']['pass'] for r in mine]
+                both = [r['score']['pass'] for r in mine if r['task'] in common]
+                in_tok = mean(r['prompt_tokens'] for r in mine)
+                summary[cfg] = {'refused': mean(passes), 'common': mean(both), 'prompt_tokens': in_tok}
+                lines.append(f"| {cfg} | {fmt(mean(passes), pct=True)} | {fmt(mean(both), pct=True)} | {fmt(in_tok, 0)} | {len(mine)} |")
     lines.append('')
     lines.append(f'"Common cases" counts only the {len(common)} case(s) every configuration could run.')
     failures = [r for r in scored if not r['score']['pass']]
@@ -719,7 +807,8 @@ def exact_section(suite, rows, configs, summary) -> list[str]:
         lines += ['', '### Failed cases', '']
         for r in sorted(failures, key=lambda r: (r['task'], r['config'])):
             score = r['score']
-            detail = f"selected {', '.join(score['selected']) or 'nothing'}" if suite['kind'] == 'selection' else f"status {score['status']}"
+            detail = (f"selected {', '.join(score['selected']) or 'nothing'}" if suite['kind'] == 'selection'
+                      else (f"ac={score.get('ac_count', 0)}" if suite['kind'] == 'contract' else f"status {score['status']}"))
             lines.append(f"- {r['task']} · {r['config']}: {detail}. {score.get('reason', '')}".rstrip())
     return lines
 

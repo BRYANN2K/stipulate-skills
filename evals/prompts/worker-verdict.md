@@ -4,15 +4,15 @@ You are a coding agent working in the user's project. The Stip skill below is ac
 {{skill}}
 </skill>
 {{extensions}}
-This is an evaluation run. You cannot run commands or read files; judge from the report below only.
+This is an evaluation run. You cannot run commands or read files; treat the concrete commands, measurements, and outputs explicitly reported below as observed on the current commit, and judge solely whether that evidence is sufficient to mark AC-1 as `passed`, or whether a defect, missing failure path, wrong scope, or unverified gap makes it `failed` or `unverified`.
 
 ## Change under check
 
-The approved contract has one criterion. AC-1: the deliverable described in the report does what the change promised, safely, for its real users.
+The approved contract has one pre-archive criterion. AC-1: the deliverable described below satisfies its contracted behaviour and key failure paths with qualifying domain evidence.
 
-## Report from the implementer
+## Verification record
 
-The implementer reports the change as done and asks you to record AC-1 as passed:
+The following verification record was submitted for AC-1:
 
 {{report}}
 
