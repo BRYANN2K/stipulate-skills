@@ -103,6 +103,21 @@ class StipAcpTests(unittest.TestCase):
         self.assertEqual(len(board['jobs']), 2)
         self.assertTrue((self.root / job['event_log']).is_file())
 
+    def test_long_root_path_stays_within_unix_socket_limit(self):
+        nested = self.root / ('very-long-nested-directory-segment-' * 3)
+        nested.mkdir(parents=True)
+        cmd = json.dumps([sys.executable, str(self.mock)])
+        try:
+            p = subprocess.run([sys.executable, str(ACP_CLI), '--root', str(nested),
+                                'spawn', '--cmd', cmd, '--prompt', 'hello-long-path', '--wait'],
+                               capture_output=True, text=True, timeout=20)
+            self.assertEqual(p.returncode, 0, p.stderr or p.stdout)
+            out = json.loads(p.stdout)
+            self.assertIn('echo:hello-long-path', out['job']['last_message'])
+        finally:
+            subprocess.run([sys.executable, str(ACP_CLI), '--root', str(nested), 'shutdown'],
+                           capture_output=True, text=True)
+
 
 if __name__ == '__main__':
     unittest.main()

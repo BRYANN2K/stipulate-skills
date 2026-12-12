@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -46,7 +47,16 @@ def utc_now() -> str:
 
 
 def socket_path(root: Path) -> Path:
-    return root / '.workflow/.runtime/acp/broker.sock'
+    preferred = root / '.workflow/.runtime/acp/broker.sock'
+    if len(os.fsencode(str(preferred))) < 96:
+        return preferred
+    # macOS sun_path is capped at 104 bytes; fall back to a short deterministic temp socket.
+    digest = hashlib.sha256(os.fsencode(str(root.resolve()))).hexdigest()[:16]
+    for base in (Path(tempfile.gettempdir()), Path('/tmp')):
+        candidate = base / f'stip-acp-{digest}.sock'
+        if base.is_dir() and len(os.fsencode(str(candidate))) < 96:
+            return candidate
+    return Path(f'/tmp/stip-acp-{digest}.sock')
 
 
 def events_dir(root: Path) -> Path:
