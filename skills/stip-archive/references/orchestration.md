@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-ORCHESTRATION
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Native orchestration
 
 Read this guide when preparing or executing an orchestrated change, configuring worker roles, or reconciling a native worker result. The seven skills remain the lifecycle interface. `/stip-settings` is a management command of the OpenCode plugin and of the Claude Code mod, not an eighth skill.
@@ -225,3 +233,13 @@ All writers, including native-host coordinators recording run state, must use sh
 Before every finalization gate, reconcile real session states. The engine requires a current registry and refuses active, waiting, correcting or unknown workers. It also requires accepted latest attempts for all apply/check tasks before `check`, and every planned task before `docs` or `archive`. Older accepted attempts cannot conceal an unresolved retry.
 
 Accepted contributions still need fresh evidence against the integrated files. Run the lifecycle's snapshot and criterion checks; renewed source changes invalidate relevant observations. Keep finalization with the coordinator. During v2 archive, the engine creates a bounded `execution-summary.json` with task/session/model provenance and contract/source digests, excluding prompts, credentials, usage data and transcripts. Review the generated summary against native outcomes. Do not stage the private registry. Valid registry syntax is not proof that work or checks happened.
+
+## Live ACP multi-agent broker (host-neutral, zero dependencies)
+
+For live progress visibility and bidirectional orchestrator↔worker communication without a client-specific plugin (works with `devin acp`, `opencode acp`, or any ACP JSON-RPC 2.0 stdio server), use `scripts/stip_acp.py` (Python 3.10+ stdlib only):
+
+- `spawn --root <repo> --agent devin --task-id <id> --access read-only|write --write-path <p> --prompt-file <brief.md>` — starts a live ACP session with `STIP_WORKER=1`, logging the raw stream to `.workflow/.runtime/acp/events/<job>.jsonl` and enforcing `access` + `write_paths` in real time on `session/request_permission`.
+- `peek <job_id>` / `board` — returns a compact ~100–200 token live digest (status, active tool, recent tools, touched files, policy denials, last excerpt) without flooding the orchestrator's context.
+- `send <job_id> --message "<redirect or answer>" [--wait]` — continues the same live ACP `sessionId`.
+- `wait` / `cancel` / `stop` / `shutdown` — synchronize, interrupt (`session/cancel`), or cleanly close workers and the local Unix-socket broker.
+

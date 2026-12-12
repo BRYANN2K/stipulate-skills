@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/config.schema.json",
+  "title": "Stip Project Configuration (.workflow/config.json)",
+  "type": "object",
+  "required": ["schema_version", "extensions"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "require_user_approval": { "const": true }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["enabled", "path"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "path": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "orchestration": { "type": "object" }
+  }
+}

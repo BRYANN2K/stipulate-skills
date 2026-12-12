@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/org.schema.json",
+  "title": "Stip Organization Configuration (.workflow/org/org.yaml)",
+  "type": "object",
+  "required": ["schema", "name"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "properties": {
+    "schema": { "const": "stip-org/1" },
+    "name": { "type": "string", "minLength": 1 },
+    "tiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": { "^x-": {} },
+          "properties": {
+            "claude-code": { "type": "string", "minLength": 1 },
+            "codex": { "type": "string", "minLength": 1 },
+            "opencode": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "lanes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["lane", "when"],
+        "additionalProperties": false,
+        "patternProperties": { "^x-": {} },
+        "properties": {
+          "lane": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "when": { "type": "string", "minLength": 1 },
+          "prompt": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "type": "object",
+          "required": ["stage", "when", "prompt"],
+          "additionalProperties": false,
+          "patternProperties": { "^x-": {} },
+          "properties": {
+            "stage": { "enum": ["validate", "check"] },
+            "when": { "type": "string", "minLength": 1 },
+            "prompt": { "type": "string", "minLength": 1 },
+            "by": { "enum": ["person", "agent"], "default": "person" },
+            "on_fail": { "enum": ["apply", "validate"], "default": "apply" }
+          }
+        }
+      }
+    },
+    "stages": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "apply": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "check": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "docs": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+      }
+    }
+  }
+}

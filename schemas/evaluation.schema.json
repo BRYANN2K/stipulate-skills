@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/evaluation.schema.json",
+  "title": "Stip Domain Extension Evaluation Cases (evaluation.json)",
+  "type": "object",
+  "required": ["schema_version", "extension", "cases"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "properties": {
+    "schema_version": { "const": 1 },
+    "extension": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "purpose": { "type": "string" },
+    "cases": {
+      "type": "array",
+      "minItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["id", "prompt", "expected", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "enum": ["relevant", "irrelevant", "existing", "insufficient", "sufficient"] },
+          "prompt": { "type": "string", "minLength": 1 },
+          "expected": { "enum": ["select", "do-not-select", "inspect-and-reuse", "failed-or-unverified", "passed"] },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

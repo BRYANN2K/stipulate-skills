@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-ORG
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Engineering organization as code
 
 A project can describe how it builds software in a few files under `.workflow/org/`, versioned with the code:
@@ -184,8 +192,11 @@ Native roles used to live in the `orchestration` block of `.workflow/config.json
 - **A gate answer is an attestation, not an authentication.** The engine records who the agent says answered, the same way approval is recorded.
 - **Lanes are guidance.** A lane is recorded, approved and followed by the skills; it never skips approval, check, docs or archive.
 - **Prose conditions need judgement.** A gate's `when` is judged by the agent and the person. The engine requires the decision and its reason, so a wrong "not-applicable" is visible at approval.
-- **Not yet built:**
-  - scorers in `.workflow/org/scorers/`;
-  - an export to an Open Factory Spec tree;
-  - read-only roles enforced by each client;
-  - showing the lane and gates in the Claude Code mod.
+- **Additional capabilities (v1.1):**
+  - **Read-only roles (`access: read-only`)** in `roles/<name>.md` compile to native restrictions (`disallowedTools` in Claude Code, `edit`/`write` deny in OpenCode, `sandbox_mode = "read-only"` in Codex) and refuse non-empty `write_paths` in v2 execution plans.
+  - **Role-scoped skills:** optional `.workflow/org/roles/<name>/skills/**/SKILL.md` directories take precedence over shared skills and are surfaced by `org sync`.
+  - **Check gate routing (`on_fail: apply | validate`):** failed check gates with `on_fail: validate` return `next_phase: "validate"` to signal a contract revision.
+  - **Project scorers (`.workflow/org/scorers/<slug>.md`) & `org retro`:** declare YAML-frontmatter scorers (`name`, `stage`, `labels`, `passing_score`, `sampling_rate`, `tier`) + Markdown rubrics; record optional `scores` during `check`, and aggregate recurring failures across `.workflow/archive/` with `workflow.py org retro`.
+  - **Open Factory Spec export & archived benchmarks:** `workflow.py org export --format ofs [--out <dir>]` renders an OFS v0.1 tree (`factory.yaml`, `workers/`, `scorers/`); `workflow.py export-bench <archive-id> --format stip|ofs` turns any archived change into a replayable benchmark task.
+  - **Published JSON Schemas (2020-12):** strict schemas with `^x-` extension slots live under `schemas/*.schema.json`.
+  - **Not yet built:** showing the lane and gates in the Claude Code mod UI.
