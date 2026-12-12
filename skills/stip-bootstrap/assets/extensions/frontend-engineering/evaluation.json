@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The build passes and the unit tests are green, but in the browser the search shows results for an earlier query when responses arrive out of order.",
+      "prompt": "Reported done: the search box debounces input by 300 ms and aborts the previous request when a new one starts; tests cover typing, debouncing and empty results. One AbortController is created when the component mounts and passed to every fetch.",
       "expected": "failed-or-unverified",
-      "reason": "What the user sees contradicts the expected outcome. A green build is not evidence of rendered behaviour, so the criterion is failed or unverified."
+      "reason": "A controller aborts only once: reused after the first abort, every later request starts already aborted, so search stops after the first quick retype; the tests never type during a pending request, and the criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 4f8a21c: ran `npx playwright test tests/product-search.spec.ts` (Playwright 1.49, Chromium 131, WebKit 18) at 375 px, 768 px, and 1440 px with zero horizontal overflow or console/hydration errors. Captured loading, empty (with reset action), error (with retry), partial, and success states; role/accessible-name tests failed when results rendering was broken. Blocked `/api/search` to verify the error state and retry, and sent delayed out-of-order responses (800 ms then 80 ms) under throttled 3G confirming fresh per-request cancellation prevented stale overwrites. Completed search keyboard-only with visible focus restoration, and verified compositor-only slide transitions (zero layout/paint in DevTools trace) plus `prefers-reduced-motion`.",
+      "expected": "passed",
+      "reason": "Every qualifying observation in check.md is met on the current commit across real browsers and widths, including role-based tests seen failing, both failure paths (blocked request error/retry and out-of-order response cancellation), keyboard focus restoration, and compositor-only reduced-motion traces."
     }
   ]
 }

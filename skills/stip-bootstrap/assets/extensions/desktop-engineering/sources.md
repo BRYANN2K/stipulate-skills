@@ -33,3 +33,16 @@ Sources were accessed on 2026-12-06, and the sandbox, entitlement and update-rol
 ## Credit
 
 The writing approach follows Stip's guide for agent-facing text, adapted from Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **Main process / renderer:** the privileged process versus the processes that host web content.
+- **Context isolation / preload:** separate JavaScript worlds for the page and the preload script, which exposes a narrow API through the context bridge.
+- **Capability:** Tauri's per-window grant of permissions and scopes.
+- **Entitlement / App Sandbox:** a signed declaration of what a macOS app may access, enforced by the sandbox.
+- **Code signing / notarization:** proof of the publisher's identity, plus Apple's automated malware check on a hardened-runtime build.
+- **SmartScreen reputation:** Windows trust built from the signing identity and the file hash.
+- **Crash consistency:** the state on disk survives a crash at any moment.
+- **Per-monitor DPI awareness:** rendering at each display's own scale factor.
+- **XDG base directories:** the Linux locations for config, data, state and cache.
+- **Security-scoped bookmark:** persisted file access for a sandboxed macOS app.

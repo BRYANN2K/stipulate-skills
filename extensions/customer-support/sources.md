@@ -18,3 +18,17 @@ Practitioner sources behind this extension, accessed on 2026-12-06 unless noted.
 - [ISO 10002:2018](https://www.iso.org/standard/71580.html) — ISO; complaint handling guidance for complaint-heavy contexts. The page returned 403 and the paid text was not read.
 
 The writing method of this package adapts Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **Fix it two ways**: solve the instance for this customer, then remove the cause for everyone.
+- **Customer effort**: the work a customer spends getting help; the strongest driver of disloyalty.
+- **First contact resolution**: solved without the customer having to come back.
+- **Minimal reproduction**: the smallest set of steps that shows the failure.
+- **Expected versus actual**: the core of every useful bug report.
+- **Escalation path**: who takes over, at which severity, with what information.
+- **Saved reply (macro)**: a reusable response, personalised before sending.
+- **KCS solve and evolve**: capturing knowledge while solving, and improving it every time it is reused.
+- **Deflection versus resolution**: a contact avoided versus a problem actually solved.
+- **Request ID**: an identifier that ties a user's report to the server logs.
+- **Support-driven development**: builders doing support so that pain reaches the people who can remove it.

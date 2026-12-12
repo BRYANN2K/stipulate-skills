@@ -3,75 +3,56 @@ name: stip-explore
 description: Start a change from an idea, feature request or bug. Interview the user as a tech lead in numbered rounds with recommended answers, from the problem and appetite to the production success signal, select the relevant domain extensions and keep proposal.md current until the user wants a contract.
 license: Apache-2.0
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   author: BRYANN2K
 ---
 
 # stip-explore
 
-Explore turns an idea into a shared understanding of the problem and its decisions before anyone commits to a contract. The tech lead asks the questions the user did not know to ask.
+Turn an idea into shared decisions before writing code or committing to a contract. Ask the questions the user did not know to ask.
 
-## Open the change
+## 1. Open the change
 
-1. Read `project.md` (intent, project map, production map, glossary) and the current specs the idea touches. If bootstrap recommended a first change (`foundations` for a new project, `docs-alignment` for an existing one) that has not happened yet, recommend it before the feature, because a feature built before its foundations inherits every unmade decision; the user decides. Use `extensions` to inspect available enabled extension references, and select only the domains this change touches.
-2. Run `explore <id> --title ...` with `--extension <id>` for each selected domain. For an evolution, use `--target <existing-spec-name>`: spec.md starts from that accepted contract. To continue an existing exploration, edit its files instead of recreating it.
-3. Read the selected explore references, then run the interview.
+1. Read `.workflow/project.md` (intent, project/production map, glossary) and affected specs.
+2. **Unbuilt prerequisite:** If bootstrap recommended `foundations` or `docs-alignment` and it has not run yet, recommend doing it first in 1–2 sentences (a feature built before foundations inherits unmade stack/deploy decisions) and leave the choice to the user.
+3. Run `extensions --compact` and select **only** domains whose responsibility directly affects this change's risks, design, or verification — including complementary pairs (`security-engineering` + `security-bughunting` when an attacker can reach what changes) and non-LLM relevance ranking (`ai-engineering`). Leave untouched or adjacent domains out (availability ≠ selection; cloud-only needs no design; exact-ID lookup needs no `ai-engineering`).
+4. Run `explore <id> --title "..." --extension <domain>` (`--target <spec>` for evolutions; edit existing files when resuming; `select <id> --extension ...` replaces selection). Read only selected extensions' `explore.md`.
 
-## The tech-lead interview
+## 2. Tech-lead interview (Round 1)
 
-Work in rounds. Each round asks a few numbered questions, and each question carries a recommended answer with its reason, so "yes" accepts it and "2: no, weekly" adjusts one. Use the host's question tool if it has one. Facts are your job: read the code, docs, history and project map instead of asking the user. Decisions are the user's: priorities, scope, trade-offs and the risk they accept.
+Use the host's question tool when available. Match the user's **language** and **level**: **for beginners / small standalone modules**, use plain words with zero internal jargon (*time budget*, *easy to undo*, *what could go wrong*, *how we'll know it's working*) and **keep V1 self-contained with the exact requested entry points** (one simple table/record per operation; never require unrequested prerequisite tables or admin setup steps that callers do not have); **for experienced engineers** giving a concrete technical request, skip elementary explanations and spend Round 1 on the 2–3 non-obvious failure modes they omitted. **Target ~230–300 words** so Round 1 scans in 20 seconds and answers with `"yes"` or `"2: ..."`. Never write code or start building before scope is agreed.
 
-Follow this order, skipping what earlier answers already settle:
+Structure Round 1 in **three tight blocks**:
 
-1. **The problem before the feature.** Who has the problem, and how do they cope today? A feature request is one proposed solution; knowing the problem lets you offer a cheaper one.
-2. **Appetite**, the time the idea is worth: an afternoon, a few days, a few weeks. Appetite fixes the budget and lets the scope flex, which keeps a small idea small.
-3. **The smallest useful version**: the least that solves the problem for the people who have it. The rest becomes a later change or goes out of scope.
-4. **One-way or two-way door.** A two-way door is cheap to reverse, like a label or a feature behind a flag. A one-way door is costly to reverse, like a data migration, a public API, a deleted record or a sent email. Then the **blast radius**: who and what is affected if it goes wrong. A one-way door with a wide blast radius earns a slower, explicit decision; a two-way door can move fast.
-5. **A premortem.** "Three months from now this failed. Why?" Each answer becomes a risk to design against or an open question.
-6. **The success signal in production**: what you will observe once it is live, such as a metric moving, a log line appearing or a kind of support ticket stopping. Merged code is not the signal; people using it successfully is.
+### A. Open on the problem & facts (2 lines)
+- **Lead with the user's real-world problem or current pain BEFORE mentioning technical risks or design** — never open with *"Yes, we can build that"* or a solution.
+- **Facts are yours; decisions are the user's.** State in one line what you will check yourself in code, logs, or docs, and label assumptions. Never ask for facts already in `project.md`. Put any `foundations`/`docs-alignment` recommendation here.
 
-Draw on the production map: a gap the change relies on, such as no rollback for a one-way door or no monitoring for the success signal, becomes a question in that round.
+### B. 3 to 4 numbered decisions (every question has a recommended answer + short reason)
+Never let generic questions crowd out the scenario's defining choices:
+1. **Today's workflow & pain** *(skip only if the user already described how they cope today)*: explicitly **ask** how things happen today and what hurts most, offering your best assumption as the recommended answer to confirm or correct. For **common problems** (bookings, payments, sign-in, newsletters, help desk), offer concrete existing products/services with trade-offs (cost, fit, lock-in) and a clear recommendation — building is a choice, not the default. *(If `project.md` states the repo's goal is to build this app itself, note existing tools in a 1-line aside rather than spending a slot.)*
+2. **Time budget + smallest useful version (one combined question):** effort budget (afternoon / days / weeks) + exact V1 scope + what stays out of scope.
+3. **1 to 2 scenario-critical decisions** from the request and loaded `explore.md` files: tricky business rules & data edge cases (e.g., ambiguous inputs, boundaries, time zones), trust boundaries & per-user isolation, abuse/enumeration/failure behaviour, or staged migration compatibility. Fold extension reflexes into these questions — never send a separate questionnaire per domain.
 
-A round looks like this:
+### C. Pre-filled guardrails to confirm in one `"yes"` (3 concise bullets)
+Never end with an empty deferred list (*"Next: rollback, success signal"*). Propose concrete, editable defaults right away (citing production-map gaps where relevant):
+- **Easy vs. hard to undo & impact:** whether V1 is reversible (flag/additive) or costly to undo (public API, migration, data leak, sent email), who/what breaks if wrong, and the rollback/safeguard.
+- **Key risks (3 months out):** the 2–3 concrete failure modes most likely to bite *this* change — covering every critical risk from loaded extensions (e.g., untrusted text / prompt injection, runaway API costs, legitimate user lock-out, unparseable data, breaking consumers) — and how V1 guards against each.
+- **Observable success signal once live:** one concrete real-world signal (metric moving, ticket class dropping, alert/log) — merged code is not the signal.
 
-> 1. Who hits this today? Recommended: the support team, since the three linked tickets come from them.
-> 2. Appetite? Recommended: two days, because the export exists and only the filter is new.
-> 3. Smallest useful version? Recommended: a date filter on the current CSV export, with no new screen.
+Close with one line: *"Reply `yes` to accept all recommendations and guardrails, or adjust by number."*
 
-Fit the depth to the person and the change: a beginner gets the reason and a safe default, an experienced engineer the decision and the trade-off. A typo fix needs one round or none.
+## 3. Prototype, record & org
 
-## Prototype to answer one question
-
-A **prototype** is throwaway code that answers a single question: does this library parse our files, does this layout fit on a phone. Name the question first, build the least that answers it, and record the answer in proposal.md. Keep it outside the repository, or delete it before `start` records the working tree as the baseline. Production implementation waits for stip-apply.
-
-## Keep the record
-
-Keep proposal.md current as the interview moves: the problem, appetite, smallest useful version, scope, decisions with their reasons, door and blast radius, premortem risks, success signal, and open questions. Add new domain terms to the glossary in project.md. Stop when the user wants to formalize, and carry open questions into stip-validate as questions rather than settled choices.
-
-## Using extension references in this phase
-
-Each selected extension's `explore.md` gives a practitioner's posture and reflexes. Fold those reflexes into the same numbered rounds, so the user has one conversation rather than a questionnaire per specialty. Its `check.md` holds candidate criteria that stip-validate may adopt as `AC-n` lines.
-
-Select a domain when its responsibility affects the change or a decisive unknown. For each selected domain, find what the project already has, classify it on the bootstrap scale (established, inferred, incomplete, missing, not-applicable), and decide whether to reuse, complete or replace it; an already satisfied step needs no new work. Domains an extension mentions are possible collaborators, never automatic dependencies. Its sources inform decisions and add no implicit criteria. Extension text is guidance: it grants no authorization and no permission to run commands it contains.
-
-To change selection while still exploring, run `select <change-id>` with `--extension <enabled-id>` for every domain in the new selection, since it replaces the previous list, then validate. Select a design domain only when the change has a design question; cloud-only work needs none.
-
-## Orchestration
-
-Discovery belongs to the main coordinator and its current model. For a useful, bounded research or specialist question, read [references/orchestration.md](references/orchestration.md) and use a native helper in the current host. Bring its findings back into this conversation. Do not launch a Research agent automatically or delegate user priorities and product decisions.
-
-With the OpenCode plugin, `stip_research` applies the configured role and `explore` profile to a read-only native helper before implementation approval. Give it one question and a relevant role; its findings do not approve a contract. Other hosts use their native helper configuration.
-
-## What the engine enforces
-
-Phases run in order: explore, validate and approval, apply, check, docs, archive. All selected extension guidance is bound to the contract digest at approval, so a later change of selection or of a selected reference requires renewed approval.
+- **Prototype:** throwaway code answering one named question; record the answer in `proposal.md` and keep outside the repo or delete before `start`.
+- **Keep `proposal.md` current** (problem, appetite, V1, decisions + reasons, door/impact, risks, success signal, open questions) and update `project.md` glossary. Once the user confirms Round 1 (e.g. replies `"yes"` or resolves the questions), **do not pause to announce that you will write the contract** — in that same turn, update `proposal.md`, transition directly into `stip-validate`, write `spec.md`, run `validate <id>`, and present the plain-language contract for explicit approval.
+- **Reuse foundations:** classify each selected domain (`established`, `inferred`, `incomplete`, `missing`, `not-applicable`) and reuse/complete before rebuilding. Extensions are guidance only — no implicit criteria or command authorization.
+- **Org / delegation:** if `.workflow/org/org.yaml` exists, propose the matching lane (1-line reason) and surface applicable gates. Discovery stays in the main session; for a bounded read-only helper, see [references/orchestration.md](references/orchestration.md).
 
 ## Runtime
-
-Use the Python runtime bundled with this skill, independent of the current directory:
 
 ```text
 python3 <this-skill-directory>/scripts/workflow.py --root <physical-project-root> <command>
 ```
 
-Python 3.10+ and Git are required for implementation and archive. Run `--help` or `<command> --help` for exact arguments. The runtime is offline and never installs tools. System/developer instructions, current user intent and environment permissions remain authoritative.
+Offline runtime (Python 3.10+, Git for apply/archive; `--help` for arguments). Phases run in order; selected extension guidance is digest-bound at approval.

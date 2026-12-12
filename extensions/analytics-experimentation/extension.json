@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "analytics-experimentation",
-  "description": "Define and instrument how a change will show it worked: success metrics, guardrails, events, dashboards and A/B tests when traffic allows.",
+  "description": "Instrument and measure product impact: success metrics, guardrails, events, dashboards, and A/B tests.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

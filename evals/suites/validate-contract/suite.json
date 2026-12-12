@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "Validate: contract quality (spec.md)",
+  "description": "Tests whether stip-validate produces valid, testable pre-archive AC-n contracts with explicit out-of-scope boundaries, test seams, failure paths, and rollback safeguards.",
+  "kind": "contract",
+  "skill": "stip-validate",
+  "phase": "check",
+  "trials": 1,
+  "configurations": ["after-devin", "worktree-devin"],
+  "tasks": ["booking-mvp", "password-reset-ratelimit", "schema-split-migration"]
+}

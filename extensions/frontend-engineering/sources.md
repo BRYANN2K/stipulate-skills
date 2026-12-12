@@ -43,3 +43,16 @@ Sources were accessed on 2026-12-06, and the motion sources on 2026-12-07. They 
 ## Credit
 
 The writing approach follows Stip's guide for agent-facing text, adapted from Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **Status union:** one value naming the current state, so that impossible combinations cannot exist.
+- **Server state:** remote, shared data that the client caches and that can go stale.
+- **Race condition:** an outcome that depends on the order in which async results arrive.
+- **Hydration:** attaching client state and handlers to server-rendered HTML.
+- **Progressive enhancement:** a working HTML baseline, improved where capabilities exist.
+- **LCP / INP / CLS:** the Core Web Vitals for loading, responsiveness and visual stability.
+- **Field data / lab data:** real-user measurement versus synthetic runs. Judge with the first, diagnose with the second.
+- **p75:** the 75th-percentile page load, the Core Web Vitals reference.
+- **Compositor-only property:** `transform` or `opacity`, which animate without layout or paint.
+- **Version skew:** the client and the server running different deployments.

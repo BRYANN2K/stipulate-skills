@@ -2,32 +2,32 @@
 
 ## Review lens
 
-Look at safety first: nothing in the text or the assets that could not be taken back. Then truth: every claim holds for the public version. Then usefulness: one thing to try or learn, one piece of proof, one precise ask. Acceptable work is safe and true. Good work also fits the channel's norms and the owner's voice, and the owner can approve it in a single read.
+Check safety first (nothing un-retractable), then truth (claims hold on today's live public version), then usefulness (one tryable thing/lesson, one proof, one precise ask). Acceptable work is safe and true; good work matches channel norms and owner voice, approvable in one read.
 
 ## Observations that count as evidence
 
-- A redaction record per asset: what was checked (text, full-size images, recording scenes, metadata), the method (scanner, manual review), and the result.
-- Each claim mapped to the release, changelog entry or check result that supports it, with screenshots labelled by the version they show.
-- Channel checks: character counts computed the way the platform counts them, media attached, link placement, and for Show HN a logged-out private window in which a stranger can try the product.
-- Links in the draft opened from a logged-out browser.
-- The review packet handed to the owner, and the owner's decision once given.
-- After the owner posts, a log entry with channel, URL and date.
+- Per-asset redaction record: scope (text, full-size images, recording scenes, metadata), method (scanner, manual), result.
+- Claim map tying claims to release, changelog, or check result; screenshots labelled by version.
+- Channel checks: platform-weighted char counts, attached media, link placement, (Show HN) logged-out private-window trial.
+- All draft links opened logged out.
+- Review packet delivered to owner + owner's recorded decision.
+- Post-publication log entry (channel, URL, date).
 
-These do not count: "looks fine", a secret scan of the text alone when the risk sits in an image, a staging screenshot presented as the live product, or a draft the agent itself marked as approved.
+*Does not count:* "looks fine", text-only secret scans when visuals carry risk, staging screenshots passed as live, agent self-approval.
 
-## The failure path to exercise
+## Failure path to exercise
 
-This domain usually fails with a reviewed draft that still leaks or overclaims: a token visible in one frame of a terminal recording, an email in a browser tab, a customer name in a sidebar, a private path in a stack trace, or a preview feature presented as available. Exercise it by stepping through every recording and viewing every image at full size, opening every link logged out, and comparing each claim with what a new user can do in the public product today.
+Reviewed drafts still leak or overclaim: token in one recording frame, email in a browser tab, customer name in a sidebar, private path in a stack trace, or preview billed as live. Step through every recording frame, inspect full-size images, open links logged out, verify claims as a new public user.
 
 ## Candidate criteria
 
-- Every text and asset in the draft has a recorded redaction check covering credentials, personal data, internal infrastructure and unpatched vulnerabilities, with the method named.
-- Every factual claim maps to something available in the current public version, or is labelled as planned or preview.
-- Each post carries one concrete artifact (video, screenshot, demo link or number) and one takeaway or specific ask.
-- Each post meets the target channel's limits and rules, such as X's weighted character count or Show HN's requirement that people can try it now.
-- Every link in the draft resolves from a logged-out browser.
-- The review packet (text, assets, claims, redaction notes, timing, prepared answers) is ready for the owner, and publication is recorded as the owner's decision.
+- Every text/asset has a recorded redaction check (credentials, PII, internal infra, unpatched holes) naming the method.
+- Factual claims map to today's public version or are labelled planned/preview.
+- Posts include one concrete artifact (video, screenshot, demo link, number) and one takeaway or specific ask.
+- Posts obey channel rules (X weighted count, Show HN try-now rule).
+- All links resolve logged out.
+- Review packet (text, assets, claims, redaction, timing, Q&A) is ready; publication recorded as owner's decision.
 
 ## Limits
 
-Reach, replies, followers and sentiment cannot be observed before posting and depend on the platform; any criterion about them stays `unverified` with that reason. Whether something was published can be verified only after the owner posts, from the public URL. A recorded redaction check lowers the risk of a leak but cannot prove its absence, so report any residual doubt about an asset rather than passing it.
+Reach, replies, followers, and sentiment stay `unverified` pre-publication; publication verifies via live URL after posting. Redaction lowers leak risk without proving zero leaks—report residual doubts.

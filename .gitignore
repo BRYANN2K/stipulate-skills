@@ -6,3 +6,4 @@ node_modules/
 .workflow/.runtime/
 .workflow/local.json
 .workflow/.native-agents.lock
+evals/runs/

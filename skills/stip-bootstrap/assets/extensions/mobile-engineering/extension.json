@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "mobile-engineering",
-  "description": "Ship iOS and Android apps, native or cross-platform, that survive process death, poor networks and refused permissions, feel native, and pass store review.",
+  "description": "iOS/Android apps surviving process death, poor networks, and denied permissions; native feel and store review.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

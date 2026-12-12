@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The feature shipped and a roadmap promises the next phase, but no baseline was recorded and nobody has read the success signal since launch.",
+      "prompt": "Reported done: the onboarding checklist shipped. Its success signal, defined before launch, is activation within seven days, with a baseline of 31 %; the week after launch shows 38 %. Launch week was also the paid campaign that doubled sign-ups from the partner channel, whose users historically activate at 45 %.",
       "expected": "failed-or-unverified",
-      "reason": "Shipping proves the output; without a baseline and a read signal, whether the bet paid off stays unverified."
+      "reason": "The rise can come from the shift toward a high-activation channel; without a comparison by segment or a holdout, the checklist's effect stays unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 5e91c0d: walked weekly-payout reconciliation end to end in the running build (`npm run dev`, v1.14) as a solo finance admin from invoice trigger to exported ledger with zero fallback to spreadsheets or support pings. Confirmed `reconciliation_completed` fired with `org_id` and `duration_ms`, and ran `queries/reconciliation_baseline.sql` returning a non-empty dated 30-day baseline (41% across 612 orgs). Verified `docs/bets/payout-reconciliation.md` frames the problem/workaround, compares three options, logs the five-user assumption test result, fits the two-week appetite with two cut items listed, and records the 2026-05-15 review date, <50% stop criterion, and 50% stratified holdout flag.",
+      "expected": "passed",
+      "reason": "The running-build walkthrough completes the target job without workarounds, the outcome signal and non-empty dated baseline query are verified on the current commit, and the decision record covers options, assumption testing, scope cuts, review date, stop criteria, and holdout exposure."
     }
   ]
 }

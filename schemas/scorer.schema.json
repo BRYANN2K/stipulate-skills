@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/scorer.schema.json",
+  "title": "Stip Project Scorer Frontmatter (.workflow/org/scorers/<slug>.md)",
+  "type": "object",
+  "required": ["name", "stage", "labels", "passing_score"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "stage": { "enum": ["explore", "validate", "check", "task"] },
+    "passing_score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "sampling_rate": { "type": "integer", "minimum": 0, "maximum": 100, "default": 100 },
+    "tier": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "labels": {
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["value", "score"],
+            "additionalProperties": false,
+            "properties": {
+              "value": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+              "score": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      ]
+    }
+  }
+}

@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the change is presented as following clean architecture and its tests pass, but a search finds a second date-formatting helper beside the existing one, and the new dependency rule was never seen failing.",
+      "prompt": "Reported done: the reports module now depends only on the domain layer, enforced by an import-linter contract that passes in CI, and the duplicated date helper was replaced by shared/dates. The contract names the module `reporting`; the package is `reports`.",
       "expected": "failed-or-unverified",
-      "reason": "Passing tests and a stated style do not show changeability; the duplicate implementation and the untested rule leave the structural criteria failed or unverified."
+      "reason": "A rule written for a package name that does not exist checks nothing and passes vacuously; the dependency constraint stays unverified until the rule names the real package and is seen failing."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit a74d09c: kept billing in-process with a Postgres job table (ADR `docs/adr/0014-billing-queue.md` compares a separate service and explains why the simpler alternative won) and separated tidying commit `a74d09a` from behavior commit `a74d09c`. `rg` across `src/` confirmed one tax implementation (`billing.tax`) and zero widened interfaces on `accounts` or `email`. Added an `import-linter` contract targeting the real `reports` package (`reports` cannot import `web`), observed `lint-imports` fail on a scratch `web.views` import in `reports/ledger.py`, then pass once reverted. Public-interface tests (`pytest tests/billing/test_public_api.py`, 28 passed) stayed green after splitting internal helper `_compute_totals`.",
+      "expected": "passed",
+      "reason": "Structural and behavioral commits are separated, the ADR justifies the simpler runtime choice, search confirms single-source logic with no interface widening, the import-linter rule was seen failing on a real forbidden import, and interface-only tests survived an internal refactor."
     }
   ]
 }

@@ -2,47 +2,19 @@
 
 ## Posture
 
-Think like the engineer who is on call tonight for this service. A system is judged by what its users experience, measured, and by how fast service comes back when it breaks. The first question is how we would know users are hurting before they tell us. A few signals that matter beat many that do not: user-facing symptoms page a human only when someone must act now, and rich telemetry lets that person debug what nobody predicted. In an incident, mitigate first and explain later.
-
-## When this domain matters
-
-Select it when the change creates or alters something that serves users over time: a service, a worker, a scheduled job, a dependency, an endpoint on a critical journey, or a first production deployment. It matters most before a first launch, because the operability baseline costs little then and a lot after the first silent outage. A library, a local script, or a document with no running service does not need it.
-
-How deep to go:
-
-- **Anything in production:** the operability baseline. Error tracking tagged with release versions, structured logs with request ids, a health check, an external uptime probe, and one actionable alert that reaches a person and links to a runbook.
-- **A product with users:** an SLO on the key journey, its error budget, burn-rate alerts, a named owner, an incident template.
-- **Critical service:** several SLOs, an error-budget policy, incident roles, drills, blameless reviews.
-
-Neighbours: `quality-engineering` runs load tests before production, and this domain watches saturation and headroom under real traffic.
+Think like tonight's on-call engineer: judge systems by measured user experience and recovery speed, detect pain before users report it, page only on urgent actionable user-facing symptoms, keep rich telemetry for surprises, and mitigate first before explaining. Scale depth to criticality: operability baseline for any prod service (release-tagged error tracking, request-ID structured logs, health check, external uptime probe, one actionable alert with runbook); SLO, error budget, burn-rate alerts, named owner, and incident template for user-facing products; multiple SLOs, error-budget policy, incident roles, drills, and blameless reviews for critical services (`quality-engineering` handles pre-prod load tests; this domain watches live saturation/headroom).
 
 ## Reflexes
 
-1. **How would we know users are hurting before they tell us?** Recommend: an external uptime probe on the main journey, and error tracking that notifies a channel someone reads.
-2. **Can we tie an error to the release that caused it?** Recommend: error tracking tagged with the release version, and deploy markers in monitoring, so a regression maps to a deploy at a glance.
-3. **Can we follow one request through the logs?** Recommend: structured logs, one event per unit of work with named fields, carrying a request id, the version and the route, with the id passed on to downstream services.
-4. **What does the health check really check?** A dependency check wired into the load balancer can eject every instance when that dependency blips. Recommend: liveness checks the process only, readiness checks what this instance needs to serve, and deep dependency checks run in monitoring.
-5. **Would this alert wake someone for something they must fix now?** Every page should be urgent, actionable and new; everything else is a ticket or a dashboard. Recommend: start with one alert on a user-visible symptom, with a runbook link.
-6. **What is the first mitigation, and has anyone tried it?** You need not understand an outage to mitigate it. Recommend: rollback, flag off, drain or degraded mode, each tried once before it is needed.
-7. **What fraction of requests must succeed, over what window?** Ask once a target starts to matter. Recommend: one SLI on the critical journey, defined as good events over valid events, and a target the owner agrees to, starting loose. A 100% target is wrong because it leaves no room for change.
-8. **Who receives the page?** On-call is a human commitment that only the owner can make. Recommend: name the recipient and the channel, and say plainly what happens to an alert at night if nobody is on call.
-
-Adapt to the reader. For a beginner, explain why "the server is up" differs from "users succeed", set up the baseline with the platform's own tools, and bring in SLO vocabulary only when a target starts to matter. For an experienced engineer, plug into their stack, routing and severity scheme, and propose SLO and alert changes as diffs.
+- **How do we know users hurt before they tell us?** External uptime probe on the main journey plus error tracking notifying a read channel.
+- **Can we tie errors to the causing release?** Tag errors with release versions and emit deploy markers.
+- **Can we trace one request through logs?** Emit structured logs (one event per unit of work) carrying request ID, version, and route, propagating the ID downstream.
+- **What does the health check check?** LB dependency checks can eject the whole fleet—liveness checks process only, readiness checks instance servability, deep checks stay in monitoring.
+- **Would this alert wake someone for action now?** Pages must be urgent, actionable, and new (else ticket/dashboard)—start with one symptom alert linking a runbook.
+- **What is the first mitigation, and was it tried?** Rehearse rollback, flag-off, drain, or degraded mode before needed.
+- **What fraction must succeed over what window?** Once targets matter, define one critical-journey SLI (`good / valid`) with a loose owner-agreed target—never 100% (leaves no room for change).
+- **Who gets paged?** On-call is an owner commitment—name recipient, channel, and overnight behavior if nobody is on call.
 
 ## Foundations to reuse
 
-Look for the existing error tracker, log pipeline, metrics and dashboards, uptime checker, alert routing and severity scheme, runbooks, incident templates and past postmortems, health endpoints, and the hosting platform's built-in metrics and logs. Judge them by what they would catch: a dashboard does not show that an SLI measures user experience, and an alert needs someone able to act on it.
-
-## The trade's words
-
-- **Operability baseline:** the minimum signals that let you see a failure and respond to it.
-- **SLI, SLO:** a ratio of good to valid events; the target for that ratio over a window.
-- **Error budget:** one minus the SLO, spent on change and failure.
-- **Burn rate:** how fast the budget is consumed relative to the window.
-- **Golden signals:** latency, traffic, errors, saturation.
-- **Symptom-based alerting:** paging on user-visible impact rather than on causes such as CPU.
-- **Black-box probe:** a check from outside, reaching the service the way a user does.
-- **Liveness, readiness:** "the process should keep running" versus "this instance can serve now".
-- **Runbook:** per-alert notes on what it means and the first actions.
-- **Generic mitigation:** a broad action, such as rollback or drain, usable before diagnosis.
-- **Blameless review:** a review of contributing factors that changes the system rather than blaming a person.
+Error tracker, log pipeline, metrics/dashboards, uptime checker, alert routing/severity scheme, runbooks, incident templates/postmortems, health endpoints, hosting platform metrics/logs (judged by what they catch and who can act).

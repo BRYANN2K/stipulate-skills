@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "debugging-diagnosis",
-  "description": "Fix a defect at its cause: reproduce it with a fast failing signal, find the cause by experiment, and keep a regression test that would have caught it.",
+  "description": "Fix root causes: fast failing reproducer, hypothesis-driven diagnosis, permanent regression test.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

@@ -2,36 +2,34 @@
 
 ## Review lens
 
-Look at the consumers before the component. Does every existing consumer still build, pass its tests and look as it did? Then the contract: does the component render every documented state, and does its name say what it is for? Acceptable work adds a part that works. Good work reuses before adding, leaves no duplicate decision behind, and ships the change with its migration.
+Check consumers first: do existing consumers still build, pass tests, and match visual baselines? Then check the contract—purpose-led naming, every state rendered, no duplicate decisions. Acceptable work adds a working part; good work reuses first, avoids duplicates, and ships migrations.
 
 ## Observations that count as evidence
 
-- An inventory record: the search performed, similar components found, the decision and its blast radius.
-- Stories or renders of every state and variant in isolation, and renders in at least two real consumer contexts with realistic content.
-- Consumer builds, tests and visual-regression diffs from before and after the change.
-- A keyboard pass and an accessibility-tree snapshot of the component in context.
-- A token diff showing that no new global token duplicates an existing decision.
-- Deprecation warnings observed at use, and a codemod run on a representative consumer.
+- Inventory record: search run, similar components, decision, blast radius.
+- Isolated stories/renders of every state/variant plus ≥2 real consumer contexts with realistic content.
+- Before/after consumer builds, tests, visual-regression diffs.
+- Keyboard pass and accessibility-tree snapshot in context.
+- Token diff: zero new global tokens duplicating existing decisions.
+- Deprecation warnings observed at call sites; codemod run on representative consumer.
 
-A component passing in isolation while a consumer breaks, documentation describing accessibility nobody verified, and a token file no consumer reads show work done, not a working system.
+Not evidence: isolated pass while consumers break, unverified a11y docs, unconsumed token files.
 
-## The failure path to exercise
+## Failure path to exercise
 
-Design systems break at the consumer. Change the API or a token, then build and render the real consumers, including the oldest one and the one with the most overrides. The classic finding: the isolated component passes its tests, but an existing consumer breaks on the new API.
+Alter the API or token, then build and render real consumers—including the oldest consumer and most-overridden one—catching isolated passes that break live consumers.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- The inventory records where similar components exist, and justifies reuse, extension, local creation, fork or promotion with usage evidence and blast radius.
-- The component renders every documented state and variant in isolation, and in at least two real consumer contexts with realistic content.
-- Every existing consumer still builds and passes its tests and visual baselines, or the change ships as breaking with a migration path.
-- Names describe purpose and follow the system's taxonomy, and no new global token duplicates an existing decision.
-- Accessibility behaviour (role, name, keyboard, focus, states) is verified in context.
-- Documentation states when to use the component, how it works and its accessibility behaviour, with a real-content example, and names its owner, version and where to report issues.
-- Deprecated APIs warn at use and name their replacement, and the changelog records the change.
-- A fresh agent session given only the docs and tokens builds a sample screen from the system's components, with no raw values.
+- Inventory records similar components and justifies reuse, extension, local creation, fork, or promotion with usage and blast radius.
+- Component renders every state/variant in isolation and ≥2 real consumer contexts with realistic content.
+- Existing consumers build and pass tests/visual baselines, or breaking changes ship with migration.
+- Purpose-led taxonomy names; zero duplicate global tokens.
+- Accessibility (role, name, keyboard, focus, states) verified in context.
+- Docs state when to use, how it works, a11y, real-content example, owner, version, issue route.
+- Deprecated APIs warn naming replacements; changelog records change.
+- Fresh agent session given only docs and tokens builds a sample screen using system components with zero raw values.
 
 ## Limits
 
-An agent can search, build, render and diff the consumers it can reach. Consumers in other repositories or teams stay `unverified` unless their builds can run, and adoption over time needs a later observation rather than a check at merge. Whether designers and engineers find the system useful is a question for its users; when the contract makes it a criterion, it stays `unverified` until they are asked.
+Unreachable external repos/teams, post-merge adoption, and designer/engineer usefulness stay `unverified` until builds run or users are surveyed.

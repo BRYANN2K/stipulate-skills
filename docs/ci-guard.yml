@@ -1,0 +1,31 @@
+# Copy to .github/workflows/stip-guard.yml to enforce Stip governance and doc hygiene in CI.
+# Runs offline in < 1 second using Python stdlib only (0 LLM tokens, 0 third-party dependencies).
+name: Stip Guard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  stip-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Audit Stip repository health & token budget
+        run: |
+          python3 scripts/workflow.py --root "$PWD" doctor
+
+      - name: Validate .workflow/org/ if present
+        run: |
+          if [ -f .workflow/org/org.yaml ]; then
+            python3 scripts/workflow.py --root "$PWD" org check
+          fi
+
+      - name: Check docs standard & zero doc drift
+        run: |
+          python3 scripts/scan_project.py --root "$PWD" --check-docs --strict

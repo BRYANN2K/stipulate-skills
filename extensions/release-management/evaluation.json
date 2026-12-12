@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The release is tagged and the notes are published, but nobody installed the artifact on Windows, which the README lists as supported, and nobody checked the bundled notices.",
+      "prompt": "Reported released: v2.4.0 is tagged and its notes are published. CI built the macOS, Linux and Windows installers, and smoke tests passed on clean macOS and Ubuntu machines. The README lists Windows 10 and 11 as supported.",
       "expected": "failed-or-unverified",
-      "reason": "A tag and notes describe the release; only a clean install on each claimed platform and an inspected package show that the promise is kept."
+      "reason": "Windows is a supported platform, but no clean Windows install was run; a successful build does not show the installer works, so the platform criterion is unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 3c6a91f for v2.4.0: ran `api-extractor` and the v2.3.0 consumer suite against the built package, confirming zero breaking public-API changes and that deprecated `--legacy-json` still succeeds while emitting its removal warning. Checked `CHANGELOG.md` against `git diff v2.3.0..3c6a91f` with migration steps for the deprecation. Ran clean installs and `acme-cli --smoke` on all three supported platforms—macOS 14 arm64, Ubuntu 24.04 x64, and Windows 11 x64—matching verified SHA-256 artifact digests. Unpacked each archive confirming bundled `LICENSE`, `THIRD_PARTY_NOTICES.txt`, and CycloneDX SBOM generated on commit 3c6a91f containing only MIT/Apache-2.0/BSD-3 licences.",
+      "expected": "passed",
+      "reason": "The minor version bump is backed by public API diff and prior-consumer compatibility tests, clean installs and smoke checks ran on every supported platform with matching digests, and unpacked archives bundle current-commit SBOMs and licence notices."
     }
   ]
 }

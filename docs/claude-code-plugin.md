@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-CLAUDE-CODE-PLUGIN
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Claude Code mod
 
 The `stipulate` mod runs the Stip lifecycle natively in Claude Code. It adds tools for the coordinator, worker agent types per role, ownership and approval guards, a band above the prompt, a `/stip` pane, worker settings, a status line entry and toasts. Lifecycle and registry changes still go through the bundled engine (`packages/claude-code/assets/workflow.py`, a copy of `scripts/workflow.py`).

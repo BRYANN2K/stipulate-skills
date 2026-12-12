@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-EXTENSIONS
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Domain extensions — interface v1 and local catalog
 
 The repository ships 32 domain packages, bundled as resources inside `stip-bootstrap`. The seven core skills remain the only Codex/Orca skill discovery entries; extensions are neither 32 additional skills nor executable plugins. The complete installation includes the catalog; normal `$stip-bootstrap` setup makes every package available in the project without selecting it for a change.

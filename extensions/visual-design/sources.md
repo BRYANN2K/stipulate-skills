@@ -25,3 +25,18 @@ Accessed 2026-12-06. Primary sources unless marked secondary.
 ## Credit
 
 The direction method (observation, principle, adaptation; licence checked apart from originality; the product-name swap; judging choices in context rather than by global bans) adapts Stip's former design catalog, `design-direction` and `anti-slop-review`, removed on 2026-09-07 (last state at commit `f8cb630`).
+
+## The trade's words
+
+- **Visual hierarchy**: the order in which the eye takes in elements.
+- **Squint (blur) test**: blurring the screen to see what dominates.
+- **Value contrast**: difference in lightness, the main driver of emphasis.
+- **Proximity, common region**: grouping by space or by a shared container.
+- **Type scale, measure, leading**: size steps, line length, line spacing.
+- **Spacing scale, rhythm**: a fixed set of distances, repeated.
+- **Semantic colour roles**: colours named by purpose, such as danger, surface or accent.
+- **Art direction**: a point of view that ties form to the subject.
+- **Style tile**: a rendered direction artefact between a moodboard and a full comp.
+- **Swap test**: would the design still fit a competitor's product unchanged?
+- **Productive and expressive motion**: quick, quiet movement for routine tasks; more pronounced movement for significant moments.
+- **Choreography**: the order and offset in which related elements move.

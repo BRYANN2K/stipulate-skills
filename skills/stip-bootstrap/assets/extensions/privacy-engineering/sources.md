@@ -38,3 +38,18 @@ Practitioner synthesis from research consulted on 2026-12-06. The method is our 
 - [FTC action against GoodRx](https://www.ftc.gov/news-events/news/press-releases/2023/02/ftc-enforcement-action-bar-goodrx-sharing-consumers-sensitive-health-info-advertising), FTC, 2023; health data shared with advertisers.
 - [Facebook stored passwords in plain text](https://krebsonsecurity.com/2019/03/facebook-stored-hundreds-of-millions-of-user-passwords-in-plain-text-for-years/), Brian Krebs, 2019; secrets in logs and broad internal access.
 - [Tea's official statement](https://simonwillison.net/2025/Jul/26/official-statement-from-tea/), via Simon Willison, and [TechCrunch's report](https://techcrunch.com/2025/07/26/dating-safety-app-tea-breached-exposing-72000-user-images), 2025; a legacy bucket, retained identity photos, location metadata.
+
+## The trade's words
+
+- **Data minimization**: process only what each purpose needs.
+- **Purpose limitation**: no reuse in ways incompatible with the stated purpose.
+- **Storage limitation**: keep identifiable data only as long as the purpose requires.
+- **Privacy by default**: the out-of-the-box setting is the most protective one that still works.
+- **Contextual integrity**: a flow is appropriate when it matches the norms of its context.
+- **Quasi-identifier**: an attribute harmless alone that identifies a person in combination.
+- **Motivated intruder test**: could a determined, resourced person re-identify this data?
+- **Pseudonymization**: identifiers replaced while re-linking stays possible, so the data remains personal.
+- **Data map**: the inventory of personal data, purposes, recipients, locations and retention.
+- **Processor**: a third party that processes personal data on your behalf.
+- **DPIA**: data protection impact assessment for likely high-risk processing.
+- **LINDDUN**: privacy threat categories used to elicit threats across a data flow.

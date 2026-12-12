@@ -2,32 +2,29 @@
 
 ## Review lens
 
-The researcher reads each finding and asks three things: who (which segment, how many), what was observed, and how far it generalises. Interpretation sits visibly apart from observation. Acceptable work answers the research questions. Good work names the decisions that changed, states its limits, and labels where each finding came from.
+Check every finding for three things: who (segment and count), what was observed, and how far it generalizes—keeping interpretation visibly apart from observation. Good work answers the research questions, names changed decisions, states limits, and labels every finding's provenance.
 
 ## Observations that count as evidence
 
-- A synthesis of existing feedback that names its source, date range, counts per theme, segments and known sampling bias, traceable to the export it came from.
-- Notes from sessions with real participants, with the screener criteria, the number of people per group and representative quotes.
-- Task attempts on the prototype or product: completion, errors, and where people got stuck.
-- A record of which decisions or contract items changed because of the findings.
+- Synthesis of existing feedback naming source, date range, counts per theme, segments, and sampling bias, traceable to its export.
+- Real-participant session notes with screener criteria, group counts, and representative quotes.
+- Task attempts on prototype or product recording completion, errors, and stuck points.
+- Record of decisions or contract items changed because of findings.
+- **Hypotheses only (not user evidence)**: ready guides, synthetic persona answers, heuristic reviews, desk research, or stated preference ("they liked it") standing in for task usability.
 
-An interview guide ready for use, the answers of a synthetic persona, a heuristic review and desk research each produce hypotheses, labelled as such. A stated preference ("they liked it") does not show that people can use the design.
+## Failure path to exercise
 
-## The failure path to exercise
-
-Research usually fails through its sample: every participant is convenient, from one segment, or already a fan, and the finding is applied to everyone. Compare the participants or the ticket sample with the target users named in the proposal, and list the groups that are missing. The second failure is privacy: search the delivered synthesis for names, emails, company names and unique details that could identify a participant.
+Research fails via sampling bias (convenient, single-segment, or fan participants generalized to everyone) or privacy leaks. Compare participants or ticket samples against target users in the proposal to list missing groups; scan delivered artifacts for names, emails, companies, or unique identifying details.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- Each priority research question links to a decision, with retrievable notes showing whether it was answered, partly answered or left open.
-- The synthesis of existing feedback states its sources, date range, counts per theme and known biases.
-- Usability conclusions rest on observed task attempts by participants matching <target group>, not on stated preference.
-- The report states who took part, the inclusion criteria, access needs and the limits on generalisation.
-- Findings from desk research, expert review or simulation are labelled as hypotheses.
-- Stored data matches the stated consent, and shared artifacts are de-identified.
+- Each priority research question links to a decision, with retrievable notes showing answered, partly answered, or open.
+- Existing-feedback synthesis states sources, date range, theme counts, and known biases.
+- Usability conclusions rest on observed task attempts by `<target group>`, not stated preference.
+- Report states participants, inclusion criteria, access needs, and generalization limits.
+- Desk research, expert review, and simulation outputs are labeled as hypotheses.
+- Stored data matches consent, and shared artifacts are de-identified.
 
 ## Limits
 
-An agent alone cannot recruit or interview real people. Any criterion about what real users do, need or understand stays `unverified` until sessions with real participants have taken place, with that reason stated. A synthetic persona's answers cannot move such a criterion to passed. Whether consent was properly obtained is for the owner to confirm.
+Agents cannot recruit or interview real people—criteria on what real users do, need, or understand stay `unverified` until real sessions run, and synthetic personas cannot pass them. Confirming valid consent rests with the owner.

@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The binary compiles and the development build saves correctly, but nobody installed the signed package or killed the process mid-save, and a forced quit leaves an unrecoverable draft.",
+      "prompt": "Reported done: autosave writes the draft every 30 seconds to a temporary file, then renames it over the draft, so a crash never leaves a half-written file; a test kills the process mid-write and the previous draft opens. The test ran on the signed macOS build; the Windows build ships the same code.",
       "expected": "failed-or-unverified",
-      "reason": "The observed loss contradicts the expected outcome, and a development run does not exercise the shipped artifact, so the criterion is failed or unverified."
+      "reason": "Renaming over an existing file behaves differently on Windows, where replacing an existing or open file can fail; the shipped Windows artifact was never exercised, so the crash-safety criterion is unverified there."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 0d5c88e: tested signed, installed v3.4.0 artifacts on both macOS 15.2 (sha256 9f3a...1c, spctl --assess, xcrun stapler validate, codesign --entitlements matching declared list) and Windows 11 24H2 (sha256 4b2e...8a, signtool verify /pa). Mid-save SIGKILL/TerminateProcess on a 120 MB document left the prior file intact on both OSes and relaunch offered unsaved-draft recovery; a 9s PDF export kept UI responsive with progress and cancel, and unapproved renderer IPC calls failed with IPC_FORBIDDEN. Upgrading from v3.3.2 preserved settings and reopened a sandboxed file across quit/relaunch via security-scoped bookmark, tampered updater packages were rejected on signature mismatch, and second-instance file opens routed to the running window.",
+      "expected": "passed",
+      "reason": "Both signed, installed macOS and Windows artifacts from the current commit passed crash-safe save and recovery tests, long-op responsiveness, IPC denial, entitlement and signature checks, prior-version upgrade, sandboxed reopen, and tampered-update rejection."
     }
   ]
 }

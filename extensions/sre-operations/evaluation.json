@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The dashboard shows error rates, but when the database was stopped in staging no alert fired and nobody was notified.",
+      "prompt": "Reported done: an alert fires when the 5xx rate stays above 2 % for five minutes. It was tested in staging by stopping the database: the alert fired after six minutes and posted to the on-call channel. The production alert rule posts to #alerts-staging.",
       "expected": "failed-or-unverified",
-      "reason": "A dashboard is not detection; the injected failure shows that the alert path is missing or broken."
+      "reason": "The production alert goes to the staging channel, so a real failure notifies nobody on call; the notification criterion fails in production."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit c93f41b (release `v1.8.2` on production): triggered a canary error and confirmed Sentry recorded it tagged `release=v1.8.2`, then queried structured logs by `req_id=smoke-94f2` across `api` and `worker` showing status and latency fields. Faulted the DB connection pool in a controlled drill confirming `/readyz` returned 503 while `/healthz` stayed 200, and verified Checkly external probes poll `https://api.example.com/readyz` every 60 s. Exercised the end-to-end failure chain during the maintenance window: `payments_5xx_high` paged production PagerDuty schedule `payments-primary` (`@m.chen`) in 3m 20s, runbook `RB-04` flipped the fallback kill switch mitigating in 1m 45s, and external probes confirmed green recovery.",
+      "expected": "passed",
+      "reason": "The full operational chain was exercised on the deployed release: release-tagged error tracking, cross-service request-ID logs, dependency-fault readiness separation, external probes, and an end-to-end alert-to-runbook-to-kill-switch drill reaching the real production on-call rotation."
     }
   ]
 }

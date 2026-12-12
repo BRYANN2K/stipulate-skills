@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "legacy-v1",
+  "target": "legacy-v1",
+  "extensions": [],
+  "target_before": null,
+  "created_at": "2026-12-11T20:17:17.318062+00:00",
+  "phase": "approved",
+  "updated_at": "2026-12-11T20:17:17.418519+00:00",
+  "approval": {
+    "contract_digest": "bc3f8196b65a9cdb497113c2f5cf0a61a456d4c52163c12949f9593f5171cc12",
+    "by": "user",
+    "recorded_at": "2026-12-11T20:17:17.418253+00:00"
+  }
+}

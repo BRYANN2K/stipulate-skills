@@ -1,3 +1,11 @@
+---
+doc_type: guide
+id: DOC-WRITING-FOR-AGENTS
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Writing for agents
 
 This guide is for anyone who writes Stip text that a model reads: the seven `stip-*` skills and the domain extensions. It adapts Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT) to Stip.

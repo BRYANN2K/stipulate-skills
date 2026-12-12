@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the crash no longer appears after wrapping the call in a try/except that logs and continues; a new test was written after the fix and has never been seen failing.",
+      "prompt": "Reported fixed: the crash came from a null customer on guest orders. The fix adds a guard, and a regression test with a guest order was written first and seen failing with the same NullPointerException. The reported stack trace runs through the nightly invoice job; the test drives the checkout page.",
       "expected": "failed-or-unverified",
-      "reason": "Swallowing the exception hides the symptom without explaining or fixing the cause, and a test never seen red does not show it reaches the bug."
+      "reason": "The test reproduces the same exception on another path, not the reported one in the invoice job; the cause of the reported crash is not shown, so the criterion is unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit e19c53a: confirmed the nightly invoice-job NullPointerException came from InvoiceBatchMapper dereferencing order.customer_id on guest orders (defect -> null customer lookup -> batch crash) and fixed the owning mapper. A regression test driving the exact nightly invoice-job path failed red with the reported stack trace pre-fix, passed green post-fix, and reverted to red when unapplying the patch; the unminimized production-sanitized guest batch ran cleanly in staging. All 1,412 existing tests passed with zero weakened assertions, 2 sibling guest-order lookups in export_batch.py were audited and fixed, malformed order payloads still failed closed with InvalidOrderError, and grep found zero leftover debug instrumentation.",
+      "expected": "passed",
+      "reason": "The fix targeted the owning module on the exact reported code path, backed by red-green-revert regression proof, unminimized repro verification, full-suite pass with intact assertions, sibling audit, fail-closed neighbor testing, and instrumentation cleanup."
     }
   ]
 }

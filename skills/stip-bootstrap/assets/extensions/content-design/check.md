@@ -2,38 +2,36 @@
 
 ## Review lens
 
-Read the rendered flow as the person would, meeting each text at its moment, then read it aloud. Acceptable copy is correct and consistent. Good copy is the shortest text that lets the person act, uses their words, survives translation and long strings, and tells them what to do when something fails.
+Read rendered flow in context, then aloud. Acceptable copy is accurate and consistent; good copy is the shortest text letting people act in their words, surviving long/translated strings, and guiding recovery.
 
 ## Observations that count as evidence
 
-- Content review records, labelled as agent content review with version and date: the read-aloud pass, the error-to-label audit, the glossary diff.
-- Renders of every state's text in place, with the longest real strings and expected translation growth, at the narrowest width, and in the terminal where relevant.
-- A pseudo-locale or expanded-string render showing no truncation and no hard-coded text.
-- A check that every user-facing string comes from the catalog and that no message is assembled from fragments.
-- Traceability from each claim or instruction to the code or a source.
-- A tutorial or how-to guide followed step by step on a fresh setup.
-- Reader tests (highlighter, cloze, paraphrase, task observation) when the contract calls for them, with participants and date.
+- Dated, versioned agent review: read-aloud, error-to-label audit, glossary diff.
+- In-place state renders with longest real strings and translation growth at narrowest width (and terminal).
+- Pseudo-locale/expanded render: zero truncation or hard-coded text.
+- Automated catalog-coverage check with zero fragment concatenation.
+- Claims/instructions traced to code or cited source.
+- Fresh-setup step-by-step run of tutorials/how-to guides.
+- Dated participant tests (highlighter, cloze, paraphrase, task observation) when contracted.
 
-Compliance with a style guide on its own, strings in a file nobody rendered, and the writer's confidence that it reads clearly show effort, not comprehension.
+Not evidence: style compliance alone, unrendered string files, writer confidence.
 
-## The failure path to exercise
+## Failure path to exercise
 
-Content breaks where the person is stuck. Trigger each error and read whether it names the problem and the fix in the field's words; render each empty state; swap in the longest strings or a pseudo-locale; follow the how-to guide on a clean machine. The classic finding: the text follows the style guide, but readers still cannot tell how to correct their error.
+Trigger every error checking field-matched problem + fix, render empty states, inject longest strings/pseudo-locale, and run how-to steps on a clean machine—catching style-compliant copy that leaves readers stuck.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- At each step of the main task, visible text names the action and its object, and buttons describe their outcome with a verb.
-- Every error names the problem and the fix in the words of its field label, appears next to the field, keeps the person's input, and matches word for word in any error summary.
-- Each concept has one term across interface, errors, docs and notifications, and the glossary records it.
-- Rendered with the longest real strings and expected translation growth, text keeps its meaning without truncation or overflow at the narrowest supported width.
-- Messages are whole sentences with named placeholders, counts use plural-aware formatting, and no user-facing text is concatenated from fragments.
-- Empty states say why they are empty and offer the next action.
-- Every claim, number and instruction is traceable to the implementation or a cited source.
-- Each documentation page serves one Diátaxis type, and each tutorial or how-to guide runs to completion on a fresh setup.
-- Every delivered string has a source of truth, an owner and a review trigger.
+- Main-task steps name action + object; buttons use verb + outcome.
+- Errors state problem + fix in field-label words beside field, preserve input, match error summaries verbatim.
+- One glossary term per concept across UI, errors, docs, notifications.
+- Longest strings and translation expansion render without truncation/overflow at narrowest width.
+- Whole sentences, named placeholders, plural-aware counts, no fragment concatenation.
+- Empty states explain why and offer next action.
+- Claims, numbers, instructions trace to code or source.
+- One Diátaxis type per doc page; tutorials/how-tos complete on fresh setup.
+- Every string has source of truth, owner, review trigger.
 
 ## Limits
 
-An agent can write, read aloud, audit terms, render long strings and follow its own instructions. It cannot know whether real readers understand: comprehension in the target audience needs participants, and translation quality needs native speakers. Such criteria stay `unverified` with that reason until the test runs. A recorded misunderstanding is a failure observation, not a pass.
+Agents cannot prove comprehension or native translation quality; keep those `unverified` until real readers test them. Any misunderstanding is a failure observation.

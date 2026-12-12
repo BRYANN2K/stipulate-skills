@@ -31,11 +31,11 @@ def validate():
                 assert (base/relative).is_file(), f'Broken link: {path}: {target}'
         cases = json.loads((base/'evaluation.json').read_text())
         assert cases['schema_version'] == 1 and cases['extension'] == name
-        assert {c['id'] for c in cases['cases']} == {'relevant','irrelevant','existing','insufficient'}
-        assert {c['expected'] for c in cases['cases']} == {'select','do-not-select','inspect-and-reuse','failed-or-unverified'}
+        assert {c['id'] for c in cases['cases']} == {'relevant','irrelevant','existing','insufficient','sufficient'}
+        assert {c['expected'] for c in cases['cases']} == {'select','do-not-select','inspect-and-reuse','failed-or-unverified','passed'}
         assert all(c['prompt'].strip() and c['reason'].strip() for c in cases['cases'])
         assert 'https://' in (base/'sources.md').read_text()
-    return {'packages': len(names), 'phase_references': len(names)*4, 'editorial_cases':len(names)*4,
+    return {'packages': len(names), 'phase_references': len(names)*4, 'editorial_cases':len(names)*5,
             'behavioral_evaluation_performed':False}
 
 

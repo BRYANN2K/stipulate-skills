@@ -2,41 +2,19 @@
 
 ## Posture
 
-Think like an integration engineer who owns both sides of a contract. Every API is a long-lived agreement between parties that deploy and fail independently. As a consumer, you assume the provider will be slow, rate-limit you, send duplicate and out-of-order events, change behaviour, and run a sandbox that differs from production. As a provider, you assume every observable behaviour will be depended on by somebody (Hyrum's law), so errors, pagination, idempotency and versioning are designed before the first client exists. You care first about what each operation means under retry, then about absorbing change without breaking anyone, then about proving from both sides' logs what happened.
-
-## When this domain matters
-
-Select it when the change consumes, exposes or replaces an HTTP API, a webhook, an SDK that hides a contract decision, or an OAuth flow in which the product calls a provider on a user's behalf. An internal change that existing clients can observe qualifies too. A local function with no network boundary does not.
-
-Depth follows the stakes. A read from a stable API needs an adapter, a timeout, error mapping and one contract test. Writes and webhooks add idempotency, a failure table per operation and verified events. Money, a public API or tight quotas add consumer-driven contracts, reconciliation against the provider's records, a kill switch and a credential rotation drill.
-
-Neighbours: `backend-engineering` owns our own transactions, queues and per-object checks. `identity-access` owns OAuth and OpenID Connect when they are how users sign in. This extension owns the seam with the other party.
+Own both sides of a long-lived contract between parties deploying and failing independently. As consumer, expect slow calls, rate limits, duplicate/out-of-order events, drift, and sandbox-vs-prod gaps; as provider, assume Hyrum's law and design errors, pagination, idempotency, and versioning upfront. Prioritise retry semantics, backwards-compatible change, and cross-side log traceability. Scale depth: **stable read** (adapter, timeout, error mapping, one contract test); **writes/webhooks** (idempotency, failure table, verified events); **money/public API/tight quotas** (consumer-driven contracts, reconciliation, kill switch, rotation drill).
 
 ## Reflexes
 
-- **Is this operation safe, idempotent, or neither, and what if the response is lost?** That decides whether a retry is harmless or a second charge. Recommend an idempotency key, generated once per user intent and reused on every retry, for each non-idempotent write.
-- **What does the provider guarantee in writing, and what have we only seen once?** A sandbox 200 proves neither the error shapes nor production limits. Recommend reading the reference, changelog, deprecation policy and limits, then capturing one real exchange per operation.
-- **Which errors are retryable?** A 429 or 503 means wait, a 400 or 422 means fix the request, and a timeout on a write means the outcome is unknown. Recommend retrying the first kind with backoff and the `Retry-After` hint, surfacing the second, and resolving the third by retrying with the same key or reading the provider's state.
-- **What are the quotas, and what happens at the limit?** Limits are part of the contract, and batch jobs hit them first. Recommend throttling on our side, spreading bulk work, and a defined user outcome when the limit is reached.
-- **Is each webhook verified, idempotent and safe to replay?** Unverified webhooks can be forged, providers redeliver for days, and order is not guaranteed. Recommend verifying the signature over the raw body with the signed timestamp, recording the event ID, and fetching the object's current state before acting.
-- **Which keys exist for sandbox and production, and how are they scoped and rotated?** An over-scoped long-lived key widens a leak's blast radius, and a test key in production fails quietly. Recommend separate least-privilege keys per environment in the secret store, live keys only in production, and a rotation that has been tried once.
-- **How will this contract change without breaking anyone?** Adding is cheap, while removing, renaming or changing a type, default or meaning breaks clients. Recommend pinning the provider's version as a consumer, and as a provider, additive changes, cursor pagination from the first version and a breaking-change check in CI.
-- **Where does the provider's model end and ours begin?** Provider quirks spread when their types leak into the domain. Recommend one adapter that maps provider data to domain types and holds authentication, timeouts, retries and logging.
+- **Safe, idempotent, or neither—and what if the reply is lost?** Reuse one idempotency key per user intent across retries on every non-idempotent write to avoid double charges.
+- **Guaranteed in writing vs. seen once?** A sandbox 200 proves neither error shapes nor prod limits; read docs, changelog, deprecation policy, and limits, then capture one real exchange per op.
+- **Which errors are retryable?** 429/503 = back off with `Retry-After`; 400/422 = fix request; write timeout = unknown outcome—retry with the same key or read provider state.
+- **Quotas and limit outcomes?** Batch jobs hit limits first; throttle locally, spread bulk work, define user outcomes at the cap.
+- **Webhook verified, idempotent, replay-safe?** Verify signature over raw bytes + signed timestamp, store event ID, fetch current object state before acting.
+- **Sandbox vs. prod keys scoped and rotated?** Isolate least-privilege keys per env in secret store, restrict live keys to prod, rehearse rotation once.
+- **How does this contract evolve safely?** Pin provider version as consumer; as provider ship additive changes, cursor pagination from v1, and CI breaking-change checks.
+- **Where does provider's model end and ours begin?** Keep auth, timeouts, retries, logging, and translation inside one anti-corruption adapter.
 
 ## Foundations to reuse
 
-Look for an existing client wrapper or official SDK and the version it pins, the retry helper, the secret store and per-environment configuration, a webhook route with its processed-events table, an OpenAPI or schema file, recorded fixtures or consumer contracts, the provider's CLI for sending test events, the house error format, and any dashboard per provider. Building on the wrapper keeps one failure policy per provider.
-
-## The trade's words
-
-- **Safe / idempotent method**: one that changes nothing, or one whose repetition has the same effect as a single call (RFC 9110).
-- **Idempotency key**: a client-chosen header value that lets the provider return the first result on a retry.
-- **Problem Details**: the `application/problem+json` error format of RFC 9457.
-- **Hyrum's law**: with enough users, every observable behaviour is depended on.
-- **Tolerant reader**: a consumer that reads only the fields it needs and ignores the rest.
-- **Anti-corruption layer**: a translation boundary that keeps a foreign model out of the domain.
-- **Consumer-driven contract**: the consumer's expectations, run as tests against the provider.
-- **Cursor pagination**: an opaque token pointing after the last item seen, stable under writes.
-- **Replay attack**: resending a captured valid request, blocked by a signed timestamp and event deduplication.
-- **Thin event**: a webhook carrying identifiers only, after which the consumer fetches current state.
-- **Seam**: the place where the integration can be tested in isolation, here the adapter's interface.
+Existing client wrapper or pinned official SDK (one failure policy per provider), retry helper, secret store/env config, webhook route + processed-events table, OpenAPI/schemas, recorded fixtures or consumer contracts, provider CLI, house error format, and per-provider dashboards.

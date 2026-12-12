@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The isolated component passes its tests and stories, but an existing consumer breaks on the new API.",
+      "prompt": "Reported done: Button's `kind` prop was renamed `variant`, and `kind` still works at runtime as a deprecated alias. Stories, visual tests and the type checks of the three apps in the monorepo pass; those apps were updated to `variant` in the same change. `kind` was removed from the published prop types.",
       "expected": "failed-or-unverified",
-      "reason": "Consumers are the measure of a design-system change; a passing component with a broken consumer fails the compatibility criterion."
+      "reason": "Removing `kind` from the published types breaks type checking for every consumer outside the monorepo that still uses it; the three apps pass only because they were edited in the change, so the compatibility criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit f42a67d: inventory scan across 6 packages confirmed extending shared Button (148 call sites) with 0 duplicate global tokens in tokens.json. Added variant while preserving kind in published .d.ts types as a @deprecated alias with runtime dev warnings; unchanged consumers still typecheck, build, and pass Chromatic baselines across 3 apps, and the migration codemod cleanly converted legacy-admin (oldest, most-overridden consumer). Storybook verified all 6 states/variants plus 2 real consumer screens with realistic copy, keyboard and accessibility-tree snapshots passed in context, docs/changelog were updated, and a fresh-session sample screen built using only system components and tokens.",
+      "expected": "passed",
+      "reason": "Inventory, token hygiene, backward-compatible published types and builds for untouched consumers, codemod execution on the oldest consumer, multi-context renders, in-context accessibility checks, and token-only fresh-session consumption were all verified on the current commit."
     }
   ]
 }

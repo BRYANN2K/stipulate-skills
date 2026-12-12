@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The draft screen works in the iOS simulator, but no one killed the process in the background on a physical device, and resuming after suspension loses the draft in progress.",
+      "prompt": "Reported done: the draft is saved when the app moves to the background and restored on launch. It was tested on a physical iPhone and a Pixel by switching apps and back, and by force-quitting from the app switcher. The save is a background disk write started from the backgrounding callback.",
       "expected": "failed-or-unverified",
-      "reason": "The observed loss contradicts the expected outcome, and simulator-only runs do not show device lifecycle behaviour, so the criterion is failed or unverified."
+      "reason": "A write started on backgrounding can be cut off when the system suspends or kills the app; switching back to a live process, or quitting after the write ended, does not exercise that, so draft loss under memory pressure stays unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 2d7b40a on physical iPhone 13 (iOS 17.6, build 2.8.0-412) and Pixel 6a (Android 14, build 2.8.0-412), where drafts commit to SQLite per field edit. Backgrounded mid-draft, killed the process (`adb shell am kill` and memory-pressure termination), and relaunched onto the same screen with input intact. Toggled Airplane Mode mid-save, verified local draft visibility, reconnected, and confirmed server logs recorded one idempotent write with zero duplicates. Denied camera permission confirming manual entry stayed usable with a settings link; Instruments and Android Studio traces showed zero main-thread stalls, oldest supported build 2.4.0 passed staging API checks, and privacy manifests/purpose strings matched collection with staged-rollout crash thresholds.",
+      "expected": "passed",
+      "reason": "All required physical-device observations and hostility paths were executed on the current commit—real process death with durable local writes, mid-save offline cut with deduplicated server sync, permission refusal, profiler traces, backward-compatible client checks, and privacy/rollout verification."
     }
   ]
 }

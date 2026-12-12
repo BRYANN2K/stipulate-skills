@@ -32,3 +32,17 @@ Practitioner sources behind this extension, consulted on 2026-12-06. Google's pa
 - [How Complex Systems Fail](https://how.complexsystems.fail/), Richard I. Cook (1998): several contributing factors, hindsight bias.
 - [Postmortem of database outage of January 31](https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-31/), GitLab (2017): alert emails that bounced.
 - [Order 34-70694, Knight Capital](https://www.sec.gov/litigation/admin/2013/34-70694.pdf), U.S. SEC (2013): warning emails nobody read as alerts.
+
+## The trade's words
+
+- **Operability baseline:** the minimum signals that let you see a failure and respond to it.
+- **SLI, SLO:** a ratio of good to valid events; the target for that ratio over a window.
+- **Error budget:** one minus the SLO, spent on change and failure.
+- **Burn rate:** how fast the budget is consumed relative to the window.
+- **Golden signals:** latency, traffic, errors, saturation.
+- **Symptom-based alerting:** paging on user-visible impact rather than on causes such as CPU.
+- **Black-box probe:** a check from outside, reaching the service the way a user does.
+- **Liveness, readiness:** "the process should keep running" versus "this instance can serve now".
+- **Runbook:** per-alert notes on what it means and the first actions.
+- **Generic mitigation:** a broad action, such as rollback or drain, usable before diagnosis.
+- **Blameless review:** a review of contributing factors that changes the system rather than blaming a person.

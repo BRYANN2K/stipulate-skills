@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-VERIFICATION
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Native OpenCode qualification
 
 This records local qualification on macOS on September 9–10, 2026. It is evidence for the tested build and host version, not a claim that every provider or future OpenCode beta has been exercised.

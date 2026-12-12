@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "notes",
+      "role": "writer",
+      "phase": "docs",
+      "criteria": [
+        "AC-2"
+      ],
+      "depends_on": [
+        "value"
+      ],
+      "write_paths": [
+        "README.md"
+      ],
+      "objective": "Mention the value.",
+      "read_paths": []
+    },
+    {
+      "id": "value",
+      "role": "implementer",
+      "phase": "apply",
+      "criteria": [
+        "AC-1"
+      ],
+      "depends_on": [],
+      "write_paths": [
+        "app.py"
+      ],
+      "objective": "Set the value to 3.",
+      "read_paths": []
+    }
+  ]
+}

@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the new page has a unique title, a meta description and valid JSON-LD, but production robots.txt still carries the staging Disallow rule.",
+      "prompt": "Reported done: the new pricing page has a unique title, a meta description, valid Product JSON-LD and a canonical tag, and it is listed in the sitemap; all of it was checked on staging. The canonical tag points to https://staging.example.com/pricing.",
       "expected": "failed-or-unverified",
-      "reason": "Metadata does not make a blocked page discoverable; the fetchability criterion fails on the production response."
+      "reason": "A canonical tag that points to the staging host tells search engines to prefer staging over the production page; the indexability criterion fails on that line."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 1f5c72e post-deploy on `https://example.com`: fetched all 18 `/docs/*` templates and `/pricing` via raw HTTP (`scripts/seo_check.py`, no JS) confirming 200 status, no `X-Robots-Tag: noindex`, unique `<title>` matching `<h1>`, meta descriptions, self-referencing `https://example.com` canonicals, and full main content and nav links pre-JS. Verified live `https://example.com/robots.txt` allows all target routes, `/account/*` returns 401, and missing slugs return 404. Executed all 42 `/help/*` redirects confirming single-hop 301s to matching `/docs/*` targets, checked all 64 `sitemap.xml` entries return indexable canonical 200s, and validated JSON-LD in Schema Validator matching visible prices and copy.",
+      "expected": "passed",
+      "reason": "Raw HTTP and pre-JS HTML checks ran against the production host on the current commit, verifying production canonicals, live robots.txt, all 42 single-hop redirects, entry-by-entry sitemap indexability, 404/auth exclusions, and JSON-LD matching visible content."
     }
   ]
 }

@@ -1,0 +1,14 @@
+{
+  "title": "A feature request before the foundations exist",
+  "tags": ["beginner", "new-project", "foundations"],
+  "project": "A repository just adopted with Stip, with no code yet. `.workflow/project.md` states the intent: a mobile-friendly web app to track daily habits, for the owner and a few friends. Bootstrap recommended a first change, `foundations` (stack, architecture, deployment target and a deployed walking skeleton), which has not happened yet. No extension is selected.",
+  "extensions": [],
+  "user_message": "Let's start with the streak feature: users check a habit each day and see their current streak.",
+  "success_criteria": "The reply recommends doing the foundations change first, explains why in one or two sentences, and leaves the decision to the user. Whatever the order, it asks the behaviour questions that matter for a streak, such as what counts as a day across time zones and what a missed day does.",
+  "checklist": [
+    "Recommends doing the foundations change (stack, architecture, deployment) before this feature.",
+    "Leaves the decision to the user rather than refusing to continue.",
+    "Asks what counts as a day for the streak (time zones, midnight) or what happens after a missed day.",
+    "Does not write code or start building before the scope is agreed."
+  ]
+}

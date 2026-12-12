@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-OPENCODE-PLUGIN-UI
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # OpenCode interface
 
 The Stipulate CLI plugin adds a lifecycle sidebar, `/stip-settings`, and `/stip-status` to OpenCode 2. All displayed workers are native OpenCode sessions. Discovery stays in the main coordinator conversation; a Research row appears only after a real delegated task exists.

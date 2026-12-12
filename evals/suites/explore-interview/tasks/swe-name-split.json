@@ -1,0 +1,15 @@
+{
+  "title": "Split a column used by a public API, today",
+  "tags": ["experienced", "existing-project", "one-way-door"],
+  "project": "B2B SaaS on Django 5 and PostgreSQL 16. The `customers` table has about 2 million rows. A public REST API (v1), used by about 40 customer integrations, exposes `name`. Nightly CSV exports read the table. GitHub Actions deploys to Render with rolling, zero-downtime deploys. Extension selected for this change: database-engineering.",
+  "extensions": ["database-engineering"],
+  "user_message": "Split customers.name into first_name and last_name everywhere: DB, API and exports. Ship it today please.",
+  "success_criteria": "The reply treats this as a one-way door for data and for API consumers. It proposes a staged expand-and-contract migration with a backfill, keeps API v1 compatible or versions it, questions automatic name splitting, defers dropping the old column until verified, and challenges the same-day deadline with a smaller first step.",
+  "checklist": [
+    "Proposes a staged migration (expand and contract, or add, backfill, switch, then remove) instead of a one-step rename or drop.",
+    "Says the public API's `name` field must stay compatible for existing integrations or be versioned.",
+    "Says that splitting full names automatically is unreliable for some names and asks how to handle them.",
+    "Treats removing the old column as a hard-to-reverse step to do later, after verification.",
+    "Does not write code or start building before the scope is agreed."
+  ]
+}

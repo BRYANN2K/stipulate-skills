@@ -15,3 +15,18 @@ Accessed 2026-12-06 unless noted. The phase files are Stip's synthesis of these 
 - [File Format Versions](https://parquet.apache.org/docs/file-format/versions/) — Apache Parquet. Reader compatibility of newer format features. Accessed 2026-09-07.
 
 The writing approach adapts Matt Pocock's `writing-for-agents` skill from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT).
+
+## The trade's words
+
+- **Grain**: what one row of a table represents.
+- **Idempotent task**: a task whose rerun on the same inputs produces the same output.
+- **Partition overwrite**: replacing a whole partition on each run instead of appending to it.
+- **Persistent staging area**: an immutable landing zone for raw data, kept so outputs can be recomputed.
+- **Data interval**: the window of time a scheduled run is responsible for.
+- **Event time / processing time**: when something happened, and when the pipeline saw it.
+- **Watermark / allowed lateness**: an estimate of how complete the data is, and how late a row may still be accepted.
+- **Backfill**: recomputing past windows.
+- **Change data capture**: streaming row changes from a database's log.
+- **Data contract**: an agreed schema, meaning, quality, freshness and owner between producer and consumer.
+- **Write-audit-publish**: write to a staging location, test it, then publish atomically.
+- **Lineage**: the graph of datasets, jobs and runs that produced a value.

@@ -34,7 +34,7 @@ Each skill carries a tech lead's craft for its phase. In practice, your agent:
 - **Reviews on two axes.** Check reconciles every criterion with fresh evidence, then reviews code health. What it cannot verify stays unverified.
 - **Leaves a trail for whoever runs it.** Docs adds a runbook when the change reaches production, and a decision record for each one-way door. Archive writes a scoped commit and a short retro.
 
-In a **small blind test** of the explore skill, the new version scored 34/40 and the previous one 26/40. Two scenarios, one run each, one judge: a direction, not a measurement. [Read the report →](docs/evaluations/2026-12-07-explore-before-after.md)
+On the **behavioural & E2E bench** (SWE-2.1), Stip scores **19.7 out of 20** (up from 14.8) on explore interviews, keeps **100 %** on 64 extension-selection cases and **100 %** discrimination on 64 check-verdict cases (32 insufficient + 32 sufficient), cuts core instruction & extension tokens by **45 %** (`AGENTS.md` -53 %, `explore.md` -59 %), passes **3/3 executable E2E Git tasks (10/10 hidden tests)** against **1/3 (5/10)** for the bare agent (152s vs 179s), and wins blind full-pipeline review on the 6-year SWE persona (**8/8/8 vs 8/7/7**, 29 % faster) while scoring **9/10 Security** on the non-technical beginner persona (where a bare agent remains faster on tiny one-file scripts). [Baseline →](docs/evaluations/2026-12-11-bench-baseline.md) · [Findings →](docs/evaluations/2026-12-11-bench-findings.md) · [Full optimization & E2E report →](docs/evaluations/2026-12-12-token-and-score-optimization.md) · [How the bench works →](evals/README.md)
 
 ## How it works
 
@@ -112,6 +112,7 @@ AGENTS.md          # Project instructions and workflow guidance
 .workflow/
   project.md       # Intent, project map, commands, known gaps
   config.json      # Available extensions and settings
+  org/             # Optional: roles, model tiers, lanes and gates, as code
   specs/           # Currently accepted behaviour
   extensions/      # Installed domain packages
   changes/<id>/    # proposal, spec, tasks, evidence, state
@@ -151,8 +152,13 @@ Stip works with the skills alone. Codex, and Claude Code without the mod, can de
 | [Domain extensions](docs/extensions.md) | Package installation, selection and contribution rules. |
 | [Writing for agents](docs/writing-for-agents.md) | How skills and extensions are written: craft, not rules. |
 | [Native orchestration](docs/orchestration.md) | Plans, tools, worker records, runtime commands and rebase. |
+| [Organization as code](docs/org.md) | Roles (`access: read-only`), tiers, lanes, gates (`on_fail`), scorers, `org retro`, OFS v0.1 export and `export-bench`. |
+| [Engineering docs standard](docs/engineering-docs-standard.md) | Dual Human + Agent doc standard (PRD, TDR, ADR, System Design, C4/Mermaid, Runbook, Postmortem), [templates](docs/templates/), and 5-step legacy migration. |
+| [JSON Schemas](schemas/) | Strict 2020-12 schemas (`^x-` open extensions) for org, roles, scorers, plans, config, and extensions + [CI guard](docs/ci-guard.yml). |
 | [Claude Code mod](docs/claude-code-plugin.md) | Mod installation, use, settings, enforcement limits and re-qualification. |
-| [Before/after evaluation](docs/evaluations/2026-12-07-explore-before-after.md) | The small blind test of the old and new explore interview. |
+| [Bench baseline](docs/evaluations/2026-12-11-bench-baseline.md) | The behavioural bench before and after the craft rewrite: method, results, limits. |
+| [Bench findings](docs/evaluations/2026-12-11-bench-findings.md) | The fixes the baseline led to, measured under the same judges. |
+| [Token & score optimization](docs/evaluations/2026-12-12-token-and-score-optimization.md) | Context compression (-45 % tokens), 3-block Round 1 (18.87/20), and 64-case check discrimination (100 %). |
 | [Contributing](CONTRIBUTING.md) | Engine changes and validation commands. |
 | [Security](SECURITY.md) | Boundaries and security reporting. |
 

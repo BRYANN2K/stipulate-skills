@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/role.schema.json",
+  "title": "Stip Role Frontmatter (.workflow/org/roles/<name>.md)",
+  "type": "object",
+  "required": ["description", "phases"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "properties": {
+    "description": { "type": "string", "minLength": 1 },
+    "phases": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["apply", "check", "docs"] }
+    },
+    "access": { "enum": ["read-only", "write"], "default": "write" },
+    "tier": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "effort": { "type": ["string", "null"], "minLength": 1 },
+    "extensions": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    },
+    "skills": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    }
+  }
+}

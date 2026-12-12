@@ -14,3 +14,17 @@ Practitioner sources behind this extension, accessed on 2026-12-06. The phase fi
 - [How to do product, as an engineer](https://posthog.com/handbook/engineering/product-engineering) — PostHog Handbook. Owning decisions, polite interest versus real need, narrow launches behind flags.
 - [50 things we've learned about building successful products](https://posthog.com/newsletter/50-product-learnings) — Ian Vanagas, PostHog, 2025. Fake doors, failure rates, retention as a check of fit.
 - [12 Signs You're Working in a Feature Factory](https://cutle.fish/blog/12-signs-youre-working-in-a-feature-factory) — John Cutler, 2016. Output over outcome, success theatre.
+
+## The trade's words
+
+- **Job to be done:** the progress a person seeks in a specific circumstance.
+- **Baseline:** what people do today without the change; the bar to beat.
+- **Outcome over output:** judge work by the behaviour it changes, not the features it ships.
+- **Bet:** a scoped investment with a review date and stop criteria, expected to fail more often than not.
+- **Four big risks:** value, usability, feasibility and business viability.
+- **Opportunity solution tree:** outcome, then opportunities, then solutions, then the assumption tests behind each.
+- **No-gos and rabbit holes:** explicit exclusions, and unknowns too open-ended to bet on.
+- **Scope hammering:** forceful cutting to fit the appetite.
+- **Fake door, concierge MVP:** demand tests run before the full build, through a visible entry point or by hand.
+- **Working backwards:** write the launch announcement and its FAQ before building.
+- **Feature factory:** a team measured by output shipped rather than outcomes reached.

@@ -2,9 +2,9 @@
 
 ## Readers and their needs
 
-- **The consumer** (analyst, data scientist, downstream team) needs, per table, the grain and key, the meaning of each column that is not obvious, the freshness to expect, the lateness policy, known caveats, and where the figures come from. Put this in the transformation framework's model documentation, where consumers already look.
-- **The producer** needs the contract they agreed to (schema, meaning, freshness, owner), the compatibility mode, and how to propose a change.
-- **The operator on call** needs a runbook: how to rerun a window, how to run a backfill (window, chunk size, cost estimate, reconciliation to confirm it), how to review and replay quarantined rows, how to respond to a freshness or volume alert, and how to tell consumers about an incident and its correction.
-- **The future maintainer** needs a decision record for the incremental strategy, the lateness horizon, and any choice to keep or drop raw history, since these decide what can be recomputed later.
+- **Consumers (analysts, data scientists, downstream teams):** per-table grain and unique key, non-obvious column meanings, expected freshness, lateness policy, known caveats, and figure provenance—placed in the transformation framework's model docs where consumers look.
+- **Producers:** agreed data contract (schema, meaning, freshness, owner), compatibility mode, and how to propose changes.
+- **On-call operators:** runbook covering window reruns, backfills (window, chunk size, cost estimate, reconciliation), inspecting/replaying quarantined rows, freshness/volume alert response, and notifying consumers of incidents and corrections.
+- **Future maintainers:** decision records for incremental strategy, lateness horizon, and raw history retention/drop choices governing what remains recomputable.
 
-Keep personal data out of examples, and point to the project's retention policy rather than restating it.
+Keep personal data out of examples, and link to the project's retention policy rather than duplicating it.

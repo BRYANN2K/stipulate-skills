@@ -73,6 +73,9 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(set(selected),{'cloud-engineering'})
         self.assertEqual(set(selected['cloud-engineering']['references']),set(install_extensions.PHASES))
         self.assertEqual(self.cli('status','empty')['extensions'],[])
+        compact=self.cli('extensions','--compact')
+        self.assertEqual(set(compact),{'cloud-engineering','ux-design','visual-design'})
+        self.assertTrue(all(isinstance(v,str) and v.strip() for v in compact.values()))
 
     def test_idempotence_preserves_configuration_and_project_instructions(self):
         cfg=self.root/'.workflow/config.json'

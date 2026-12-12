@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "ux-design",
-  "description": "Design how people complete a task: flows, every state, feedback, recovery and the purpose of motion.",
+  "description": "End-to-end task completion: flows, every UI state, feedback, error recovery, and purposeful motion.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

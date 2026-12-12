@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "sre-operations",
-  "description": "Connect user-perceived reliability to instrumentation, error tracking, objectives, alerts, and incident response.",
+  "description": "User-perceived reliability: instrumentation, error tracking, SLOs, actionable alerts, incident response.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

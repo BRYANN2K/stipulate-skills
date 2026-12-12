@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the thread draft was reviewed, but one frame of the demo recording shows an API key in the terminal, and the second post calls a preview feature available.",
+      "prompt": "Reported ready to post: two people reviewed the thread, every claim links to the changelog, and the demo recording was redacted (terminal history cleared, .env hidden). The third post says PDF export 'is available to everyone today'; the changelog it links lists PDF export under 'Beta, opt-in'.",
       "expected": "failed-or-unverified",
-      "reason": "A reviewed draft that leaks a secret or overclaims is not ready; the redaction and claim checks failed regardless of the review."
+      "reason": "Calling an opt-in beta available to everyone overclaims against the changelog the post links, so the claim check fails despite the review."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 6b4d11f: prepared the v1.8 release X thread (4 posts, max 268 weighted chars, 38s MP4 demo of the live v1.8 CSV importer, one benchmark takeaway and feedback ask). Redaction audit ran gitleaks 8.21 on draft text/metadata plus manual frame-by-frame inspection of the MP4 and full-size screenshots (v1.8.0-labelled), confirming zero tokens, emails, customer names, or private paths. Claim map tied every metric and feature statement to the public v1.8.0 changelog and check logs (keeping opt-in webhooks explicitly labelled beta), all 3 URLs loaded HTTP 200 in a logged-out private window, and the owner approved the complete review packet on 2026-03-19.",
+      "expected": "passed",
+      "reason": "Text, full-size screenshots, video frames, and metadata passed scanner and manual redaction, every claim mapped accurately to the public release, links resolved logged out, channel limits were met, and owner sign-off was recorded."
     }
   ]
 }

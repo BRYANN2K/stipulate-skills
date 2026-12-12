@@ -2,35 +2,33 @@
 
 ## Review lens
 
-The first question is whether what runs is what was tested. Trace the running artifact back to its digest, its CI run and its commit. Acceptable work has a green pipeline and a deploy job that finished. Good work also shows a gate stopping a bad change, a smoke test passing against the deployed instance, and a rollback that someone has actually performed.
+Confirm first that what runs is what was tested: trace live artifacts to digest, CI run, and commit. Acceptable work has a green pipeline and finished deploy; good work proves a gate stopped a bad change, a live smoke test passed, and a rollback was executed.
 
 ## Observations that count as evidence
 
-- The digest of the deployed artifact equals the digest that passed tests, and both trace to one commit.
-- A deliberately failing test or scan blocks merge or promotion, and the run log shows that nothing was published after it.
-- A fresh clone builds and tests with the documented command, with its exit status.
-- The default token permissions and the pinned action SHAs, read from the active workflow configuration.
-- A smoke test run against the deployed URL, and each instance's version endpoint returning the intended commit.
-- A rollback performed in a non-production environment: the command, the restored version, the elapsed time.
-- During a rollout with a migration, the previous application version running against the new schema.
+- Deployed digest equals CI-tested digest, both tracing to one commit.
+- Deliberately failing test/scan blocks merge/promotion; logs confirm nothing published.
+- Fresh clone builds/tests via documented single command with passing exit status.
+- Active workflow config shows read-only default token and SHA-pinned actions.
+- Live smoke test passes on deployed URL; every instance's version endpoint returns target commit.
+- Non-prod rollback executed with command, restored version, elapsed time recorded.
+- Prior app version runs cleanly against migrated schema during rollout.
 
-What does not count: a pipeline file with no run on this commit, a green badge, a deploy job's exit status on its own, a rollback section that nobody has executed, or DORA figures whose definitions differ between services.
+Not evidence: unrun pipeline file, green badge, deploy exit code alone, unexecuted rollback doc, inconsistent DORA definitions.
 
-## The failure path to exercise
+## Failure path to exercise
 
-Delivery usually breaks in the gap between "tested" and "running": a rebuild during promotion, one instance left on the old version, a migration that blocks rollback, or a rollback that fails because the previous artifact was pruned. Exercise that gap. Push a commit with a failing test and watch promotion stop. Deploy to staging, roll back, and confirm the old version serves. Run the previous application version against the migrated schema.
+Exercise the tested-vs-running gap (promotion rebuilds, stale instances, rollback-blocking migrations, pruned artifacts): push a failing test confirming promotion stops, deploy to staging and roll back confirming old version serves, and run prior app version against migrated schema.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- The artifact deployed to <environment> has the digest of the artifact that passed CI for <commit>.
-- A failing test, a known vulnerability above <project threshold>, or a disallowed licence stops promotion, and no artifact is published.
-- After deploy, a smoke test of <critical journey> passes against <environment>, and every instance reports <version>.
-- Rolling back from <version> to the previous one in <environment> restores service within <duration the owner states>.
-- The pipeline's default token is read-only, and cloud access uses short-lived credentials.
-- The migration in this change works with the previous application version.
+- Deployed artifact in <environment> matches CI-tested digest for <commit>.
+- Failing test, vulnerability above <project threshold>, or disallowed licence blocks promotion with nothing published.
+- Post-deploy smoke test of <critical journey> passes on <environment>; every instance reports <version>.
+- Rolling back <version> to prior release in <environment> restores service within <owner duration>.
+- Default pipeline token is read-only; cloud access uses short-lived credentials.
+- Migration remains compatible with previous app version.
 
 ## Limits
 
-An agent can rehearse a rollback in staging and prove the gates locally. Production behaviour under real traffic, bake-time signals, and delivery metrics over weeks need the real deploy and time. Report them as `unverified` with that reason, and hand them to the ship step as the observations it must collect.
+Live production traffic, bake-time signals, and multi-week delivery metrics need real deploys and time; report `unverified` with reason and hand to ship to collect.

@@ -2,34 +2,31 @@
 
 ## Review lens
 
-Read the release as a consumer would. Does the version match the change? Can I find the breaking change and its migration in the notes within a minute? Does the artifact install and run on the platforms claimed? Do I know which licences I am receiving, and can I comply with them? Acceptable work has a version and notes. Good work has a version justified by the public-API diff, notes checked against the diff, an artifact verified by a clean install, and a licence inventory that ships inside it.
+Read the release as a consumer: does version match the observable public-API diff, are breaking changes and migrations clear within a minute, does the artifact install/run on claimed platforms, and are bundled licences accurate and compliant? Good work justifies the bump via API diff, verifies notes against diff, confirms clean installs by digest, and bundles a complete licence inventory.
 
 ## Observations that count as evidence
 
-- A compatibility test, or the output of an API diff tool, showing which public symbols changed, matched with the chosen bump.
-- The changelog compared with the diff, with a migration step for each breaking change and deprecation.
-- A clean install of the built artifact on each supported platform, with the smoke usage output and the artifact's digest.
-- The SBOM produced from this build, the licence list, the notices present in the packaged artifact (from a listing of its contents), and the result of the copyleft review.
-- A test in which a deprecated call still works and emits its warning.
-- For a staged channel, the configured pre-release tag or phased release.
+- Compatibility test or API-diff output aligning changed public symbols with version bump.
+- Changelog checked against diff with migrations for every breaking change and deprecation.
+- Clean install per supported platform with smoke output and artifact digest.
+- Build-generated SBOM, licence list, archive listing confirming bundled notices, copyleft review.
+- Test proving deprecated call succeeds and warns.
+- Configured pre-release tag or phased-release channel when staged rollout applies.
+- **Does NOT count:** Git tags/release pages alone, memory-written notes, stale-commit SBOMs, repo `LICENSE` missing from package.
 
-What does not count: a tag, a release page, notes written from memory, an SBOM generated from another commit, or a LICENSE file present in the repository but absent from the package.
+## Failure path to exercise
 
-## The failure path to exercise
-
-Releases usually break consumers silently: a "minor" release that removes a field, an artifact that does not install on a claimed platform, a notice missing from the bundle. Exercise that path. Run the previous release's usage examples or a consumer's test suite against the new artifact. Install on the least common supported platform. Unpack the artifact and look for the notices.
+Run prior-release usage examples or a consumer suite against the new artifact to catch silent breaks in minor bumps. Clean-install on the least common supported platform and unpack the artifact to verify notices and SBOM.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- The version change from <old> to <new> matches the public API diff, with breaking changes only in a major version.
-- The changelog for <new> lists every breaking change and deprecation with its migration step.
-- The artifact for <new> installs and runs <smoke usage> on <each supported platform>, and its digest matches the tested build.
-- The artifact contains an SBOM and the licence notices its components require, and no component's licence conflicts with <declared distribution model>.
-- Deprecated <feature> keeps working and warns until <announced version or date>.
-- A bad release, if any, is deprecated or yanked, and a fixed version is available.
+- Version `<old>` → `<new>` matches public-API diff; breaking changes only in major versions.
+- Changelog lists every breaking change and deprecation with migrations.
+- `<new>` installs and runs `<smoke usage>` on `<supported platforms>` with matching tested-build digest.
+- Artifact bundles SBOM and required notices with no licence conflicting with `<distribution model>`.
+- Deprecated `<feature>` works and warns until `<version/date>`.
+- Bad releases are deprecated/yanked with a fixed version published.
 
 ## Limits
 
-An agent cannot see how real consumers react, how fast installed clients adopt the new version, or whether a licence interpretation holds legally. A licence question with legal weight stays `unverified`, with its reason, until the owner or counsel decides. Store review and phased-release progress happen after publishing and belong to the ship step's observations.
+Consumer reactions, adoption speed, and legal licence validity cannot be verified by an agent—legal licence calls stay `unverified` with reason until owner/counsel decides. Store review and phased-release progress occur post-publish under ship observations.

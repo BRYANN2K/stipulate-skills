@@ -1,6 +1,16 @@
+---
+doc_type: reference
+id: DOC-NATIVE-AGENTS
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Native worker configuration
 
 Stip delegates inside the coding client that is already running. An OpenCode worker is an OpenCode child session. Codex and Claude Code use their own subagents. The OpenCode plugin never starts either of those clients.
+
+With an [organization as code](org.md) in `.workflow/org/`, roles, model tiers and phases live in its files, and `workflow.py org sync --host <client>` writes the agents described here, with the same safeguards. This page describes the `orchestration` block of `.workflow/config.json`, used by projects without an org.
 
 Discovery stays with the main coordinator. A `research` profile is available for a bounded question, but configuring it does not start a worker. Profiles describe reusable assignments; the approved execution plan describes the actual tasks.
 

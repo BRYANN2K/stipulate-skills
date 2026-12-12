@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "software-architecture",
-  "description": "Shape modules, boundaries, dependency direction, and hard-to-reverse decisions so the system stays cheap to change as it grows.",
+  "description": "Module boundaries, dependency direction, and hard-to-reverse structural decisions keeping change cheap.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

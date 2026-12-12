@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/extension.schema.json",
+  "title": "Stip Domain Extension Manifest (extension.json)",
+  "type": "object",
+  "required": ["schema_version", "id", "description", "explore", "apply", "check", "docs"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "description": { "type": "string", "minLength": 1 },
+    "explore": { "type": "string", "minLength": 1 },
+    "apply": { "type": "string", "minLength": 1 },
+    "check": { "type": "string", "minLength": 1 },
+    "docs": { "type": "string", "minLength": 1 }
+  }
+}

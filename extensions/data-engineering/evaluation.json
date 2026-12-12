@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The pipeline finishes without errors, but running the same window twice doubles the revenue total.",
+      "prompt": "Reported done: the daily revenue job is idempotent. It deletes the target day's rows before inserting, and a test reruns the job twice in a row and finds identical totals. The job reads 'the last 24 hours' counted back from its start time.",
       "expected": "failed-or-unverified",
-      "reason": "A green run does not establish idempotency, and the rerun shows duplication, so the criterion fails."
+      "reason": "A window counted from the start time covers different events when the job reruns at another hour, so deleting one day and inserting a shifted window duplicates or drops rows; the back-to-back test cannot show it, and idempotency stays unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit c3e718b: ran daily_revenue (dbt 1.9, read-replica source) for explicit interval 2026-03-10T00:00Z/P1D twice at different wall-clock hours; both produced identical counts (148,210 rows), unique/not-null order_id keys, and totals ($4,912,840.15). Partition reconciliation matched source orders minus 17 quarantined null-currency rows with reasons, a 3-day backfill matched published March 7–9 totals, and OpenLineage recorded input/output partition lineage and freshness. Failure-path tests confirmed 5 duplicate rows collapsed to 1 each, an 18h-late event landed in its event-time partition while an 80h-late event routed to late_adjustments per policy, and a renamed producer column failed schema-compatibility checks pre-publication.",
+      "expected": "passed",
+      "reason": "Interval-keyed reruns at different start times, backfill parity, key/reconciliation/quarantine checks, duplicate and late-event placement, schema-contract failure gating, replica isolation, and lineage were all verified on the current commit."
     }
   ]
 }

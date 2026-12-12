@@ -2,26 +2,24 @@
 
 ## Method
 
-1. **Scope.** Critical tasks, surfaces, platforms, assistive-technology pairings, the declared standard and level, the legal context.
-2. **Annotate at design time.** Headings, landmarks, focus order, accessible names, states, the keyboard model, motion alternatives. Choose native elements, or an APG pattern when none fits; APG is informative, so test its support before relying on it.
-3. **Build a walking skeleton.** The first slice of the main task works by keyboard with correct names before any styling; later slices add states, announcements and polish. Where the stack allows, write tree expectations first as tests at the component seam (a snapshot per state), so regressions surface in CI.
-4. **Build the details.** A label for every control; focus managed on open, close and route change; errors tied to fields and announced; targets large enough or well spaced; a single-pointer alternative to every drag; sign-in without a memory puzzle; no second request for data already given.
-5. **Design reduced motion to keep meaning.** Under the setting, the element still arrives and the state still changes, by a fade or an instant change in place of travel, zoom, parallax or animated blur. Interaction-triggered motion stops, and auto-moving content can be paused. How the default motion feels belongs to `visual-design`; its implementation to `frontend-engineering`.
-6. **Plan for forced colours.** Borders and outlines carry boundaries and focus, because shadows and background colours disappear.
-7. **Verify without participants as you go.** An automated scan as triage, with "needs review" results treated as manual work; a keyboard walkthrough; tree snapshots; zoom and reflow; contrast per theme; reduced-motion and forced-colours emulation. Record tool, version, state and date.
-8. **Verify with assistive technology** on critical paths when the contract names it: each screen reader with its usual browser or platform, navigated the way its users do, often by headings first.
+1. **Scope:** critical tasks, surfaces, platforms, AT pairings, declared standard/level, legal context.
+2. **Design annotations:** headings, landmarks, focus order, accessible names, states, keyboard model, motion alternatives; prefer native elements and test informative APG patterns before relying on them.
+3. **Walking skeleton:** complete the main task keyboard-only with accurate names before styling; add per-state accessibility-tree snapshot tests at the component seam for CI.
+4. **Details:** label every control; manage focus on open/close/route change; tie and announce field errors; size/space targets; add single-pointer drag alternatives; avoid memory-puzzle sign-in and re-asking entered data.
+5. **Reduced motion:** preserve arrival/state meaning via fades/instant swaps instead of travel, zoom, parallax, or animated blur; stop interaction motion; let auto-moving content pause.
+6. **Forced colours:** use borders/outlines for boundaries and focus because shadows/backgrounds disappear.
+7. **Automated & manual checks:** scan as triage ("needs review" = manual), keyboard walkthrough, tree snapshots, zoom/reflow, per-theme contrast, reduced-motion/forced-colours emulation; log tool, version, state, date.
+8. **AT checks:** test declared screen-reader + browser/platform pairings on critical paths, navigating by headings first.
 
-## Surfaces
+*Surfaces:* **Terminal/TUI** — static progress text over spinners, speakable prompts, 16-colour palette, list form for tables. **Native** — system SR, voice control, full keyboard access, dynamic text size, preserve system shortcuts.
+*Tailoring:* Beginners get human-impact framing and safe defaults (native elements, visible labels/focus); experienced engineers get criteria-to-test maps, library reuse, tree snapshots, and reproducible defects.
 
-- **Terminal and TUI.** Screen readers speak text output, so a redrawn spinner becomes noise: prefer static progress text, prompts that read well aloud, and the 16-colour palette so the person's contrast settings apply. Tables are hard to follow by ear; offer a list form. Colour switches and plain output when not on a TTY follow `cli-tooling`.
-- **Native apps.** Support the system screen reader, voice control and full keyboard access; let text grow with the system setting; leave system shortcuts to the system.
+## Pitfalls
 
-## Pitfalls, stated as practice
-
-- When a native element can do the job, use it, and add ARIA only to fill a real gap, because every role promises behaviour, and pages with ARIA show more detected errors than pages without.
-- When reviewing, fix the basics first (contrast, alternative text, labels, empty buttons), because they remain the most common failures year after year.
-- When a scanner passes, treat it as triage, because automated tools catch only part of the barriers and cannot judge keyboard flow or announcement quality.
-- When a toggle changes state, keep its label stable and expose the state through a state attribute, because changing both at once confuses people.
-- When a navigation looks like a menu, give it the semantics of a list of links, because semantics should match what people expect to do, not how it looks.
-- When stating conformance, claim only what was tested and how, because an overlay or an automated fix is not conformance, and false claims have drawn regulatory penalties.
-- When a design-system or framework upgrade lands, rerun the checks on critical paths, because a regression in a shared part reaches every consumer.
+- Native over ARIA: roles promise behaviour, and ARIA-heavy pages correlate with more detected errors.
+- Fix basics first (contrast, alt text, labels, empty buttons): top recurring failures.
+- Green scans are triage only: automation misses keyboard flow and announcements.
+- Keep toggle labels stable, changing state attributes only: changing both confuses users.
+- Mark menu-styled navigation as link lists: match user intent, not appearance.
+- Claim only tested conformance: overlays/auto-fixes are not conformance and draw regulatory penalties.
+- Retest critical paths after design-system/framework upgrades: shared regressions hit every consumer.

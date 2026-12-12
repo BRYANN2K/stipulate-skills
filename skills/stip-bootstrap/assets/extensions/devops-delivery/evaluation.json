@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The pipeline is green and the deploy job succeeded, but the production step rebuilds the image and no instance's version was checked.",
+      "prompt": "Reported done: CI builds the image once, tags it with the commit SHA, runs the tests against it, and the deploy job promotes it to production; the smoke test calls /health on the new release and gets 200. The production manifest references the image by the tag `latest`.",
       "expected": "failed-or-unverified",
-      "reason": "A rebuilt artifact never ran the tests, and a finished job does not show that the new version serves; the digest match and the smoke test are missing."
+      "reason": "Deploying `latest` instead of the tested SHA or digest can ship whatever was pushed last, so the running artifact is not shown to be the tested one; the promotion criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit d81f49b: a fresh clone passed ./scripts/ci-check.sh (exit 0), and GitHub Actions (default GITHUB_TOKEN read-only, all actions SHA-pinned, OIDC cloud auth) built image digest sha256:7c2a9e... once, ran full tests against it, and promoted that exact digest to staging. Pushing a deliberately failing test blocked promotion with zero image published in run logs, and prior release v2.8.0 passed its test suite against the migrated schema. Post-deploy smoke tests of the checkout journey passed on staging with all 3 replicas reporting commit d81f49b at /version, and executing kubectl rollout undo restored v2.8.0 cleanly in 38 seconds (within 5 min target).",
+      "expected": "passed",
+      "reason": "Every delivery gate was exercised on the current commit: reproducible fresh-clone build, immutable digest promotion, least-privilege SHA-pinned workflow, blocked bad build, prior-version schema compatibility, all-replica smoke verification, and a timed staging rollback."
     }
   ]
 }

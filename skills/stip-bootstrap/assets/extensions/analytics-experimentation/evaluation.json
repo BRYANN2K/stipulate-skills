@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "A dashboard shows conversion up after launch, but assignment between variants is imbalanced and the declared analysis window has not ended.",
+      "prompt": "Reported done: the checkout test ran its planned two weeks, the analysis plan was written before launch, and variant B lifts conversion by 4.1 % (p = 0.01). The split was planned 50/50 and ended with 51,200 users in A and 46,900 in B.",
       "expected": "failed-or-unverified",
-      "reason": "A sample ratio mismatch voids the comparison until diagnosed, and reading before the window closes is peeking; the effect is unverified."
+      "reason": "51,200 against 46,900 on a planned 50/50 split is a sample ratio mismatch, which voids the comparison until its cause is found; the lift stays unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 3d7b20e: added checkout_completed to the tracking plan (owner, trigger, schema) and ran Vitest seam tests asserting payload properties and consent gating. In dev and staging, exercised web, mobile, mid-flow login stitching, re-render, and client-script-blocked server paths: each completed order emitted exactly 1 event with zero excluded PII, and dashboard totals matched raw warehouse counts (412 vs 412 over 24h). For the pre-registered 14-day A/B test (plan dated 2026-03-01, closed 2026-03-16), the 50/50 split passed SRM (49,812 A vs 50,041 B, chi2 p=0.47), showing +2.3 pp conversion (95% CI [+1.1, +3.5]) with refund-rate and p95-latency guardrails flat.",
+      "expected": "passed",
+      "reason": "Plumbing, identity stitching, consent/PII hygiene, raw-to-dashboard reconciliation, and full closed-window analysis with a pre-exposure plan, passing SRM check, and primary plus guardrail intervals were all verified on the current commit."
     }
   ]
 }

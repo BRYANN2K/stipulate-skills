@@ -2,7 +2,7 @@
 
 ## Readers and their needs
 
-- **Developers:** how to run each test size locally and in CI, where fixtures, builders and fakes live, which seams exist and how to inject a double through them, and how to write a characterization test before touching inherited code.
-- **Reviewers:** a short risk-to-test map: each criterion, its oracle, the tests that cover it, and what was not tested and why.
-- **Whoever maintains the suite:** the flaky-test list with owner, cause if known and deadline; the quarantine practice; the contract tests to refresh when a provider changes its API.
-- **Future maintainers:** a decision record when the team chooses a test strategy with lasting cost, such as contract tests in place of a shared staging environment, or accepts a known untested risk.
+- **Developers:** Commands to run each test size locally and in CI, locations of fixtures/builders/fakes, available seams and how to inject boundary doubles, and how to write characterization tests before modifying inherited code.
+- **Reviewers:** Compact risk-to-test map linking each criterion to its oracle, covering tests, and explicitly untested areas with rationale.
+- **Suite maintainers:** Flaky-test register (owner, suspected cause, deadline), quarantine policy, and which contract tests must be refreshed when external provider APIs change.
+- **Future maintainers:** Decision records for lasting test-strategy trade-offs (e.g., contract tests replacing shared staging) or explicitly accepted untested risks.

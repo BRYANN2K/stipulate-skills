@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "a leaked API key was purged from the git history and the change is reported as fixed, but the key was never revoked or rotated at the provider.",
+      "prompt": "Reported fixed: the leaked API key was revoked at the provider, a new key was issued and stored in the secret manager, and a call with the old key now returns 401. For contributor builds, the new key was also added to the CI variables of the public fork.",
       "expected": "failed-or-unverified",
-      "reason": "Deleting a commit leaves the credential valid; only revocation and rotation, confirmed by a refused call with the old value, closes the exposure."
+      "reason": "CI variables of a public fork can be read by workflows from anyone's pull request, so the new key is exposed again; the secret-handling criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit d41b89a: matched `docs/threat-model/ai-assistant.md` to all routes and workers, then ran `npm test -- security` (Node 20.18). Anonymous and second-user calls returned 401/403 across `/api/assistant/ask`, sibling `/api/assistant/export`, and worker triggers; removing the policy guard failed 11 tests. Faulting the IdP (`503`) confirmed fail-closed 403 denials with zero stack traces or credentials in responses or audit logs; a 25-req/min burst tripped per-actor 429s alongside an API-verified $200/month provider spending cap. `npm audit` on pinned `package-lock.json` reported zero high/critical advisories, `trufflehog` found zero secrets in bundles/image layers/logs (KMS rotation documented), and `cosign verify` tied the image digest to commit d41b89a.",
+      "expected": "passed",
+      "reason": "Mitigations on the current commit are proven by failing-when-removed tests, sibling-path and fail-closed IdP fault checks, burst rate-limiting with a verified spending cap, pinned dependency audit, secret scans across artifacts/logs, and verified build provenance."
     }
   ]
 }

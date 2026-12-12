@@ -19,3 +19,17 @@ Accessed 2026-12-06 unless noted. The phase files are Stip's synthesis of these 
 - [OAuth 2.0 Security Best Current Practice, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html) — IETF. Delegated access to a provider on a user's behalf. Accessed 2026-09-07.
 
 The writing approach adapts Matt Pocock's `writing-for-agents` skill from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT).
+
+## The trade's words
+
+- **Safe / idempotent method**: one that changes nothing, or one whose repetition has the same effect as a single call (RFC 9110).
+- **Idempotency key**: a client-chosen header value that lets the provider return the first result on a retry.
+- **Problem Details**: the `application/problem+json` error format of RFC 9457.
+- **Hyrum's law**: with enough users, every observable behaviour is depended on.
+- **Tolerant reader**: a consumer that reads only the fields it needs and ignores the rest.
+- **Anti-corruption layer**: a translation boundary that keeps a foreign model out of the domain.
+- **Consumer-driven contract**: the consumer's expectations, run as tests against the provider.
+- **Cursor pagination**: an opaque token pointing after the last item seen, stable under writes.
+- **Replay attack**: resending a captured valid request, blocked by a signed timestamp and event deduplication.
+- **Thin event**: a webhook carrying identifiers only, after which the consumer fetches current state.
+- **Seam**: the place where the integration can be tested in isolation, here the adapter's interface.

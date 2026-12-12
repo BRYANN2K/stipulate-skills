@@ -2,35 +2,32 @@
 
 ## Review lens
 
-Ask what the person on call would see if this broke now. Acceptable work has dashboards and logs. Good work has an alert that fires on a user-visible symptom, reaches a named person, and points to a first step that works, plus errors that trace to a release in one query.
+Ask what the on-call engineer sees if this breaks now. Good work goes beyond dashboards: an alert fires on a user-visible symptom, reaches a named person, links to a working first mitigation, and traces errors to a release in one query.
 
 ## Observations that count as evidence
 
-- A test error raised in the deployed environment appears in the error tracker, tagged with the current release.
-- One request's log events, found by its request id, with the expected fields.
-- Liveness and readiness endpoints answering as designed, including readiness reporting unready when the instance cannot serve.
-- The external probe's history showing it ran against the public URL.
-- An injected failure firing the expected alert, delivered to the named person or channel within the detection time the owner expects, with a runbook link whose first step works.
-- A rollback or kill switch exercised, with its time to mitigate.
-- For an SLO: the SLI query, its source, window and exclusions, and its value over a stated period.
+- Deployed test error in tracker tagged with current release.
+- Request structured logs retrieved by request ID with expected fields.
+- Liveness/readiness answering as designed; readiness unready when unable to serve.
+- External probe history showing checks against public URL.
+- Injected failure firing alert to named person/channel within detection window, with working runbook step.
+- Exercised rollback or kill switch with recorded mitigation time.
+- For SLOs: SLI query, source, window, exclusions, and observed value over stated period.
+- **Not proof**: dashboards alone, unfired alerts, untested runbooks, SLO docs without queries, attainment over shorter windows than declared.
 
-What does not count: a dashboard, an alert rule that has never fired, a runbook nobody followed, an SLO document without a query, or an attainment figure computed over a shorter window than the one declared.
+## Failure path to exercise
 
-## The failure path to exercise
-
-Operations usually fail silently. The alert never fires, fires into a channel nobody reads, or fires without a usable next step; a health check takes the fleet down with a dependency; errors cannot be tied to a deploy. Exercise the whole chain: break something on purpose, wait for the page, follow the runbook, mitigate, and confirm recovery through the external probe.
+Operations fail silently: unfired/unread alerts, unusable runbooks, health checks dropping the fleet, or errors unlinked to deploys. Exercise the chain—inject a fault, wait for the page, follow the runbook, mitigate, and confirm recovery via external probe.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- An error raised in <environment> appears in <tracker>, tagged with <release version>.
-- Every request log carries a request id, and one request can be followed across <services>.
-- When <dependency> fails, readiness reports unready while liveness stays healthy.
-- An external probe checks <journey> on <public URL> at an interval the owner chose.
-- When <symptom> occurs, <alert> reaches <person or channel> and links to a runbook whose first step mitigates it.
-- The SLI for <journey> is good events over valid events from <source>, with <owner's target> over <window>. A target such as 99.5% over 28 days is only an example until the owner declares one.
+- Errors in `<environment>` appear in `<tracker>` tagged with `<release version>`.
+- Request logs carry a request ID traceable across `<services>`.
+- On `<dependency>` failure, readiness reports unready while liveness stays healthy.
+- External probe checks `<journey>` on `<public URL>` at owner's interval.
+- On `<symptom>`, `<alert>` reaches `<person/channel>` and links to a mitigating runbook step.
+- SLI for `<journey>` is `good / valid` from `<source>`, meeting `<owner's target>` over `<window>` (99.5%/28d is illustrative until declared).
 
 ## Limits
 
-SLO attainment, alert noise over weeks, real incident response and on-call load need production traffic and time. Report them as `unverified` with the observation period they need. An agent can wire a page but cannot commit a person to answer it; record who agreed to receive it.
+SLO attainment, multi-week alert noise, live incident response, and on-call load need prod traffic and time—leave `unverified` with observation window. Agents wire pages but cannot commit humans to answer; record who agreed.

@@ -32,3 +32,16 @@ Sources were accessed on 2026-12-06. Apple's documentation pages render through 
 ## Credit
 
 The writing approach follows Stip's guide for agent-facing text, adapted from Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **Process death:** the system ends a backgrounded app's process, and in-memory state is lost.
+- **Saved state:** small serialized UI state that the system restores after process death.
+- **Single source of truth:** the local data source that the UI reads exclusively.
+- **ANR / hang:** a blocked main thread, as Android and iOS respectively call it.
+- **Runtime permission:** consent requested from the user at the moment of use.
+- **Purpose string:** the Info.plist text explaining why the app needs an access.
+- **Privacy manifest / data safety form:** Apple's and Google's declarations of collected data and sensitive API use.
+- **Staged rollout / phased release:** Google Play's and the App Store's ways of shipping an update to a growing share of users, which can be halted or paused but not reversed.
+- **Forced upgrade:** blocking unsupported old versions until the user updates.
+- **Runtime version:** the compatibility key between an over-the-air update and the native code it needs.

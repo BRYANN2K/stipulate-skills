@@ -31,3 +31,14 @@ Practitioner sources behind this extension, consulted on 2026-12-06. The phase f
 - [About dependency review](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/about-dependency-review), GitHub Docs: blocking vulnerable dependencies and disallowed licences in pull requests.
 - [Deployment environments](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments), GitHub Docs: environment protection rules and secrets.
 - [SLSA specification v1.2](https://slsa.dev/spec/v1.2/), SLSA: provenance levels, as depth shared with security-engineering.
+
+## The trade's words
+
+- **Deployment pipeline:** the automated, staged path that turns each commit into a release candidate.
+- **Build once, promote:** one immutable artifact crosses environments; only configuration changes.
+- **Hermetic build:** output depends only on declared, pinned inputs.
+- **Smoke test:** a post-deploy check that the release serves and its dependencies are reachable.
+- **Expand–contract (parallel change):** a breaking change shipped as backward-compatible steps.
+- **Progressive delivery:** widening exposure in stages (one-box, canary, percentage, flag) while watching signals.
+- **Bake time:** the wait at each stage for slow-burning signals before promoting.
+- **Feature flag / kill switch:** code deployed dark, so exposure becomes a separate, reversible step; a kill switch is a flag kept to turn a feature off in production without a deploy.

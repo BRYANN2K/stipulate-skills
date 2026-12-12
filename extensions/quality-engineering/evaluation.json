@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "All executed tests pass, but the only test covering the refund rounding rule was marked skip during the change, and its expected value had been copied from the program's output.",
+      "prompt": "Reported done: the refund rounding rule has a dedicated test, mutation testing kills 94 % of the mutants in the refund module, and all 412 tests pass. The rounding test's expected values were produced by running the new code on the fixture and saving its output.",
       "expected": "failed-or-unverified",
-      "reason": "A skipped test is missing evidence, and a value copied from the output is not an oracle; the critical risk is untested."
+      "reason": "Expected values produced by the code under test are not an oracle; the test only checks that the code agrees with itself, so the rounding risk stays untested."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 8b4d32e: pinned legacy refund behaviour with characterization tests before edits and added six prorated-rounding tests using `docs/specs/refund-rounding-examples.csv` as an independent oracle. Confirmed every new test failed pre-implementation, passed after (`pytest tests/billing/test_refunds.py`), caught an injected boundary-check inversion fault, and stayed green across an internal tax-helper refactor. Audited `git diff` confirming zero skipped, disabled, or weakened tests, and ran `pytest --random-order` five times with identical passes (418/418). Doubles stayed strictly at the payment-gateway boundary via `FakeStripeClient`, verified green against recorded provider responses (`pytest tests/contracts/test_stripe_fake.py`).",
+      "expected": "passed",
+      "reason": "Tests use an independent spec oracle, were observed failing pre-implementation and under fault injection, survive internal refactoring, pass deterministically across randomized runs with zero skips, and restrict doubles to a contract-tested boundary fake."
     }
   ]
 }

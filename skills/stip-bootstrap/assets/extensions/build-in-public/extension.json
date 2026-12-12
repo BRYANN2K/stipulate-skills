@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "build-in-public",
-  "description": "Share real progress in public when the owner asks: posts, threads, devlogs and Show HN, redacted, backed by the shipped version and on a steady cadence.",
+  "description": "Share owner-requested public progress (posts, threads, devlogs, Show HN): redacted, backed by shipped code.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "ai-engineering",
-  "description": "Features built on language models or relevance ranking, from prompts and agents to RAG and search: graded evals, grounding, injection tests, budgets and fallbacks.",
+  "description": "Features judged on real cases: LLMs, and relevance ranking with or without a model (full-text search, embeddings, recommendations); evals, grounding, injection, budgets, fallbacks.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

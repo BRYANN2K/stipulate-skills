@@ -2,34 +2,32 @@
 
 ## Review lens
 
-The analyst reads the plumbing before the result. First: does each event fire once, on every path, with the right properties and identity? Then: was the plan dated before exposure, and does the analysis follow it? Acceptable work has events that arrive. Good work has a tracking-plan entry for every event, a dashboard that reconciles with raw counts, a sample-ratio check before any effect, and wording that separates causal claims from observational ones.
+Check plumbing before numbers: does each event fire once across all paths with right properties and identity, was the plan dated pre-exposure, and does analysis follow it? Acceptable work delivers arriving events; good work adds tracking-plan entries, raw-count reconciliation, SRM checks before effects, and causal-vs-observational wording.
 
 ## Observations that count as evidence
 
-- A unit test at the tracking seam asserting the event name and properties for the user action.
-- The event observed arriving in a development project with the expected properties, then at a small production ramp.
-- A dashboard figure reconciled with a raw event count for the same sample window.
-- An experiment plan dated before exposure, a sample-ratio check result, and the primary metric and every guardrail reported with intervals.
-- A sample payload showing no personal data beyond what the stated purpose needs.
+- Seam unit test asserting event name and properties.
+- Event arriving with expected properties in dev, then small prod ramp.
+- Dashboard figure reconciled against raw event counts for the same window.
+- Pre-exposure dated experiment plan, SRM result, primary metric + guardrails with intervals.
+- Sample payload free of excluded personal data and matching consent.
 
-Tracking code in the diff, a dashboard screenshot, a p-value without an interval, or an uplift read before the window closes does not show a measured effect.
+*Does not count:* tracking code in diff, dashboard screenshot alone, p-value without interval, uplift read before window close.
 
-## The failure path to exercise
+## Failure path to exercise
 
-Instrumentation usually breaks silently. An event fires twice on a re-render, never fires on the server error path or the mobile entry point, or splits one person into two at login. Trigger the action through each entry path in a development environment and count arrivals; sign in mid-flow and confirm that one person still counts as one user; block the client script and see whether server-side events still arrive. For an experiment, compare assignment counts with the configured split before reading any metric.
+Instrumentation breaks silently: double-firing on re-render, missing on server-error/mobile paths, or splitting identity at login. Trigger every entry path in dev and count arrivals; sign in mid-flow to verify identity stitching; block client scripts to verify server events arrive; compare assignment counts to configured split before reading metrics.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- Each new or changed event has a tracking-plan entry with its name, trigger, properties, owner and the question it answers.
-- <event> arrives exactly once per <action>, on every entry path, with the expected properties, in a development project.
-- Event payloads contain none of <personal data the project excludes>, and collection follows the project's consent behaviour.
-- The experiment plan (hypothesis, primary metric, guardrails, unit, MDE, duration, decision rule) is dated before exposure.
-- The analysis opens with a sample-ratio check and reports effect sizes with intervals for the primary metric and every guardrail.
-- A dashboard figure reconciles with raw event counts for a sample window.
-- Before/after results are labelled as observational.
+- New/changed events have tracking-plan entries (name, trigger, properties, owner, question).
+- `<event>` arrives once per `<action>` across all entry paths with expected properties in dev.
+- Payloads omit excluded PII and obey consent.
+- Experiment plan (hypothesis, primary, guardrails, unit, MDE, duration, ship rule) dated pre-exposure.
+- Analysis opens with SRM check; reports effect sizes + intervals for primary and guardrails.
+- Dashboard figures reconcile with raw counts over a sample window.
+- Before/after comparisons labelled observational.
 
 ## Limits
 
-Local tests verify the instrument, not the effect. Whether the change moved the metric needs production traffic over the declared window, so that criterion stays `unverified` until the window closes, with that reason. A result from simulated or seeded data shows that the pipeline works, not that users changed their behaviour.
+Local tests verify the instrument, not user impact; real metric movement requires live traffic over the declared window and stays `unverified` until close. Seeded data proves pipeline health only.

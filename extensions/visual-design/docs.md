@@ -2,10 +2,9 @@
 
 ## Readers and their needs
 
-- **Designers and engineers extending the product** need the named direction, its adjectives, and one line on how type, colour, shape, density and motion express it, so new screens keep the same voice.
-- **The same readers need the scales and roles**: type scale, spacing, colour roles per theme, and motion tokens with a note on when productive or expressive motion applies. Show each value beside a rendered example, and keep the examples next to the tokens so they change together.
-- **Whoever touches an exception next** needs its reason and location, to tell a deliberate break from drift.
-- **Whoever ships or audits assets** needs their provenance: font licences and the distribution they cover, image and icon sources, and which content is synthetic.
-- **The owner and later reviewers** need the validated preview, findable by path and digest, beside the captures that compare it with the shipped render, each with its capture context.
-- **Maintainers of terminal surfaces** need the mapping from colour roles to ANSI colours, the symbols used for each state, and the behaviour with colour disabled.
-- **Readers of release notes** for a visible change need before-and-after renders of the affected screens.
+- **Designers and engineers extending the product**: named direction, adjectives, and one line on how type, color, shape, density, and motion express it; plus scales and roles (type, spacing, color roles per theme, productive/expressive motion tokens) shown beside rendered examples kept next to the tokens.
+- **Future editors of exceptions**: location and reason for every off-scale exception to separate intentional breaks from drift.
+- **Asset auditors/shippers**: provenance for fonts (licenses covering real distribution), images, icons, and which content is synthetic.
+- **Owner and reviewers**: validated preview (path and digest) beside comparison captures of the shipped render with capture context.
+- **Terminal surface maintainers**: color-role-to-ANSI mappings, state symbols, and no-color behavior.
+- **Release-note readers**: before-and-after renders of visibly changed screens.

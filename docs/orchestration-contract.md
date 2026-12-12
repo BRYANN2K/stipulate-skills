@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-ORCHESTRATION-CONTRACT
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Orchestrated change contract
 
 Stip's lifecycle engine supports an explicit orchestration contract for native workers. The coordinator owns approval, acceptance of contributions, final checks, documentation completion and archive. Discovery remains in the main conversation; a bounded research helper does not own discovery.

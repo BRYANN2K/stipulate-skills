@@ -2,9 +2,9 @@
 
 ## Readers and their needs
 
-- **The owner** needs a short boundaries note (what is shared, what stays private, when to revisit it) and a posts log with date, channel, URL, the claims made and any numbers disclosed. Together they make every later decision faster and keep public statements consistent.
-- **Whoever writes the next update**, often the owner's future self, needs the drafts kept in the repository next to earlier posts, plus a line on what drew useful replies and which questions came up. That keeps the cadence cheap to sustain.
-- **The product team** needs feedback from public threads turned into issues that link back to the thread, so that requests are triaged like any other input rather than decided in replies.
-- **Public readers** need updates on a rhythm they can rely on, a public roadmap with status labels and a plain statement that items are intentions rather than commitments, and corrections published where the original claim appeared, with the date.
+- **Owner**: short disclosure-boundaries note (what is shared, what stays private, when to revisit) plus a posts log (date, channel, URL, claims made, numbers disclosed) to keep decisions fast and public statements consistent.
+- **Next author (often future self)**: drafts archived in the repo beside past posts with notes on what drew useful replies and recurring questions, keeping cadence cheap.
+- **Product team**: public-thread feedback converted into issues linking back to the thread for normal triage rather than ad-hoc reply commitments.
+- **Public readers**: reliable update rhythm, a public roadmap with status labels and explicit non-commitment notice, and dated corrections published where original claims appeared.
 
-Keep unposted drafts clearly marked as drafts, with their redaction notes and claim list beside them, so the owner can post, edit or drop them without redoing the checks.
+Mark unposted drafts clearly as drafts alongside their redaction notes and claim lists so owners can post, edit, or drop them without redoing checks.

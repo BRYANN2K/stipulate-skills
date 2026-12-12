@@ -2,10 +2,10 @@
 
 ## Readers and their needs
 
-- **Analysts and engineers adding events** need the tracking plan kept current: each event's name, trigger, properties, owner, the question it answers and its version history. They also need to know where the tracking module lives and how to add an event through it.
-- **Decision-makers** need each experiment on one page: hypothesis, primary metric, guardrails, decision rule, dates, the sample-ratio check, the effect with its interval, the decision and the lesson. A searchable experiment log stops the team re-running a test that already failed.
-- **Anyone reading a dashboard later** needs the metric definitions beside it: numerator, denominator, window, filters, exclusions, and the date a definition changed. A changed definition without a note looks like a change in behaviour.
-- **Privacy and support readers** need a plain statement of what is collected, for what purpose, under which consent, and for how long. `privacy-engineering` owns the detail; analytics owes it an accurate list.
-- **Whoever is on call** needs the event-volume alert and what to check first when it fires.
+- **Analysts and engineers**: up-to-date tracking plan (event name, trigger, properties, owner, question answered, version history), plus where the tracking module lives and how to add events through it.
+- **Decision-makers**: one-page experiment records in a searchable log (hypothesis, primary metric, guardrails, decision rule, dates, SRM check, effect + interval, decision, lesson) to avoid re-running failed tests.
+- **Dashboard readers**: metric definitions beside the chart (numerator, denominator, window, filters, exclusions, definition-change dates) so definition shifts are not mistaken for behaviour shifts.
+- **Privacy and support**: plain inventory of collected data, purpose, consent basis, and retention (feeding `privacy-engineering`).
+- **On-call**: event-volume drop alerts and first-response checks.
 
-Write results in words that match the design: "caused" for a randomised comparison, "followed" or "coincided with" for a before/after view.
+Match wording to design: "caused" for randomised experiments; "followed" or "coincided with" for before/after comparisons.

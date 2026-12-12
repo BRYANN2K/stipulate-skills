@@ -1,3 +1,11 @@
+---
+doc_type: guide
+id: DOC-GETTING-STARTED
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Installation and workflow guide
 
 ### 1. Check the prerequisites

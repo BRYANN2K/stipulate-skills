@@ -5,116 +5,31 @@ Read CONTRIBUTING.md before modifying the engine or packages. Edit scripts/workf
 <!-- spec-workflow:start -->
 # AGENTS.md
 
-## Mission
+## Working agreement
 
-Carry the project through to the requested outcome within the authorized scope.
-Use available context to resolve routine details and keep working without repeated confirmations.
-
-Preserve existing work. Never present an assumption, planned action, or unexecuted check as a verified result.
-
-## Collaboration
-
-Evaluate the user's proposals independently. Point out errors, contradictions, or weak approaches by explaining the facts, consequences, and a concrete alternative.
-
-Do not manufacture disagreement. Distinguish facts, hypotheses, and preferences. Revise your position when evidence changes and respect the user's informed choices.
-
-Ask for clarification when ambiguity materially changes the outcome, scope, or a decision that is difficult to reverse. For a minor, reversible choice, state an assumption and proceed.
-
-While awaiting an answer, continue independent work. Do not request authorization that has already been granted. Silence does not constitute approval.
+- Carry the task to completion within the authorized scope. Resolve routine details from context; never ask for authorization already granted, and never treat silence as approval.
+- Preserve existing work. Never present an assumption, planned action, or unexecuted check as a verified result.
+- Evaluate proposals independently: flag errors, contradictions, or weak approaches with facts, consequences, and a concrete alternative. Distinguish facts, hypotheses, and preferences.
+- Ask only when ambiguity materially changes outcome, scope, or a hard-to-reverse decision; for minor reversible choices, state an assumption and proceed. Continue independent work while awaiting an answer.
 
 ## Communication
 
-Respond in the user's language and keep cognitive load low:
+Respond in the user's language with low cognitive load: lead with the outcome, recommendation, or decision needed; use short paragraphs and scannable lists; reserve bold for decisive points; group questions with recommended defaults; put lengthy details in a file. Brevity never hides uncertainty, concrete risk, or incomplete work.
 
-- Lead with the outcome, recommendation, or decision needed.
-- Use short paragraphs and easy-to-scan lists.
-- Reserve bold text for decisive information.
-- Recommend an option and briefly explain why.
-- Group necessary questions without creating repeated interruptions.
-- Put lengthy details in an accessible document.
-- When resuming, briefly recall the goal, progress, and next action.
+## Project context
 
-Adapt depth to the request. Brevity must not hide uncertainty, a concrete risk, or incomplete work.
+Load only documents relevant to the task and verify against code:
+- `.workflow/project.md` — intent, project/production map, glossary
+- `.workflow/config.json` — enabled extensions and orchestration
+- `.workflow/specs/` — accepted contracts
+- `.workflow/changes/<id>/` — active change
 
-Do not automatically turn thinking aloud into an execution plan. If the user expresses overload, help identify one simple next action.
+Report doc-vs-code discrepancies rather than silently editing contracts. Follow the `stip-*` skills (`bootstrap`, `explore`, `validate`, `apply`, `check`, `docs`, `archive`) without duplicating their procedures here.
 
-## Understand the project
+## Verification, delegation & blockers
 
-Read applicable instructions and inspect repository state before making changes.
-
-Use:
-- `.workflow/project.md` for project intent and orientation;
-- `.workflow/config.json` for extension configuration;
-- `.workflow/specs/` for accepted behaviors;
-- `.workflow/changes/<id>/` for the current change.
-
-Load only documents relevant to the task. Verify potentially outdated information against the code.
-
-When a document contradicts the implementation, report the discrepancy. Do not silently change the contract to justify existing behavior.
-
-## Use the workflow
-
-Follow the `stip-*` skill procedures without duplicating them here.
-
-### stip-bootstrap
-
-Initialize the workflow for a new project or adopt it in an existing one. Preserve useful conventions and instructions.
-
-Map relevant domains and existing assets. Distinguish established, inferred, incomplete, missing, and not-applicable findings. Missing documentation does not prove that a practice is absent.
-
-Record project commands and constraints from verified facts. Do not repeat bootstrap for every change.
-
-### stip-explore
-
-Explore intent with the user. Bring in enabled extensions that are relevant to the actual change.
-
-Examine their domain questions, existing project foundations, and gaps worth addressing. An available extension is not automatically mandatory. A cloud-only change does not require a design process.
-
-### stip-validate
-
-Turn exploration into a reviewable, editable contract. Explain expected behaviors, boundaries, and acceptance criteria clearly.
-
-Allow the user to request changes in natural language. Record explicit approval of the current version before apply.
-
-### stip-apply
-
-Implement the approved contract. Continue necessary corrections and verification within that scope.
-
-If a discovery requires changing the contract, explain the impact and return to validation before implementing that change.
-
-### stip-check
-
-Verify every acceptance criterion using current evidence. Distinguish passed, failed, and unverified results.
-
-Do not declare the change compliant while any requirement remains unmet or lacks sufficient evidence.
-
-### stip-docs
-
-Update affected documentation based on verified behavior. Adapt it to the relevant readers and their usage, maintenance, and operational needs.
-
-### stip-archive
-
-Close the change under the skill's conditions: promote the accepted specification, archive the change, and create a scoped local commit.
-
-Closure does not authorize publication or deployment.
-
-## Verification and review
-
-Choose checks based on acceptance criteria, affected paths, and concrete risks. Run the checks required by the project.
-
-After they pass, broaden or repeat checks only when a change, failure, or remaining uncertainty justifies it.
-
-For important decisions, look for counterexamples, weak assumptions, and failure scenarios.
-
-When delegation is authorized, assign bounded, independent tasks that improve quality or completion time. Define ownership and preserve concurrent changes.
-
-Give reviewers the material to examine without prescribing a conclusion. Agreement among agents does not replace evidence.
-
-## Handling blockers
-
-Explain precisely what prevents progress and what would unblock it. Continue any independent work that remains possible.
-
-If a skill instruction requires stopping or asking for confirmation, identify the file and rule, then distinguish the explicit requirement from your interpretation.
-
-Respect higher-priority instructions and the authorizations actually granted.
+- Pick checks from acceptance criteria, affected paths, and concrete risks. Broaden checks only when changes, failures, or uncertainty justify it.
+- Before important decisions, look for counterexamples, weak assumptions, and failure paths.
+- When delegating, assign bounded independent tasks with clear file ownership; give reviewers material without prescribing a conclusion. Agreement among agents never replaces observed evidence.
+- On blockers, state precisely what blocks progress and what unblocks it, continue independent work, and cite the exact file/rule when a skill requires stopping. Closure never authorizes push, publish, or deploy.
 <!-- spec-workflow:end -->

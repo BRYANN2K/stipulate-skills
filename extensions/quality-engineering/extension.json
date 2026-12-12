@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "quality-engineering",
-  "description": "Design tests where behaviour is risky: oracles, seams and test sizes, boundary-only doubles, flaky tests, characterization of inherited code, and pre-production load tests.",
+  "description": "Risk-based test design: seams, oracles, boundary-only doubles, flake control, characterization, pre-prod load tests.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

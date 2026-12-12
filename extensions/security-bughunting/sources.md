@@ -36,3 +36,17 @@ Practitioner synthesis from research consulted on 2026-12-06. The method is our 
 ## Credit
 
 The per-class hunting pass was first inspired by [Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter) by Sachin Sharma, code under MIT and documentation under CC BY 4.0. This package is written from the sources above; it does not copy or redistribute that project's skills, and it keeps a strictly defensive, authorized scope.
+
+## The trade's words
+
+- **Attack surface**: every entry point the change exposes, client artifacts included.
+- **Source and sink**: where untrusted data enters, and where it is interpreted.
+- **IDOR / BOLA**: reaching another principal's object by changing its reference.
+- **BFLA**: calling a function your role should not reach.
+- **BOPLA**: reading or writing properties the caller should not touch; mass assignment is the write half.
+- **SSRF**: making the server send requests to destinations the attacker picks.
+- **Business logic flaw**: legitimate features used in an unintended order, quantity or state.
+- **Limit overrun / TOCTOU**: concurrent requests slipping between a check and its use.
+- **Variant analysis**: using one bug as a seed to find its siblings.
+- **Proof of concept**: the minimal reproduction that demonstrates impact.
+- **Rules of engagement**: what may be tested, how and where.

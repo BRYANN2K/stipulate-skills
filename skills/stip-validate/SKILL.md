@@ -3,62 +3,52 @@ name: stip-validate
 description: Turn an explored change into a reviewable contract with observable AC-n criteria, an explicit out-of-scope list, a walking skeleton and vertical slices with agreed test seams, and rollback paths for one-way doors, then record the user's explicit approval of its current version.
 license: Apache-2.0
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   author: BRYANN2K
 ---
 
 # stip-validate
 
-Validate turns the exploration into a contract the user can read, challenge and approve: what will be true when the change is done, how each point will be observed, and in what order the work proves it. A good contract lets a beginner see what they agree to and an experienced engineer spot the gap quickly.
+Turn exploration into a clear, reviewable contract: what will be true when done, how each point is observed, and the slice order that proves it.
 
-## Write the contract
+## 1. Write `spec.md`
 
-Read the change proposal, relevant current specs and selected extension contributions. Write the desired contract in spec.md: scope, observable behaviour, acceptance criteria and material unresolved decisions. For an existing target, this is its complete next specification, not a delta that drops old requirements.
+Read `proposal.md`, affected specs, and selected extensions' `check.md` (for candidate criteria). Write the desired contract in `spec.md` (for an existing `--target`, write the complete next spec, never a delta that drops existing requirements):
+- **Acceptance criteria (`- AC-1: ...`):** unique, stable `AC-<number>` IDs (never domain prefixes like `AC-SEC-1`). Keep small changes crisp (4–7 observable criteria, avoiding boilerplate). Each states an observable outcome and how to verify it *before archive* (include an explicit `AC-n` for any user-requested docs such as usage guide or migration/rollback notes). Keep post-release production success signals in `proposal.md` (criteria requiring real prod traffic stay `unverified` and block check).
+- **Out of scope:** explicit list of what this change leaves out.
+- **Open decisions:** keep material unresolved choices visible as questions.
+- **Extension candidates:** adopt useful items from `check.md` as normal `AC-n` lines; extensions create no parallel spec or implicit obligations (hard requirements come only from the contract, engine, or declared external obligations like WCAG/law).
+- **If `.workflow/org/` exists:** add `Lane: <lane> — <reason>` and a `## Gates` section listing every validate gate (`- <gate>: applies — <answer>` or `not-applicable — <why>`; actual answers, never promises).
 
-- **Acceptance criteria.** Use `- AC-1: ...` lines with unique, stable identifiers. Each states an observable outcome and how it can be tested: "An export filtered to March contains only March rows, shown by a test on the export endpoint", rather than "Filtering works". Write criteria the change can meet before archive. The production success signal stays in proposal.md, to watch after release: a criterion that needs real traffic stays `unverified`, and the change cannot pass check.
-- **Out of scope.** List what this change deliberately leaves out, so the boundary is reviewable and later requests have a home.
-- **Open decisions.** Keep the material ones visible as questions; a plan or checklist does not settle a decision.
+Explain the contract to the user in plain language: what changes for whom, what stays unchanged, what is risky, and (under an org) lane + gate decisions.
 
-Then explain the contract to the user in plain language: what changes for whom, what stays the same, and what is risky.
+## 2. Shape `tasks.md` (when decomposition helps)
 
-## Shape the plan
+`tasks.md` is part of the approved contract (a plan, not a progress tracker; keep discovery in `proposal.md`):
+- **Walking skeleton first:** one thin end-to-end path through every layer proving wiring early.
+- **Vertical slices:** each slice delivers observable behaviour, names its `AC-n` and dependencies (avoid horizontal layer-by-layer plans).
+- **Test seams:** agree the public interfaces tests attach to (HTTP endpoint, exported function, CLI command) so tests survive refactoring.
+- **Shared interfaces:** when work splits across surfaces or agents, one task owns the interface file (types/schema/API) and others only read it.
+- **Risky / one-way doors:** use **expand–contract** for schema/API changes and state an explicit **rollback path** (or safeguard: backup, dry run, staged rollout).
 
-Create tasks.md only when decomposition helps, and keep detailed discovery in proposal.md. It is part of the approved contract: a plan, not a progress tracker.
+## 3. Orchestration (schema v2)
 
-- **Walking skeleton first.** A walking skeleton is one thin path that runs end to end through every layer, such as a request that reaches the database and comes back to the screen, with almost no behaviour. It proves how the pieces connect before effort goes into any one of them.
-- **Vertical slices.** Each following slice crosses the layers it needs and delivers working behaviour a person or a test can observe. It names the `AC-n` it covers and the slices it depends on. Horizontal layers, all the models and then all the endpoints, push integration risk to the end.
-- **Test seams.** A seam is a public interface where tests attach: an HTTP endpoint, a module's exported function, a CLI command. Agree them now, so apply writes tests against behaviour that survives refactoring.
-- **Interface contract first.** When work splits across front end and back end, or across agents, one task owns the shared interface file (types, schema, API description) and the others only read it. A needed change goes back to the coordinator, and to the user when it alters approved behaviour, because a silent edit breaks every reader at once.
-- **Risky changes.** For a risky schema or API change, use **expand–contract**: add the new shape beside the old, move readers and writers over, then remove the old shape in a later step, so each step is safe to deploy and to reverse. Give every one-way door, a decision costly to reverse, a **rollback path**: how to return to a working state if it fails, or, where none exists, the safeguard taken first, such as a backup, a dry run or a staged rollout.
+If using native orchestration, read [references/orchestration.md](references/orchestration.md) and submit `execution-plan.json` via `stip_plan` (OpenCode) or `plan <id> --file <plan-json>` (use `--migrate` + re-approval for an already-approved v1 change). Include a separate verification task and relevant docs work. Under an org, each task role must allow its phase, every apply task maps a slice with ≥1 `AC-n`, overlapping `write_paths` in the same phase require `depends_on`, and shared interfaces belong in one task's `write_paths` and others' `read_paths`.
 
-## Using extension references in this phase
+## 4. Validate & approve
 
-Read each selected extension's `check.md` for candidate criteria. They are candidates, not a checklist: adopt the useful ones and rewrite them as observable `AC-n` lines in the one shared spec.md. The engine only recognizes `AC-<number>` and never remaps domain identifiers, so a form like `AC-SEC-1` stays out. Extensions create no parallel specification or approval. Hard requirements come from the approved contract, the engine, or an external obligation the project declared in its spec, such as a law, a chosen WCAG level or a security standard.
+1. Run `validate <id>` and present the files. Validation checks structure and clears stale approvals; iterate on user feedback.
+2. **Explicit approval required** (silence never approves). Only after explicit user agreement run:
+   ```text
+   approve <id> --by user --ack-user-approval
+   ```
+   (Never use `--ack-user-approval` to bypass user review. With the Claude Code mod, approval comes only from the person via its band or `/stip-approve`. To withdraw approval without file edits: `runtime revoke-approval <id> --reason <why>`, adding `--force-phase` once apply started.)
+3. Stop after presenting the validated contract until the user explicitly approves. Once approved, run `approve <id> --by user --ack-user-approval` and **execute `start` → `stip-apply` → `stip-check` → `stip-docs` → `stip-archive` in one continuous pass** without pausing between phases (stop only on a real blocker, failed gate needing user input, or contract change).
 
-## Orchestration
-
-For native orchestration, read [references/orchestration.md](references/orchestration.md). Prepare a compact `execution-plan.json` with stable task IDs, roles, phases, criteria, dependencies, file ownership and objectives. Use OpenCode's `stip_plan` tool when available, or `plan <id> --file <plan-json>`. This explicitly opts the change into state schema v2 and binds the semantic task graph to approval. A previously approved or started v1 change requires `--migrate` and renewed approval; do not silently convert it. Include a separate verification task/session and relevant documentation work without creating a task for every installed extension.
-
-The slices map onto apply tasks: one task per slice, the walking skeleton included, and the engine requires each task to name at least one `AC-n`. Use `depends_on` for their order and `write_paths` for ownership; same-phase tasks whose write paths overlap must depend on each other. The shared interface file sits in one task's `write_paths` and in the others' `read_paths`.
-
-## Approval
-
-Run `validate <id>` and present the files to the user. Validation checks structure and invalidates a stale approval; it does not approve meaning. Continue editing through natural-language feedback. An explicit request to apply the presented, unchanged contract can supply approval; silence cannot.
-
-Only after that agreement run `approve <id> --by user --ack-user-approval`. This flag is an audit attestation, not user authentication. Never invoke it to bypass the user's review. If the user withdraws an approval without changing the files, run `runtime revoke-approval <id> --reason <why>`, adding `--force-phase` once apply has started. With the Claude Code mod, approval comes only from the person through its band or `/stip-approve`, as the orchestration reference describes.
-
-Stop after a reviewable draft unless approval/apply was actually requested. The next operation is stip-apply.
-
-## What the engine enforces
-
-User approval cannot be disabled and is bound to the contract digest. Proposal, spec, optional tasks, target and selected extension guidance are bound to approval. Text changes to these documents invalidate approval, including wording corrections. V2 additionally binds semantic execution-plan changes; model settings and mutable worker progress remain outside the approved files. The engine rejects a spec without `AC-n` criteria, with duplicate identifiers, or with TODO, TBD or FIXME markers. Apply refuses to start without a current approval.
-
-## Runtime
-
-Use the Python runtime bundled with this skill, independent of the current directory:
+## Runtime & Engine Locks
 
 ```text
 python3 <this-skill-directory>/scripts/workflow.py --root <physical-project-root> <command>
 ```
 
-Python 3.10+ and Git are required for implementation and archive. Run `--help` or `<command> --help` for exact arguments. The runtime is offline and never installs tools. System/developer instructions, current user intent and environment permissions remain authoritative.
+Offline runtime (Python 3.10+, Git; `--help` for arguments). Approval is mandatory and digest-bound to `proposal.md`, `spec.md`, optional `tasks.md`, target, selected extensions, org files (if any), and v2 plan: any edit invalidates approval. Engine rejects missing/duplicate `AC-n`, `TODO`/`TBD`/`FIXME`, or missing org lane/gates.

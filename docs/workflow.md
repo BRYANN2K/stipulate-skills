@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-WORKFLOW
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Stip core contract — schema v1
 
 `2.0.0` is the repository package version; `schema_version: 1` is the workflow file schema. Python 3.10+ is sufficient for the runtime. CLI project paths refer to the target project, never implicitly to the skill's installation directory.

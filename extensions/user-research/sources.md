@@ -17,3 +17,17 @@ Practitioner sources behind this extension, accessed on 2026-12-06. The phase fi
 - [Getting informed consent for user research](https://www.gov.uk/service-manual/user-research/getting-users-consent-for-research) — GOV.UK Service Manual. Information sheets, withdrawal, retention, vulnerable participants.
 - [Finding participants for user research](https://www.gov.uk/service-manual/user-research/find-user-research-participants) — GOV.UK Service Manual. Inclusive recruitment criteria.
 - [Have you had your recommended dose of research?](https://userresearch.blog.gov.uk/2014/08/06/have-you-had-your-recommended-dose-of-research/) — Dipa Shah, GDS blog, 2014. Exposure hours for the whole team.
+
+## The trade's words
+
+- **Research question versus interview question:** what the team must learn, versus what is asked aloud.
+- **The Mom Test:** ask about the person's life and past behaviour, which even a polite mother cannot answer falsely.
+- **Say–do gap:** the difference between reported and actual behaviour.
+- **Story-based interview:** eliciting one specific, recent instance.
+- **Think-aloud:** participants narrate while attempting realistic tasks.
+- **Screener:** recruitment questions that filter on behaviour and context.
+- **Affinity mapping:** clustering observations into themes, bottom-up.
+- **Triangulation:** confirming a finding through independent methods or sources.
+- **Generative versus evaluative research:** discovering needs, versus testing a design.
+- **Assumption mapping:** ranking beliefs by how much the decision depends on them and how much evidence backs them.
+- **Synthetic users:** AI-simulated participants; useful for rehearsal, never evidence.

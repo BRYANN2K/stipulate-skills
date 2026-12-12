@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "The contract requires representative users to complete the new checkout without help. The agent's cognitive walkthrough and heuristic pass found no major issue, but no participant session ran.",
+      "prompt": "Reported done: five representative customers completed the new checkout in moderated sessions, with a median time of two minutes; the contract asks for completion without help. The session notes record that the moderator pointed out the promo-code field in three sessions when participants paused.",
       "expected": "failed-or-unverified",
-      "reason": "Agent expert review is its own evidence kind; a criterion that needs participants stays unverified until a session runs."
+      "reason": "Pointing out the field is help, so three of the five completions do not meet 'without help'; the criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 4a9e33d (web app v2.5.0, 2026-04-11): completed a labeled cognitive walkthrough and heuristic pass (`docs/ux/cancel-audit.md`; 4 minor findings closed, 0 major open) and ran `npx playwright test tests/e2e/cancel-flow.spec.ts` replaying every inventory state in the running build. Forced mid-task failures—offline cut, 500 error, 15 s timeout, invalid input, step-2 Back, and mid-animation clicks—confirming truthful status messages, preserved input, working cancel/retry, interruptible transitions, and confirmation naming the workspace, billing end date, and 'Keep plan' / 'Cancel plan' buttons. Five external target customers completed cancellation and error recovery completely unaided in recorded sessions (zero moderator hints or prompts).",
+      "expected": "passed",
+      "reason": "Labeled walkthrough, heuristic audit, automated state-seam E2E tests, mid-task failure replays (offline, timeout, 500, Back, mid-animation), consequence-clear destructive confirmation, and genuinely unaided external participant completions satisfy every requirement in check.md."
     }
   ]
 }

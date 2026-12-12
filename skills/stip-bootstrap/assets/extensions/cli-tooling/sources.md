@@ -34,3 +34,16 @@ Sources were accessed on 2026-12-06, and the terminal UI and escape-sequence sou
 ## Credit
 
 The writing approach follows Stip's guide for agent-facing text, adapted from Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **stdout / stderr:** the data stream versus the diagnostic stream.
+- **Exit status:** the 0–255 result code that scripts test.
+- **TTY / `isatty`:** whether a stream is attached to a terminal.
+- **SIGINT / SIGPIPE:** the interrupt from Ctrl-C, and the signal for writing to a closed pipe.
+- **Raw mode / alternate screen:** terminal states a TUI enters to read single keys and draw full-screen, and has to leave on exit.
+- **Escape sequence:** bytes starting with ESC that a terminal interprets as commands rather than text.
+- **Idempotent:** running twice has the same effect as running once.
+- **Dry run:** a preview of what a command would change, with no side effects.
+- **`NO_COLOR`:** an environment variable that, when set to any non-empty value, turns off ANSI colour.
+- **Hyrum's law:** every observable behaviour ends up depended on.

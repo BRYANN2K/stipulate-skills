@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "Explore: extension selection",
+  "description": "The relevant and irrelevant cases from every extension's evaluation.json. The agent sees the explore skill and the catalog, then selects extensions. A relevant case passes when its extension is selected; an irrelevant case passes when it is not.",
+  "kind": "selection",
+  "skill": "stip-explore",
+  "source": {"type": "extension-cases", "cases": ["relevant", "irrelevant"]},
+  "trials": 1,
+  "configurations": ["before-claude", "after-claude", "after-codex"]
+}

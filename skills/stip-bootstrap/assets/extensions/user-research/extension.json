@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "user-research",
-  "description": "Test a costly belief about people with the least research that changes the decision, and run the participant studies other domains hand over.",
+  "description": "Test costly beliefs about users with minimal decisive research and participant studies.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

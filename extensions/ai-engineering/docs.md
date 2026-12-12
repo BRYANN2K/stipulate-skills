@@ -2,9 +2,9 @@
 
 ## Readers and their needs
 
-- **The maintainer** needs the pinned model and prompt versions and where prompts live, how to run the graded set and add a case, the thresholds and why they were chosen, how each judge was checked, the current failure taxonomy, and, for search, the judged query set and the ranking configuration it was measured on.
-- **The operator on call** needs a runbook: how to switch the feature off or to its fallback, how to swap or roll back a model (with the set run that must precede it), how to respond to a cost spike, how to handle a harmful output or a suspected injection, and where to read traces with personal data redacted.
-- **The user** needs plain help: what the feature does and where it stops, how to open the sources behind an answer, and how to report a wrong one.
-- **The future maintainer** needs a decision record for the choice of design (single call, chain or agent) and for the model choice with its cost, latency and quality figures.
+- **Maintainers**: pinned model and prompt versions, prompt locations, one-command eval instructions, how to add cases, threshold rationale, judge validation method, current failure taxonomy, and (for search) judged query set + measured ranking configuration.
+- **On-call operators**: runbook to disable the feature or switch to fallback, swap/roll back models (with mandatory pre-switch eval run), respond to cost spikes, handle harmful output or suspected injection, and inspect PII-redacted traces.
+- **Users**: plain help explaining feature capabilities and limits, how to inspect cited sources, and how to report wrong answers.
+- **Future maintainers**: decision records for architecture (single call vs. chain vs. agent) and model choice with cost, latency, and quality figures.
 
-Keep secrets out of prompts and examples, and point to the project's privacy policy for what may be logged.
+Keep secrets out of prompts and examples; link the project's privacy policy for logging rules.

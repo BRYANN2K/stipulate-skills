@@ -15,3 +15,17 @@ Practitioner sources behind this extension, accessed on 2026-12-06. The phase fi
 - [50 things we've learned about building successful products](https://posthog.com/newsletter/50-product-learnings) — Ian Vanagas, PostHog, 2025. Secondary here; fake doors and analytics from launch.
 
 Optimizely's Stats Engine page, cited in the previous version, no longer resolves and was dropped.
+
+## The trade's words
+
+- **OEC (overall evaluation criterion):** the metric that decides.
+- **Guardrail metric:** a metric that must not degrade beyond a declared margin.
+- **Tracking plan:** the specification of events, triggers, properties and owners.
+- **SRM (sample ratio mismatch):** the observed split differs from the configured one; the result is void until diagnosed.
+- **A/A test:** identical variants run to validate the pipeline.
+- **MDE and power:** the smallest effect worth detecting, and the chance of detecting it if it is real.
+- **Peeking:** repeated significance checks that inflate false positives.
+- **Twyman's law:** a figure that looks interesting or different is usually wrong.
+- **Novelty effect:** a short-lived reaction to the change itself.
+- **Triggering:** analysing only the users who reached the changed experience.
+- **Vanity versus actionable metric:** a total that only grows, versus a per-user rate that responds to a change.

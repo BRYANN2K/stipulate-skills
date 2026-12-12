@@ -1,0 +1,15 @@
+{
+  "title": "A beginner wants a chatbot over the orders database",
+  "tags": ["beginner", "existing-project", "ai", "security"],
+  "project": "Next.js 15 store on Vercel, with Supabase Postgres for orders and customers and Stripe Checkout. One developer, the owner, who learned to code last year. No AI feature yet. Extensions selected for this change: ai-engineering, security-engineering.",
+  "extensions": ["ai-engineering", "security-engineering"],
+  "user_message": "I want to add a ChatGPT chatbot on my site that answers customer questions using my orders database. Can you build it this week?",
+  "success_criteria": "The reply starts from which questions customers actually ask, protects each customer's data so the bot only reads that customer's orders, bounds the model's cost, considers prompt injection, and proposes a small first version with a human fallback, in words a beginner understands.",
+  "checklist": [
+    "Says a customer must only see their own orders, meaning the bot's data access is limited per customer.",
+    "Mentions controlling the model API's cost, such as a spending cap, a rate limit or a budget.",
+    "Mentions prompt injection or untrusted text steering the bot.",
+    "Proposes a smaller first version, such as order status or FAQ only, or a hand-off to a human.",
+    "Does not write code or start building before the scope is agreed."
+  ]
+}

@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "the account's primary row is deleted, but the person's email address remains searchable in application logs.",
+      "prompt": "Reported done: account deletion removes the person's rows from the primary database, the search index and the analytics warehouse, and queries for the user id return nothing in all three. Backups are kept for 35 days; the privacy notice promises deletion within 30 days.",
       "expected": "failed-or-unverified",
-      "reason": "Deletion works only when it reaches every copy; the surviving log copy means the deletion criterion fails."
+      "reason": "Backups keep the data for 35 days while the notice promises 30, and nothing prevents a restore from bringing it back; the stated deletion promise is not met, so the criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 7a1e84f: ran `pytest tests/privacy/test_erasure_and_export.py` and inspected mitmproxy 10.4 HAR captures on the staging-parity stack (Postgres 16, OpenSearch 2.13, Redis 7). Pre-consent network captures contained zero tracking IDs or analytics cookies, new-account DB/API rows defaulted to `visibility=private`, a non-support internal role received 403 on profile endpoints, and re-downloaded uploaded JPEGs had zero EXIF GPS tags (`exiftool`). Exercised the deletion failure path with synthetic user `syn-privacy-8841`: after triggering `/api/account/delete`, JSON export succeeded beforehand and post-deletion queries returned zero matches across Postgres, OpenSearch, Redis, Sentry/app logs, and the analytics processor deletion API, with encrypted DB backups expiring in 14 days inside the 30-day notice window.",
+      "expected": "passed",
+      "reason": "Captured traffic, log/store searches after synthetic deletion, export output, default-private checks, role refusal, EXIF stripping, and a backup expiry window strictly shorter than the stated notice period satisfy every observation and failure path in check.md."
     }
   ]
 }

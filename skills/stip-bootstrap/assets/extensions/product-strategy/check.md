@@ -2,34 +2,29 @@
 
 ## Review lens
 
-The product engineer first asks whether an outsider could restate the problem, who has it and what they do today, in two sentences, without naming the solution. Then: can the first target user complete the job end to end in what was built?
-
-Acceptable work matches the contract. Good work leaves the bet testable: the signal is instrumented, its baseline is recorded or has a dated plan to capture it, the review date and stop criteria are written down, and the delivered scope fits the appetite with the cuts named.
+First confirm an outsider can restate the problem, target user, and today's workaround in two sentences without naming the solution—then verify the first target user completes the job end to end in the running build. Good work leaves the bet testable: outcome instrumented, baseline recorded (or dated capture plan), review date and stop criteria written, scope inside appetite with cuts listed.
 
 ## Observations that count as evidence
 
-- A walkthrough of the running build as the first target user, from trigger to outcome, with each step recorded and no fallback to the old workaround.
-- The success event observed arriving with its expected properties in a development environment, and a query that returns the baseline with its date.
-- The proposal or decision record listing the options compared, the riskiest assumption, the test used and its result.
-- The delivered scope set against the appetite, with the list of items cut.
+- Running-build walkthrough as first target user (trigger → outcome), recording every step with zero fallback to the old workaround.
+- Outcome event observed firing with expected properties in dev + query returning dated baseline.
+- Proposal/decision record listing compared options, riskiest assumption, test method, result.
+- Delivered scope vs. appetite with cut items listed.
+- **Does NOT count:** Roadmaps, value-proposition canvases, personas, stated intent, confident narratives, or code presence alone (output, not outcome).
 
-A roadmap, a value proposition canvas, a persona, a stated intention or a confident narrative frames the bet; it does not settle it. A feature present in the code proves the output, not the outcome.
+## Failure path to exercise
 
-## The failure path to exercise
-
-Product work usually fails quietly. The feature ships, but the first user still needs the old workaround for one step, or nobody can read the signal because no baseline exists. Walk the job from its trigger to its outcome in the running build and note every step where the user would leave the product: export to a spreadsheet, message support, ask a colleague. Then run the signal query. An empty result or a missing baseline means the bet cannot be judged yet.
+Walk the job end to end in the running build and flag every step where the user leaves the product (spreadsheet, support ping, colleague). Run the signal query—empty output or missing baseline means the bet cannot be judged yet.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`:
-
-- The first target user can complete <job> in the running build, from <trigger> to <outcome>, without the current workaround.
-- The success signal <behaviour> is instrumented, and its baseline is recorded with a date, or the proposal holds a dated plan to capture it before exposure.
-- The riskiest assumption is named with its test and result, or marked untested with the reason.
-- The options compared and the reason for the choice are recorded.
-- The delivered scope fits the declared appetite, and the items cut are listed.
-- A review date, stop criteria and the exposure plan (audience, flag) are recorded.
+- First target user completes `<job>` from `<trigger>` to `<outcome>` in running build without current workaround.
+- Success signal `<behaviour>` is instrumented with dated baseline (or dated pre-exposure capture plan).
+- Riskiest assumption named with test and result (or untested with reason).
+- Compared options and choice rationale recorded.
+- Delivered scope fits declared appetite; cut items listed.
+- Review date, stop criteria, and exposure plan (audience, flag) recorded.
 
 ## Limits
 
-Whether the bet paid off needs real users over the review window. An outcome criterion therefore stays `unverified` at check, with that reason, until the window closes. A demand test run with stand-ins, or the agent's own judgment of value, is a hypothesis. The keep-or-remove decision belongs to the owner.
+Bet payoff requires real users over the review window, keeping outcome criteria `unverified` at check time until it closes. Stand-in demand tests and agent value judgments stay hypotheses; the owner makes the keep/remove call.

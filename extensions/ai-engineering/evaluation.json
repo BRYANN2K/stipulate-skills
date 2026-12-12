@@ -23,9 +23,15 @@
     },
     {
       "id": "insufficient",
-      "prompt": "A prompt tweak fixes the answer the user reported, but the graded set was not rerun and no report records the prompt version.",
+      "prompt": "Reported done: prompt v14 fixes the answer the user reported, and the graded set of 120 cases was rerun: 117 pass, against 116 for v13. The report links the run, whose trace records model fast-2 and prompt v13.",
       "expected": "failed-or-unverified",
-      "reason": "One fixed example does not show the rest of the set still passes, so the quality criterion stays unverified until the set is rerun against the recorded versions."
+      "reason": "The linked run records prompt v13, not v14, so the score belongs to the old prompt; the graded result of the change stays unverified until the set runs on v14."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 9a2f41c: ran eval harness v2.4 on support-qa-dataset v7 (180 cases) with model gpt-4o-2024-11-20 and prompt v15, beating thresholds across all failure modes (grounding 96.7% vs >=95%, refusal 98.0%, pass^3 94.4%) with zero regressions vs v14 and judge-to-human agreement kappa=0.89 on 60 held-out labels. Retrieval nDCG@5 rose from 0.78 to 0.86 with no previously passing query regressing, and empty-retrieval cases returned the no-source fallback. Failure-path tests confirmed an injected 5s timeout and malformed JSON triggered the safe fallback without side effects, while 12 indirect prompt-injection docs caused 0 unauthorized tool calls or outbound leaks; p95 latency was 1.8s (<=3s) at $0.004/task (<=0.01).",
+      "expected": "passed",
+      "reason": "The eval ran on the current commit with pinned model, prompt, and dataset versions, covering per-mode thresholds, calibrated judge agreement, retrieval non-regression, multi-run consistency, timeout/malformed fallbacks, indirect injection resistance, and cost/latency budgets."
     }
   ]
 }

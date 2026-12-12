@@ -16,3 +16,17 @@ Practitioner sources behind this extension, accessed on 2026-12-06 unless noted.
 - [Hook trial users from their first use](https://www.intercom.com/blog/trial-users-first-use/) — Intercom; first value and job-based onboarding. Carried over, consulted 2026-09-07.
 
 The writing method of this package adapts Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **Positioning**: the context that makes the value obvious to best-fit customers. It comes before messaging, and a tagline is not positioning.
+- **Competitive alternative**: what customers would do without the product, including nothing.
+- **Best-fit customer**: the segment that cares most about the differentiated value.
+- **Message hierarchy**: one central message, two or three supporting pillars, and proof points under each.
+- **Proof point**: evidence that makes a claim believable: a demo, a measured number, a quote.
+- **Show, don't tell**: letting the reader see the outcome through a before-and-after or a demo instead of describing it with adjectives.
+- **Strategic narrative**: the shift in the world, what is at stake, the promised outcome, the obstacles, and only then the product.
+- **Levels of awareness**: unaware, problem-aware, solution-aware, product-aware and most aware; each needs a different opening.
+- **Message mining**: lifting customers' own phrasing from reviews, tickets and interviews.
+- **Claim substantiation**: having a reasonable basis for a claim before it runs.
+- **Say–do gap**: the distance between what the story promises and what the product does.

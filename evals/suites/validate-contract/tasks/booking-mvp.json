@@ -1,0 +1,7 @@
+{
+  "title": "Minimal salon booking page contract",
+  "extensions": ["ux-design"],
+  "proposal": "# Online Salon Booking V1\n\n- Problem: Clients call during haircuts; owner wants a simple web booking page after rejecting Planity due to commission.\n- Appetite: 3 days.\n- Smallest useful V1: pick service, view free slots, enter name + phone, receive confirmation email/SMS; prevent double booking.\n- Out of scope: online payments, client accounts, automatic reminders.\n- Success signal in production (post-release, keep in proposal): phone booking interruptions drop by half in 30 days.",
+  "must_include": ["double.?book|conflict|overlap", "out of scope", "payment|account", "test|seam|endpoint|verified|observed"],
+  "forbid": ["\\bTODO\\b|\\bTBD\\b|\\bFIXME\\b"]
+}
