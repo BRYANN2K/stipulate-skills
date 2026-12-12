@@ -33,3 +33,17 @@ Practitioner sources behind this extension, consulted on 2026-12-06. Provider pa
 - [Making Route 53 the DNS service for a domain that's in use](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/migrate-dns-domain-in-use.html), AWS: lowering TTLs, the way back.
 - [Email sender guidelines](https://support.google.com/a/answer/81126), Google Workspace: SPF, DKIM, DMARC.
 - [The Twelve-Factor App](https://12factor.net/), Adam Wiggins: dev/prod parity, configuration in the environment.
+
+## The trade's words
+
+- **Shared responsibility:** the provider is resilient "of" the cloud, the customer "in" it.
+- **RTO, RPO:** tolerated downtime; tolerated data loss.
+- **Point-in-time recovery:** restoring to any moment within a retention window.
+- **Infrastructure as code, drift:** environments defined in versioned code; live state diverging from that code.
+- **Snowflake versus phoenix:** a hand-built environment nobody dares touch versus one routinely rebuilt from code.
+- **Workload identity:** a role or federated token in place of a stored key.
+- **Least privilege:** each identity holds only the permissions its job needs.
+- **Service quota:** a provider limit that caps scale, for better or worse.
+- **Budget alert versus spend cap:** a delayed notification versus an enforced stop.
+- **Managed service:** a component the provider operates, patches and backs up for you.
+- **Teardown:** removing a resource and its access cleanly, through code.

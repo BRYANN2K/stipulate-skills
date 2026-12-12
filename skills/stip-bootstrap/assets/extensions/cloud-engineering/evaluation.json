@@ -26,6 +26,12 @@
       "prompt": "Reported done: point-in-time recovery is enabled, and a restore drill met the four-hour RTO: the 02:00 snapshot was restored into a new instance in 47 minutes and the application connected to it. The drill database holds 2 GB; production holds 1.8 TB.",
       "expected": "failed-or-unverified",
       "reason": "Restore time grows with data size, so 47 minutes for 2 GB says nothing about 1.8 TB; the RTO criterion stays unverified until a restore of representative size is timed."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 8a3f15e: ran terraform apply (v1.9.8) in staging and prod, confirmed a second terraform plan showed 0 changes, and destroyed/rebuilt staging cleanly from code with owner/env tags verified on 100% of resources. Live RDS Postgres (deletion protection on, 35-day PITR) completed a dated restore drill (2026-03-19) on a production-size 1.6 TB snapshot into a scratch instance in 52 min (within 4h RTO) with checksum queries passing. Access checks confirmed dev IAM role received AccessDenied writing prod S3/RDS, CI and workloads use OIDC/IAM roles with 0 static keys, ACM auto-renewal plus expiry alarms are active, and an $800/mo budget alert plus max-4-node autoscaling hard cap are enforced.",
+      "expected": "passed",
+      "reason": "Live infrastructure checks on the current commit verified idempotent IaC and non-prod rebuild, a production-scale timed restore drill, live deletion protection and PITR, denied cross-environment access, zero static keys, TLS monitoring, tags, and hard spend/scaling caps."
     }
   ]
 }

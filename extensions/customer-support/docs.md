@@ -2,9 +2,9 @@
 
 ## Readers and their needs
 
-- **Users** need help articles titled by symptom, one task each, simplest fix first, ending with how to reach a person and what to include. Where the product shows error codes, they need a reference that explains each code and its next step.
-- **Whoever answers support** needs the saved replies, a known-issues list with workarounds and expected fix versions, the escalation path with severity levels and the handoff template, and a short guide to reading diagnostics and looking a user up by reference ID.
-- **Engineers on call** need a recovery runbook for every failure that puts data or money at risk: how to confirm the impact, the recovery steps, how to verify them, and who to tell.
-- **The product owner** needs the contact reasons for the release, with counts over a dated window and links from recurring causes to backlog items, so that support feeds product decisions.
+- **Users:** symptom-titled help articles (one task each, simplest fix first, ending with contact route and what to include) plus an error-code reference mapping codes to next steps.
+- **Support responders:** saved replies, known-issues list with workarounds and target fix versions, escalation path with severity levels and handoff template, and a short guide to reading diagnostics and looking up reference IDs.
+- **On-call engineers:** recovery runbooks for any data- or money-risking failure covering impact confirmation, recovery steps, verification, and notifications.
+- **Product owner:** release contact reasons with counts over a dated window and links from recurring causes to backlog items.
 
-Write each piece in the vocabulary customers use, keep the article, the saved reply and the error message saying the same thing, and update an article each time a support conversation reveals that it fell short.
+Use customer vocabulary throughout, keep error messages, help articles, and saved replies saying the same thing, and update articles whenever a live ticket exposes a gap.

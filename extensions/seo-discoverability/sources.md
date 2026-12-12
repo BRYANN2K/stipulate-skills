@@ -34,3 +34,18 @@ Others:
 - [Getting started with schema.org](https://schema.org/docs/gs.html) — Schema.org vocabulary. Carried over, consulted 2026-09-07.
 
 The writing method of this package adapts Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **Crawl / render / index / serve**: the stages a page passes through on its way to results.
+- **Canonical URL**: the representative URL chosen among duplicates.
+- **`noindex` versus `Disallow`**: an indexing directive versus a crawl restriction.
+- **Soft 404**: an error or empty page served with a 200 status.
+- **Semantic structure**: HTML that states what things are (headings, main content, real links, language), which helps bots parse the page and assistive technology read it.
+- **Structured data (JSON-LD)**: machine-readable facts about visible content that can make a page eligible for a rich result.
+- **Core Web Vitals**: field measures of loading, responsiveness and visual stability that are part of page experience.
+- **`hreflang`**: annotations linking language and regional versions of a page.
+- **Crawl budget**: how much of a very large site an engine will crawl; rarely a concern below about a million pages.
+- **Scaled content abuse**: mass-produced pages made mainly to manipulate rankings, whoever or whatever writes them.
+- **URL Inspection / Page indexing report**: Search Console's views of how Google sees a URL and why it is or is not indexed.
+- **User-agent token**: a robots.txt name such as `Googlebot`, `OAI-SearchBot`, `GPTBot` or `Google-Extended`.

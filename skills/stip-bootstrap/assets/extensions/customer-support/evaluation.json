@@ -26,6 +26,12 @@
       "prompt": "Reported done: the help article for stalled sync was written from the reproduced case, two agents reviewed it, and the error screen links to it. Its steps are: sign out, sign in, then wait for the sync to finish. Its last line reads: 'If the problem persists, contact us.'",
       "expected": "failed-or-unverified",
       "reason": "'Wait for the sync to finish' gives no time or sign to wait for, 'contact us' gives no route or data to collect, and nobody followed the steps on the reproduced case; neither recovery nor escalation is shown, so the resolution criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 4a9c30d: triggered the large-file sync stall on a 2.5 GB staging fixture; the UI showed the cause, next step, and reference ID SYNC-84F2A1, which resolved to the exact log line and admin view. A non-author teammate followed article KB-412 verbatim on the reproduced case and resolved it in 4 minutes, while a forced unrecoverable fixture escalated a test ticket with repro, version, and ID to the named Sync On-Call owner. Diagnostics redacted a seeded API bearer token while preserving version/env fields, and a side-by-side audit confirmed saved reply SR-19 matched KB-412 in steps and wording.",
+      "expected": "passed",
+      "reason": "Reproduced failure-path checks on the current commit verified actionable error output and ID-to-log lookup, non-author verbatim article resolution and escalation delivery, secret redaction in diagnostics, and saved-reply parity."
     }
   ]
 }

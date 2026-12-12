@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "product-strategy",
-  "description": "Frame a change that commits product direction as a bet: the job, who it serves first, the evidence, what to cut and how to tell it paid off.",
+  "description": "Frame directional bets: user job, first audience, evidence, what to cut, and payoff criteria.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

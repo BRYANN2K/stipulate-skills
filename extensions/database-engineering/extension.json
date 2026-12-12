@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "database-engineering",
-  "description": "Change schemas, queries and stored data without losing data or stopping the service: constraints, expand–contract migrations, measured indexes and timed restores.",
+  "description": "Safe schema/query/data changes: DB constraints, expand-contract migrations, measured indexes, timed restores.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

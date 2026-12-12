@@ -3,64 +3,42 @@ name: stip-apply
 description: Implement an approved change. Record its baseline with start, prefactor, build the walking skeleton and then one vertical slice at a time test-first at the agreed seams, and correct within the contract until the change is ready for stip-check.
 license: Apache-2.0
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   author: BRYANN2K
 ---
 
 # stip-apply
 
-Apply builds the approved contract in the existing stack, in small steps that keep the system runnable. The tech lead's aim is a change that works end to end early and stays easy to review.
+Implement the approved contract in small, runnable steps so the system works end-to-end early and stays easy to review.
 
-## Start
+## 1. Start & build
 
-Read the current proposal and spec; use `status` to verify the approval. Run `start <id>` before source changes. It binds a baseline, detects preexisting work and refuses an unapproved or changed contract.
+1. Verify approval via `status <id>`, load surgical context via `brief <id> --phase apply [--task <task-id>]` (avoids re-reading full discovery history), and read **only** the selected extensions' `apply.md`. Run `start <id>` before any source edits (binds baseline, refuses unapproved/modified contracts).
+2. **Prefactor first:** if code resists the next slice, restructure first with behaviour unchanged and tests green.
+3. **One slice at a time:** build the walking skeleton, then each vertical slice in plan order, keeping the system runnable after each slice.
+4. **Red → Green → Refactor at the agreed seams:**
+   - Write a failing test stating the behaviour and confirm it fails.
+   - Write the minimal code to pass, then clean up while green.
+   - Mock only at system boundaries (network, clock, third parties). Where no seam exists (layout, infra), observe directly (render, dry run) and note it.
+5. Run affected checks continuously and fix regressions caused by this change until all contracted behaviour is complete.
 
-## Build
+## 2. Keep the contract honest & bounded
 
-- **Prefactor first.** Make the change easy, then make the easy change. When the code resists the next slice, restructure it first with behaviour unchanged and tests green, so the feature lands in a shape that fits it.
-- **One slice at a time.** Build the walking skeleton, the thinnest path that runs end to end through every layer, then each vertical slice, a thin piece of working behaviour across the layers it needs, in plan order. Keep the system runnable after each one. A system that works at every step makes a failure cheap to locate.
-- **Red, green, refactor at the agreed seams**, the public interfaces where tests attach.
-  1. Write the failing test that states the behaviour, and see it fail, which proves the test can detect the gap.
-  2. Write the least code that makes it pass.
-  3. Clean up while it stays green.
+- **Never weaken tests or thresholds** to make work pass — fix the code. If the contract itself is wrong or a new requirement emerges, stop dependent work, explain the impact, and return to `stip-validate` for re-approval (in v2, run `runtime rebase <id>` after re-approval; Claude Code mod does this automatically). Re-running `start` after a failed check preserves the original baseline and invalidates old evidence.
+- **Stay in scope:** preserve unrelated user edits and conventions; reuse existing dependencies (and the runtime's built-in test runner when the repo has no test dependency) unless the contract needs a new one.
+- **Record observations outside contract files:** log commands, versions, fixtures, and what remains simulated in your hand-off — **never edit `proposal.md`, `spec.md`, or `tasks.md`** during apply (even ticking a box invalidates approval).
+- **Authorization:** neither contract approval nor extensions authorize push, publish, deploy, external contact, or unrelated installs.
 
-  Test through the seams agreed in validate, and mock only at system boundaries such as the network, the clock or a third-party service. Such tests survive refactoring and fail when behaviour breaks. When a slice has no seam to test through, such as a layout or an infrastructure file, observe it directly, by a render or a dry run, and say so.
-- **Run the affected checks** as you go and correct the failures this change caused. Continue past the first draft until the contract's behaviour is all there.
+Do not pause to announce progress mid-implementation; once all slices and tests are green, continue immediately into `stip-check` with the checks run and observed outputs.
 
-## Keep the contract honest
+## 3. Orchestration (schema v2 / org)
 
-Tests and thresholds are part of what the user approved. When a test fails, fix the code and keep the test and its threshold where they were agreed, because weakening a test or moving a threshold to make work pass hides the defect from the user instead of removing it. If the contract itself is wrong, such as a criterion that cannot be met or a requirement discovered mid-build, explain the impact to the user and return to stip-validate for renewed agreement before implementing the changed scope. A material question blocks only the work that depends on it. Re-running start after a failed check preserves the original baseline and invalidates old evidence. In a schema-v2 change, a re-approved contract also needs `runtime rebase <id>` before further dispatch, as the orchestration reference explains; the Claude Code mod runs it on re-approval.
-
-## Scope, records and authorization
-
-- **Scope.** Preserve existing user work, decisions, conventions and unrelated edits, and stay within the contract. Use the dependencies the project already has, and add one only when the contract needs it.
-- **Record what was actually used:** the commands run, the environment and versions, the data or fixtures, and what remains simulated. stip-check builds its evidence from these observations and treats a simulation as a simulation. Report it in your hand-off, and track progress outside proposal.md, spec.md and tasks.md, because any edit to those files, even a ticked box, invalidates the approval.
-- **Authorization.** Extension guidance never grants approval and never authorizes publication, external contact or deployment. Approval of the feature does not authorize them either: pushing, publishing, deploying and installing unrelated tools follow the user's actual authorization and environment permissions. Carry out actions already authorized within their scope, and ask only for the authorization that is actually missing.
-
-When the implementation is ready for reconciliation, invoke stip-check, and state which checks ran and where their outputs can be inspected.
-
-## Using extension references in this phase
-
-Read only the `apply.md` of extensions selected for this change. It gives the practitioner's method and the pitfalls to steer around; fit its steps to the slices, starting from the foundations explore identified. Some steps may overlap or be not-applicable for this change; say why in your hand-off.
-
-## Orchestration
-
-For a schema-v2 change, read [references/orchestration.md](references/orchestration.md) and its approved execution plan. The main agent orchestrates: dispatch ready implementation tasks to native workers, inspect and integrate returned results, then explicitly accept contributions or request bounded corrections. In OpenCode use `stip_delegate`, `stip_status` and `stip_contribution` when available. Codex and Claude Code use their own native delegation with file-based role bindings. A small implementation still uses one worker; additional workers need independent useful tasks. Do not silently replace failed delegation with substantial coordinator implementation.
-
-When the project has `.workflow/org/`, delegate through its roles. `stages` names the default role for each phase, and each role file holds the craft its worker brings. `org sync --host <client>` compiles the roles into the client's native agents, named `stip-role-<name>`. Run it when they are missing or a role file changed, and tell the user, since it writes into the client's agent directory. Without an org, use the role bindings described in the orchestration reference.
-
-Brief each worker with its objective, relevant criteria and extension references, dependencies, permitted files, the agreed seams and expected evidence. Preserve one writer in a shared checkout. A worker that has returned is still awaiting coordinator review; it cannot approve its own contribution or advance the lifecycle. Reuse its native session for a scoped correction when appropriate, and reconcile uncertain outcomes before retrying. Existing v1 changes keep their approved execution rules unless explicitly migrated through validation.
-
-## What the engine enforces
-
-`start` requires a current approval and records the baseline that archive later commits against. Workers run with `STIP_WORKER` set, and the engine refuses any lifecycle or registry change from them. The build itself is not evidence that the acceptance criteria passed.
+For schema v2, read [references/orchestration.md](references/orchestration.md) and dispatch ready tasks to native workers (OpenCode: `stip_delegate`, `stip_status`, `stip_contribution`; Codex/Claude Code: native role bindings). Under `.workflow/org/`, use org roles and run `org sync --host <client>` (informing the user) when `stip-role-*` agents are missing or stale. Brief workers with objective, criteria, extension refs, dependencies, owned paths, seams, and expected evidence; keep one writer in a shared checkout; inspect and explicitly accept/reject contributions (workers run with `STIP_WORKER` set and cannot mutate lifecycle state). Do not silently replace failed delegation with coordinator implementation.
 
 ## Runtime
-
-Use the Python runtime bundled with this skill, independent of the current directory:
 
 ```text
 python3 <this-skill-directory>/scripts/workflow.py --root <physical-project-root> <command>
 ```
 
-Python 3.10+ and Git are required for implementation and archive. Run `--help` or `<command> --help` for exact arguments. The runtime is offline and never installs tools. System/developer instructions, current user intent and environment permissions remain authoritative.
+Offline runtime (Python 3.10+, Git; `--help` for arguments). Build success alone is never proof that acceptance criteria passed.

@@ -23,3 +23,17 @@ Accessed 2026-12-06. Primary sources unless marked secondary. W3C standards and 
 - [European Accessibility Act, Directive (EU) 2019/882](https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng) — European Union. Scope, dates and the microenterprise exemption.
 - [FTC order against accessiBe](https://ftc.gov/news-events/news/press-releases/2025/04/ftc-approves-final-order-requiring-accessibe-pay-1-million) — US FTC, 2025. Penalty for overlay conformance claims.
 - [VPAT](https://www.itic.org/policy/accessibility/vpat) — ITI. The template behind accessibility conformance reports.
+
+## The trade's words
+
+- **POUR**: perceivable, operable, understandable, robust.
+- **Name, role, value**: what assistive technology must know about each control.
+- **Accessibility tree**: the semantic structure exposed to assistive technology.
+- **A role is a promise**: ARIA declares behaviour the author must then build.
+- **Focus order, focus visible, focus not obscured**: where focus goes, that it shows, and that nothing hides it.
+- **Keyboard trap**: focus that cannot leave a component.
+- **Live region**: an area whose changes are announced.
+- **Reflow**: content fitting narrow widths and high zoom without two-dimensional scrolling.
+- **Vestibular trigger, reduced motion**: motion that causes dizziness, and the setting that limits it.
+- **Forced colours**: the operating system's high-contrast mode replacing author colours.
+- **Conformance versus usability**: criteria met, versus the task working for disabled people.

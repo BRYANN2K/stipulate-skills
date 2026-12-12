@@ -2,10 +2,10 @@
 
 ## Readers and their needs
 
-- **Whoever deploys next, possibly under stress:** a deploy runbook with three parts, in this order of care: how to roll back, how to deploy, how to verify. Give exact commands, the expected duration of each, and the signs that it worked (smoke test passes, every instance reports the version, the error rate stays at its baseline). Write the rollback first, because it is read when things are already going wrong.
-- **Developers:** the one command that builds and tests locally, what the pipeline checks and why, what to do when mainline is red, and how to add a secret or an environment variable.
-- **Reviewers and security:** the pipeline's permission model: token scopes, the OIDC trust relationship, pinned actions, where secrets live, which scans run and what stops the build.
-- **The ship step:** the deploy plan: target, artifact digest, migrations and their order, configuration and flag changes, exposure stages, halt signals, the rollback trigger and command.
-- **Future maintainers:** a decision record for each one-way door, such as the hosting platform, the branching model, or a migration that cannot be reversed, with the way back or the reason there is none.
+- **Deployers (often under stress):** runbook ordered **rollback first**, then deploy, then verify—with exact commands, expected durations, and confirmation signals (smoke test pass, every instance reporting target version, baseline error rate).
+- **Developers:** single local build/test command, what CI checks and why, red-mainline protocol, and how to add secrets or env vars.
+- **Reviewers and security:** pipeline permission model (token scopes, OIDC trust, SHA-pinned actions, secret store locations, blocking scans).
+- **Ship step:** deploy plan covering target, artifact digest, migrations and order, config/flag changes, exposure stages, halt signals, and rollback trigger/command.
+- **Future maintainers:** decision records for one-way doors (hosting platform, branching model, irreversible migrations) stating the way back or why none exists.
 
-Name each secret by its variable and its store, and leave the value in the store. Mark any runbook step that has not been executed yet, so the reader knows which commands are proven.
+Reference secrets by variable name and store only (never values), and explicitly flag any runbook step not yet executed.

@@ -2,10 +2,10 @@
 
 ## Readers and their needs
 
-- **Developers who maintain the screen** need a states table: each state, how to trigger it, and what renders. They also need to know where each piece of state lives (URL, component, server cache), the data contract and its errors, and how to run the tests and fixtures.
-- **Reviewers and QA** need the supported browsers and widths, the keyboard path through the task, and how to reproduce the empty and error states.
-- **Whoever owns performance** needs the per-route budget if one was declared, the baseline device used for lab runs, and where field data can be read.
-- **Whoever deploys** needs the caching rules for HTML and assets, and what happens to open tabs during a deploy.
-- **Designers** need to know where the motion tokens are implemented and how reduced motion is handled, so that the motion language in `visual-design` and the code stay in step.
+- **Screen maintainers:** States table (each state, trigger, rendered UI), state ownership (URL, component, server cache), data contract and error shapes, and commands for tests/fixtures.
+- **Reviewers & QA:** Supported browsers/widths, keyboard path through the task, and reproduction steps for empty and error states.
+- **Performance owners:** Declared per-route budget, lab baseline device profile, and where field RUM data is read.
+- **Release/deploy owners:** Caching rules for HTML vs. fingerprinted assets and open-tab version-skew behaviour during deploys.
+- **Designers:** Where motion tokens live in code and how `prefers-reduced-motion` is implemented, keeping `visual-design` and code aligned.
 
-Where the project already has a component workbench such as Storybook, record each state as a story or fixture rather than describing it in prose. A live state cannot drift from the code the way a description does.
+If a component workbench (e.g., Storybook) exists, capture states as live stories/fixtures rather than prose so documentation cannot drift from code.

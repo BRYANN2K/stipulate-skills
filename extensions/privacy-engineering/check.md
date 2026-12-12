@@ -2,37 +2,34 @@
 
 ## Review lens
 
-Look first at the data map. Each element should have a purpose, its recipients, every storage location and a retention period, and the map should match what the code actually sends. Then test minimization: would removing each field break a named feature? Acceptable work handles the primary path. Good work knows its copies, reaches them all on deletion, starts with private defaults, and produces traffic that agrees with the notice.
+Start from the data map: verify each element names purpose, recipients, all storage locations, and retention matching actual traffic—then test minimization by checking which feature breaks if removed. Good work maps every copy, clears all on deletion, defaults private, and matches traffic to notice.
 
 ## Observations that count as evidence
 
-- Network traffic and analytics payloads captured during the critical scenarios and inspected for identifiers. Before consent, no request to a third party carries a tracking identifier.
-- A search of logs, traces and error reports for identifiers after running the scenarios with synthetic data.
-- A deletion run on a synthetic account, followed by a search of primary, derived and cached stores, and of processors where their API allows; the backup expiry schedule written down.
-- An export that returns the person's data in a machine-readable form.
-- A new account's settings read from the database or API, showing the narrowest audience.
-- An internal role without the purpose refused access.
-- An uploaded photo, downloaded again, carrying no location metadata.
+- Captured client traffic and analytics payloads inspected; zero tracking IDs sent pre-consent.
+- Logs, traces, error reports searched after synthetic runs: zero personal IDs.
+- Synthetic deletion followed by search across primary, derived, cached stores and processor APIs (where supported) + backup-expiry schedule.
+- Machine-readable user data export.
+- New-account DB/API settings confirming narrowest default audience.
+- Internal role lacking purpose refused access.
+- Re-downloaded uploaded photo carrying zero location metadata.
+- **Does NOT count:** Notice/banner alone, untested "anonymized" labels, encryption at rest as minimization proof, empty table as no-PII proof.
 
-These do not count on their own: a privacy notice that exists, a consent banner that appears, a dataset labelled "anonymized", encryption at rest offered as proof of minimization, and an empty table offered as proof that no personal data is processed.
+## Failure path to exercise
 
-## The failure path to exercise
-
-This domain usually breaks when deletion stops at the primary row. Create a synthetic person, run them through every scenario in the change, delete them, then search the logs, analytics, search index, caches, exports, staging, vector store and processors for their identifiers. A copy that survives outside a documented backup window is a failure.
+Seed a synthetic person across every scenario, delete them, and search logs, analytics, search indexes, caches, exports, staging, vector stores, and processors for their IDs. Any copy surviving outside a documented backup window fails.
 
 ## Candidate criteria
 
-Shapes the contract can adopt as `AC-n`, with the placeholders filled from the change:
-
-- Every field collected by `<feature>` maps to a stated purpose in the data map, and removing it would break a named function.
-- A new account's `<visibility setting>` starts at the narrowest audience the contract names.
-- Logs, traces, analytics events, URLs and error reports from `<scenarios>` contain no `<identifiers>`, confirmed by inspecting captured output.
-- Before consent, client requests to third parties carry no tracking identifier, confirmed by network capture.
-- Deleting an account removes or irreversibly de-identifies the person's data in primary, derived and cached stores within the window the contract states; processors receive the instruction; backups expire on a documented schedule.
-- An export returns the person's data in a machine-readable format.
-- Uploaded media are stored without location metadata.
-- A dataset released as aggregate or anonymous survives a documented re-identification attempt.
+- Every field in `<feature>` maps to a stated purpose; removing it breaks a named function.
+- New-account `<visibility>` defaults to narrowest contracted audience.
+- Logs, traces, analytics, URLs, error reports from `<scenarios>` hold zero `<identifiers>` (captured).
+- Pre-consent third-party requests carry zero tracking IDs (network capture).
+- Deletion clears/de-identifies primary, derived, cached stores within window, notifies processors, documents backup expiry.
+- Export returns machine-readable user data.
+- Uploaded media strip location metadata.
+- Aggregate/anonymous releases survive documented re-identification testing.
 
 ## Limits
 
-An agent alone cannot decide a lawful basis, the need for an impact assessment or a transfer mechanism; those are decisions for an accountable person, and the criterion stays `unverified` until one is recorded. Deletion inside a processor's systems is visible only through the instruction sent and the processor's confirmation. Backup expiry and rights-request deadlines need an observation period in operation. Whether real users find a use expected needs real participants, through `user-research`. Each stays `unverified` with its reason.
+Lawful basis, DPIA need, and transfer mechanisms require an accountable human decision (`unverified` until recorded). Processor deletion is visible only via instruction/confirmation; backup expiry, rights SLAs, and user expectations (`user-research`) need operational/user evidence (`unverified` with reason).

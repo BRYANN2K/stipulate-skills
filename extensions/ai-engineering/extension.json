@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "ai-engineering",
-  "description": "Features whose quality must be judged on real cases: language models, and relevance ranking with or without a model (full-text search, embeddings, recommendations). Graded evals, grounding, injection tests, budgets and fallbacks.",
+  "description": "Features judged on real cases: LLMs, and relevance ranking with or without a model (full-text search, embeddings, recommendations); evals, grounding, injection, budgets, fallbacks.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

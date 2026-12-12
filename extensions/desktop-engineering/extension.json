@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "desktop-engineering",
-  "description": "Ship desktop apps that never lose work or freeze, follow each OS's conventions, and install, sandbox, sign and update safely.",
+  "description": "Desktop apps that never lose work or freeze: OS conventions, sandboxing, signing, safe updates.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

@@ -44,3 +44,18 @@ Practitioner synthesis from research consulted on 2026-12-06. The method is our 
 - [What We Can Learn from the Capital One Hack](https://krebsonsecurity.com/2019/08/what-we-can-learn-from-the-capital-one-hack/), Brian Krebs; SSRF plus an over-privileged role.
 - [Exposed Moltbook Database](https://www.wiz.io/blog/exposed-moltbook-database-reveals-millions-of-api-keys), Wiz, 2026; public key without row-level security.
 - [CVE-2025-48757](https://nvd.nist.gov/vuln/detail/CVE-2025-48757), NIST NVD; missing row-level security in generated apps, disputed by the vendor.
+
+## The trade's words
+
+- **Trust boundary**: where data or control passes between parties with different privileges.
+- **Data-flow diagram**: actors, processes, stores and flows, drawn to find threats.
+- **STRIDE**: spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege; prompts for each crossing.
+- **Attack surface**: every entry point an untrusted party can reach.
+- **Abuse case**: an unintended use of a feature, written so it becomes a requirement and a test.
+- **Least privilege**: each component holds only the permissions its job needs.
+- **Fail-safe default**: access is denied unless explicitly granted, including on error.
+- **Complete mediation**: every access to every object is checked.
+- **Safe coding**: APIs that make the vulnerable form hard to express, such as parameterized queries.
+- **Residual risk**: what remains after a decision, owned by a named person.
+- **Provenance**: a signed record of the source, commit and build that produced an artifact; SLSA grades how trustworthy it is.
+- **Lethal trifecta**: private data, untrusted content and an outbound channel in one LLM agent; together they turn prompt injection into exfiltration.

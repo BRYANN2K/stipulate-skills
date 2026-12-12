@@ -16,3 +16,18 @@ Accessed 2026-12-06 unless noted. PostgreSQL links point to the current manual (
 - [Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html) — OWASP. Least-privilege roles. Accessed 2026-09-07.
 
 The writing approach adapts Matt Pocock's `writing-for-agents` skill from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT).
+
+## The trade's words
+
+- **Expand–contract (parallel change)**: add the new form, migrate data and reads, then remove the old form, across separate deploys.
+- **Lock queue / lock timeout**: DDL waiting for a lock blocks the queries behind it, and a timeout makes it fail fast instead.
+- **ACCESS EXCLUSIVE**: PostgreSQL's strongest lock, taken by most `ALTER TABLE` forms, which blocks even reads.
+- **Concurrent index build**: building an index without blocking writes, outside a transaction.
+- **NOT VALID / VALIDATE**: enforce a constraint on new rows now, and check existing rows later under a weaker lock.
+- **Backfill**: filling a new column or table from existing data, in throttled batches with checkpoints.
+- **Query plan**: the steps the planner chose, with estimated rows, and with `ANALYZE`, actual rows and time.
+- **Leftmost prefix**: a composite index serves queries on its leading columns.
+- **Keyset pagination**: paging with `WHERE key > :last ORDER BY key LIMIT :n`, stable and fast at any depth.
+- **N+1 query**: one list query followed by one query per row.
+- **Lost update / write skew**: anomalies that weak isolation allows between concurrent transactions.
+- **PITR, RPO, RTO**: point-in-time recovery, the data loss you can tolerate, and the time a restore may take.

@@ -2,11 +2,11 @@
 
 ## Readers and their needs
 
-- **Developers** need the lifecycle map (what survives rotation, backgrounding, process death and an update), the data strategy and conflict rule, the permission moments, and how to reproduce process death and offline runs locally.
-- **QA** needs the device matrix, which checks ran on a physical device and which only in a simulator, and the test accounts.
-- **The release owner** needs a release runbook: signing, review notes and the demo account, the staged rollout steps, the crash and hang rates that stop it, how to halt it, and how a forced upgrade is triggered.
-- **The backend team** needs the supported-version policy and the compatibility window it implies.
-- **Support** needs to know how to find a user's app version, what each refused permission looks like to the user, and the minimum supported version.
-- **Whoever owns the store listings** needs the privacy manifest and data safety answers kept in step with what the code collects, because a mismatch fails review or misleads users.
+- **Developers:** Lifecycle map (rotation, backgrounding, process death, updates), local data strategy and conflict rule, permission triggers, local repro commands for process death and offline runs.
+- **QA:** Device matrix, physical-device vs. simulator split, test accounts.
+- **Release owner:** Runbook for CI signing, review notes + demo account, staged-rollout steps, crash/hang stop thresholds, halting rollout, triggering forced upgrades.
+- **Backend team:** Supported-version policy and backward-compatibility window.
+- **Support:** How to locate a user's app version, refused-permission states, minimum supported version.
+- **Store-listing owners:** Privacy manifest and data safety answers synced with actual code collection so store review doesn't reject or mislead.
 
-Release notes for users describe what changed in their words, and mention any new permission request and why it exists.
+User-facing release notes describe changes plainly and explain any new permission request.

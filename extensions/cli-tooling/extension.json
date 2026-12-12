@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "cli-tooling",
-  "description": "Build command-line tools and terminal UIs that teach people, keep a stable contract for scripts, and always hand the terminal back clean.",
+  "description": "CLIs and TUIs with clear help, stable script contracts (exit codes, JSON/stdout vs stderr), and clean terminal teardown.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

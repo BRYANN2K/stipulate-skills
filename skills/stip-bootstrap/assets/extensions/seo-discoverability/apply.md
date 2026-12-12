@@ -2,26 +2,24 @@
 
 ## Method
 
-The walking skeleton is one representative URL per affected template, carried through the whole pipeline: it returns 200, its raw HTML holds the content and metadata, it is linked internally, it sits in the sitemap, and its structured data validates. Then each further template or URL group is a thin slice through the same checks.
+Walking skeleton: one URL per affected template returning 200 with raw HTML content/metadata, internal link, sitemap entry, valid structured data; extend in thin slices. Beginners: define crawl/index/rank in one sentence each, debunk myths (keyword density, word count, heading order as ranking lever, special AI files, sitemap as "index me"), note days-to-weeks lag; established sites: keep keyword strategy, IA, CMS conventions.
 
-1. **Classify the affected URLs.** Mark each as indexable, deliberately excluded or private, and note the intent and owner of each indexable page.
-2. **Write the tests first at the HTML seam.** These tests are cheap and catch most regressions. Fetch each template's server response without running JavaScript and assert the status, the `X-Robots-Tag` header and meta robots, the title, the canonical, the main content and the navigation links. For a migration, add a test that runs the full old-URL list through the redirects and counts the hops. For the sitemap, assert that every entry is absolute, canonical, returns 200 and is indexable.
-3. **Fix fetchability.** Status codes, robots.txt, meta robots and headers, redirects. Missing content returns 404 or 410, including in single-page apps, where the error view also carries `noindex`.
-4. **Put the essentials in the initial HTML.** Render the main content, title, meta description, canonical and links on the server or at build time. Keep `noindex` out of the initial HTML of indexable pages, because Google may skip rendering when it sees it.
-5. **Consolidate.** One canonical URL per piece of content; internal links, canonical tags, redirects and the sitemap all agree.
-6. **Describe the page.** A unique title, one clear main heading, a meta description, the page language, and social preview metadata (Open Graph) so shared links show the right title and image. Add structured data only for content visible on the page, and validate it. For localized versions, add `hreflang` with each version listing itself and all the others.
-7. **Treat performance as ranking context.** Google uses Core Web Vitals as part of page experience, but relevance comes first; good scores help when many useful pages compete and guarantee nothing. Hand the implementation to `frontend-engineering` and judge it on field data.
-8. **Ship and observe.** Check production robots.txt and raw HTML right after deploy, submit the sitemap, then watch the Page indexing report and the server logs for bot errors over the following weeks.
+1. **Classify URLs** (indexable, excluded, private) with intent and owner for indexable pages.
+2. **Test first at HTML seam**: fetch without JS; assert status, `X-Robots-Tag`, meta robots, title, canonical, content, nav links; for migrations test full old-URL redirects and hop counts; for sitemaps assert absolute, canonical, 200, indexable entries.
+3. **Fix fetchability**: status codes, `robots.txt`, meta robots/headers, redirects; missing pages return 404/410 (SPA errors emit `noindex`).
+4. **Render essentials in initial HTML**: main content, title, meta description, canonical, links; omit `noindex` from initial HTML on indexable pages (Google may skip rendering).
+5. **Consolidate canonicals**: align internal links, `rel=canonical`, redirects, sitemap to one URL.
+6. **Describe the page**: unique title, main heading, meta description, language, Open Graph, validated visible-only structured data, reciprocal `hreflang` (self + all locales).
+7. **Frame performance**: CWV sits behind relevance—hand code to `frontend-engineering`, judge on field data.
+8. **Ship and observe**: check prod `robots.txt` and raw HTML post-deploy, submit sitemap, monitor Page indexing report and bot log errors for weeks.
 
-Depth scales with risk. A new page on a healthy site needs the skeleton checks. A template, rendering or framework change needs before-and-after HTML parity tests across templates. A URL migration needs the complete redirect map tested on the full list and weeks of monitoring. Sites with millions of URLs add crawl-budget and log analysis.
+## Pitfalls
 
-## Pitfalls, stated as practice
-
-- When a page should stay out of results, give it `noindex` and leave it crawlable, because a robots.txt block hides the directive and can still leave a bare URL in results.
-- When a staging site needs hiding, put it behind authentication, and check production right after launch, because a `Disallow` or `noindex` copied from staging can de-index the real site.
-- When old URLs move, redirect each one to its closest equivalent in a single hop, because a redirect to the home page counts as a soft 404 and chains add latency.
-- When writing structured data, mark up only what is visible and true, because misleading markup can bring a manual action that removes rich-result eligibility.
-- When building the sitemap, list only canonical URLs with a truthful `lastmod`, because Google ignores `priority` and `changefreq` and treats a sitemap as a hint.
-- When someone proposes pages for every query variation, offer one strong page per intent, because scaled content abuse applies whether people or automation produce the pages.
-- When someone asks for keyword density, word counts or a special AI file, point to what Google documents: no preferred word count, no special markup for AI features, and `llms.txt` as a proposal no search engine has said it uses. Spend the effort on crawlability and useful content instead.
-- When choosing an AI-crawler policy, decide per purpose and write down why: blocking `OAI-SearchBot` removes the site from ChatGPT search answers, `GPTBot` concerns training, and `Google-Extended` governs Gemini training and grounding without affecting Search.
+- **Blocking `noindex` in `robots.txt`**: keep `noindex` crawlable; disallowing hides it and may leave bare URLs indexed.
+- **Staging `robots.txt`/`noindex`**: gate staging with auth; check prod post-launch.
+- **Home-page redirects/chains**: 1:1 single-hop redirects—catch-alls count as soft 404s.
+- **Invisible/misleading structured data**: visible truth only to avoid manual actions.
+- **Noisy sitemaps**: canonical URLs and truthful `lastmod` only (`priority`/`changefreq` ignored).
+- **Doorway pages**: one strong page per intent (scaled content abuse covers human/automated pages).
+- **SEO/AI myths**: no preferred word count, no special AI markup, `llms.txt` has no claimed adoption.
+- **Blanket AI-crawler blocks**: decide per purpose—`OAI-SearchBot` (ChatGPT search), `GPTBot` (training), `Google-Extended` (Gemini training/grounding, not Search).

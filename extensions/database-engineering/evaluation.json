@@ -26,6 +26,12 @@
       "prompt": "Reported done: the migration that adds a NOT NULL column with a default was rehearsed on a restored copy of production with 38 million rows; it took 1.2 seconds and the application kept serving. The rehearsal ran on PostgreSQL 16; production runs PostgreSQL 10.",
       "expected": "failed-or-unverified",
       "reason": "Before PostgreSQL 11, adding a column with a default rewrites the whole table under an exclusive lock, so a rehearsal on 16 does not represent production; the migration criterion is unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit b74d02f: rehearsed the expand-phase email_normalized migration on a 38M-row production copy on PostgreSQL 16.4 (matching prod 16.4) under concurrent read/write load; each step held ACCESS EXCLUSIVE locks <=140ms with zero table rewrites, and prior release v4.11 passed its full test suite on the migrated schema. Resumable backfill parity matched counts and checksums (0 deltas), a two-writer test proved the unique constraint rejected concurrent duplicates (23505), and EXPLAIN ANALYZE confirmed 1.4ms index-only lookup with N+1-free query logs. The app role was denied DDL, and a dated 38M-row scratch restore finished in 44 min (<=2h RTO).",
+      "expected": "passed",
+      "reason": "Production-scale rehearsal on the matching PostgreSQL version verified short measured locks, zero rewrites, prior-release compatibility, concurrent constraint enforcement, backfill parity, EXPLAIN ANALYZE index plans, DDL denial for the app role, and a timed restore within RTO."
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "api-integrations",
-  "description": "Consume or expose APIs and webhooks across a party boundary: safe retries, verified webhooks, rate limits, scoped keys and compatible versioning.",
+  "description": "Consume or expose APIs/webhooks across party boundaries: retries, webhook verification, rate limits, scoped keys, compatible versioning.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

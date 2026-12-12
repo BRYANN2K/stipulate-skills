@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "backend-engineering",
-  "description": "Keep server behaviour correct when requests repeat, race, time out or fail halfway, and enforce access on every object.",
+  "description": "Server correctness under retries, races, timeouts, and partial failure; per-object authorization.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

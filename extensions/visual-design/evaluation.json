@@ -26,6 +26,12 @@
       "prompt": "Reported done: the new pricing cards match the approved mockup at 1440 px, use the design tokens, and every text and background pair meets 4.5:1 contrast. The mockup and the build use the placeholder plan names Basic, Pro and Team; the real plans include 'Professional Annual'.",
       "expected": "failed-or-unverified",
       "reason": "Short placeholder names hide overflow; the longest real plan name was never rendered in a card, so the real-content criterion is unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit f18c04e: captured labeled renders of pricing and billing screens at 360 px and 1440 px across light, dark, and `forced-colors` themes, `prefers-reduced-motion: reduce`, and empty/populated states (Chromium 131). Squint/blur captures confirmed title and primary CTA lead hierarchy; `axe-core` 4.10 confirmed WCAG 2.2 AA contrast (>=4.5:1 text, >=3:1 UI) across themes, with icons and text pairing every color-coded state. Rendered real longest strings ('Professional Annual Enterprise'), +35% German copy, and 200% text zoom at 360 px with zero overflow or clipping; new styles use scale tokens only, and `npx playwright test --grep @visual` matched the owner-validated preview digest (`sha256:9b21...4e0c`).",
+      "expected": "passed",
+      "reason": "Labeled multi-viewport and multi-theme captures, squint hierarchy checks, tool-measured WCAG 2.2 AA contrast, real longest-string and 200% zoom stress tests, non-color state cues, token usage, and visual diff against the owner-validated preview digest meet all check.md criteria."
     }
   ]
 }

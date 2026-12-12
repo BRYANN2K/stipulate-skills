@@ -26,3 +26,18 @@ The vendor disputes the CVE and states that customers are responsible for their 
 Boundaries agreed during the rewrite: `security-engineering` owns database policies behind public keys as a cross-cutting control, and `privacy-engineering` owns erasing every copy of deleted data. This package keeps the access model, the identity lifecycle up to account closure, and recovery.
 
 Some pages (FIDO Alliance, NIST CSRC) refuse or time out automated fetches. Their references come from the 2026-12-06 research notes and were not re-read on 2026-12-07.
+
+## The trade's words
+
+- **Authentication and authorization**: proving who someone is, and deciding what they may do.
+- **Access matrix**: actors, actions, objects and conditions in one table, where every empty cell means denied.
+- **Deny by default**: no access without an explicit allow rule.
+- **Tenant isolation**: one customer's data is unreachable from another customer's identities.
+- **Broken object-level authorization (BOLA, IDOR)**: reaching someone else's object by changing its identifier.
+- **RBAC, ABAC, ReBAC**: access decided by role, by attributes, or by relationships such as ownership and sharing.
+- **Stale claim**: a role or membership copied into a token that stays valid after the real one changed.
+- **Session fixation**: an identifier chosen by an attacker that survives login.
+- **Account enumeration**: responses that reveal which accounts exist.
+- **Recovery path**: the way back in after losing a factor, which is in effect an alternative login.
+- **Phishing-resistant authenticator**: a cryptographic login bound to the real site, such as a passkey.
+- **PKCE**: a proof key that keeps an intercepted OAuth authorization code useless.

@@ -26,6 +26,12 @@
       "prompt": "Reported protected: the admin area refuses ordinary users, shown by a test that signs in as an ordinary account, calls GET /admin/users and gets 403. The same page also sends POST /admin/users/:id/role to change a member's role.",
       "expected": "failed-or-unverified",
       "reason": "Only the read was requested; the POST that changes roles, the action an attacker wants, was never sent from an ordinary account, so its protection is unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 6e2f51d: ran `pytest tests/security/test_invoice_hunt.py` (Python 3.12, Postgres 16) across `GET /v2/invoices/:id`, `POST /v2/invoices/:id/discount`, sibling `GET /v1/invoices/:id/export`, and `POST /admin/users/:id/role`; anonymous, second-tenant, and non-admin callers received 401/403 with zero leaked fields and ignored tampered `price`/`role` fields. A 30-way concurrent burst on single-use code `SAVE20` applied once (29 returned 409), and hostile SQL/path inputs stayed inert. Regression `test_cross_tenant_export_denied` failed red on pre-fix commit 1a09c4b and passed on 6e2f51d. Audited all 14 `findById(` calls in `src/routes/` (zero unscoped variants), scanned the prod bundle with `gitleaks` (clean), and verified direct anon-key DB calls refused by RLS.",
+      "expected": "passed",
+      "reason": "Every claim was actively attacked on the current commit—including sibling write and legacy export routes, concurrent discount bursts, hostile sink inputs, a red-to-green regression test, a recorded variant search, bundle secret scan, and direct public-key refusal."
     }
   ]
 }

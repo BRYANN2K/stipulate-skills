@@ -26,6 +26,12 @@
       "prompt": "Reported done: `report --json` prints valid JSON, shown by piping it to `jq .` on the 40-row fixture, which took 0.3 s; errors go to stderr with exit code 1, and `--help` documents every flag. A progress spinner appears on stdout when a run takes longer than two seconds.",
       "expected": "failed-or-unverified",
       "reason": "On real data a run takes longer than two seconds, so the spinner's characters land in stdout and break the JSON; the pipe was only observed on a run too short to show it, and the machine-readable output criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 2c9e74a: ran cargo test --release against the built exportctl binary (v2.1.0, macOS 15.2/zsh and Ubuntu 24.04 CI) verifying exit codes (0 success, 2 usage, 1 runtime), --help/--version exit 0, and stderr-only diagnostics. Piping exportctl run --json on a 50k-row (6.4s) fixture to jq -e against the schema passed with zero progress-spinner bytes or ANSI codes on stdout; stdin=/dev/null failed fast naming --target without prompting, and exportctl list | head -1 exited cleanly without traceback. Sending SIGINT mid-export left no partial file and re-ran cleanly, forced TUI panic restored echo/cursor per stty -a, hostile ANSI filename fixtures rendered neutralized, and ps/logs held zero secrets.",
+      "expected": "passed",
+      "reason": "Built-binary tests on the current commit exercised script, newcomer, and adversarial paths: long-run piped JSON parsing, off-TTY/broken-pipe behavior, SIGINT recovery, forced TUI panic terminal restoration, control-character neutralization, and secret hygiene."
     }
   ]
 }

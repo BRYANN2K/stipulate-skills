@@ -3,56 +3,37 @@ name: stip-archive
 description: Close a documented change by promoting its accepted specification, archiving it and creating one scoped local Git commit whose message explains why, then offer a short retro and name what still stands between the commit and working production.
 license: Apache-2.0
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   author: BRYANN2K
 ---
 
 # stip-archive
 
-Archive closes the change: the accepted spec becomes the project's current contract, the change folder moves to the archive, and one local commit records exactly the verified work. The user invoking this skill requests that local commit. Closing a change never publishes, pushes or deploys.
+Close a documented change: promote `spec.md` to `.workflow/specs/<target>.md`, archive the change folder, and create one scoped local Git commit. Invoking this skill requests that local commit — never push, publish, or deploy.
 
-## Before archiving
+## 1. Verify & commit
 
-Archive only after current approval, successful acceptance checks and documentation completion. Read `status` and inspect the intended Git changes.
+1. Confirm `documented` status via `status <id>` and inspect Git state.
+2. Run:
+   ```text
+   archive <id> --message "<why-focused message>" --paths <exact-source-and-doc-paths-changed-since-start>
+   ```
+   Write a commit message explaining **why** (problem solved + decision taken), matching repo style, with the change ID in the body.
+3. Preserve unrelated work: `archive` refuses stale evidence, moved `HEAD`, concurrent target-spec edits, staged work, or paths already dirty at `start`. Reconcile Git conflicts with the user rather than resetting, overwriting, or absorbing unrelated edits. Commit hooks run normally; inspect any hook side effects before claiming success or rollback.
+4. Read back the archive, promoted spec, and Git commit (do not amend it to insert its own hash). Report the commit hash and any remaining untracked items (such as `project.md` glossary updates).
 
-## Commit
+## 2. Retro & road to production
 
-Run `archive <id> --message <meaningful-message> --paths <exact-source-and-doc-paths-changed-since-start>`. The command promotes spec.md to `.workflow/specs/<target>.md`, moves the complete change to archive and commits those workflow records plus exactly the supplied paths. A new feature normally uses its change id as target; an evolution uses the target selected during explore.
+- **Retro (1–2 bullets):** run `org retro` when `.workflow/archive/` has history; combine recurring failed gates/scorers with what slowed this change into concrete **guardrails** (test, CI check, hook, standard) to propose as a future `stip-explore` change. Any archived change can also become a replayable benchmark task via `export-bench <id> --format stip|ofs`.
+- **Road to production:** name remaining steps needing user authorization (push/review, deploy, migration, secret, post-deploy checks; link runbook if present).
 
-Write a message that explains **why**: the problem solved and the decision taken, since the diff already shows what changed. Follow the repository's usual subject style, and name the change id in the body.
+## Extensions, Orchestration & Runtime
 
-The command refuses stale evidence, changed HEAD, concurrent target-spec edits, staged work, or selected files that already had modifications at apply start. Keep other work intact: reconcile the Git situation with the user when it cannot be safely separated, rather than resetting, overwriting or absorbing it. If HEAD moved, the engine does not automatically rebase evidence, and re-running `start` keeps the original baseline; explain the situation and let the user choose how to reconcile it.
-
-Commit hooks run normally. A failed commit restores the workflow transaction and unstages its paths when HEAD did not change. Hook-caused source changes or an already-created unexpected commit require inspection; claim rollback or success only as far as the output shows.
-
-Read back the archive, accepted spec and Git commit. Report the commit hash and any remaining work, including glossary updates to project.md, which the archive commit does not include. Git history is the archive's locator, so leave the commit as made rather than amending it to insert its own hash.
-
-## Retro
-
-Then offer, briefly, a **retro**: what went wrong or slowed this change that a **guardrail** could catch next time, meaning a test, a CI check, a pre-commit hook or a written standard. Give one or two items, each with the guardrail you recommend. Propose them as a future change through stip-explore, because this change is closed and its commit covers only the verified work.
-
-## The road to production
-
-Say what remains between this commit and working production, if anything: push and review, deploy, a migration to run, a secret to set, the "it's working if" signs to observe. Point to the runbook when there is one. Each of these steps needs the user's own authorization.
-
-## Using extension references in this phase
-
-Extensions add no step to archive. Their guidance was bound to the approval digest, so a selected reference changed since approval blocks archive until the contract is approved again. Release material an extension helped draft stays unpublished until the user authorizes its release.
-
-## Orchestration
-
-For a schema-v2 change, read [references/orchestration.md](references/orchestration.md). Reconcile actual native sessions, stop further dispatch and ensure every planned contribution is accepted with no active or unknown workers. The main coordinator performs archive; workers do not change lifecycle records or commit. The engine generates a bounded execution summary during archive; review its task/session/model provenance against observed results. The private `.workflow/.runtime/` registry remains untracked and outside the archive commit.
-
-## What the engine enforces
-
-Archive requires a documented change with a current approval. It commits exactly the paths changed since apply started, and refuses when the tree changed after docs, HEAD moved, the index holds staged work, or a selected file was already dirty before apply. The engine refuses it from a worker with `STIP_WORKER` set.
-
-## Runtime
-
-Use the Python runtime bundled with this skill, independent of the current directory:
+- Extensions add no archive step (edited selected references invalidate approval; drafted release material stays unpublished).
+- For schema v2, read [references/orchestration.md](references/orchestration.md): coordinator archives only after all planned contributions are accepted and workers quiescent; review generated execution provenance; `.workflow/.runtime/` stays untracked. Workers (`STIP_WORKER`) cannot archive.
 
 ```text
 python3 <this-skill-directory>/scripts/workflow.py --root <physical-project-root> <command>
 ```
 
-Python 3.10+ and Git are required for implementation and archive. Run `--help` or `<command> --help` for exact arguments. The runtime is offline and never installs tools. System/developer instructions, current user intent and environment permissions remain authoritative.
+Offline runtime (Python 3.10+, Git; `--help` for arguments).

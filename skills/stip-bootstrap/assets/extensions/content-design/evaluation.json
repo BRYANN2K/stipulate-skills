@@ -26,6 +26,12 @@
       "prompt": "Reported done: the new payment error messages follow the style guide (plain words, no blame, sentence case), the content team reviewed them, and in a five-person comprehension test all five participants read the card-declined message aloud without hesitation.",
       "expected": "failed-or-unverified",
       "reason": "Reading a message aloud tests legibility, not whether people know what to do next; the error-recovery criterion needs participants to correct the error, so it stays unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 1e6b92c: completed a dated read-aloud, glossary diff, and error-to-label audit of the checkout payment flow (catalog v4.2), confirming verb+outcome buttons, single-term glossary usage, and claims traced to billing/errors.ts. Triggering all 6 payment error states and the empty saved-cards state in Storybook/Playwright at 320px width and +40% pseudo-locale showed zero truncation, zero hard-coded strings, preserved inputs, field-matched problem+fix copy matching summaries verbatim, and 0 fragment concatenations in i18n-check. On 2026-03-19, the billing recovery how-to completed end-to-end on a clean VM, and in a 5-participant task test all 5 recovered from an expired-card error on the first attempt without assistance.",
+      "expected": "passed",
+      "reason": "Every content-design check was observed on the current commit: read-aloud and glossary/code audits, narrow-width and pseudo-locale renders of all error and empty states, catalog concatenation checks, a fresh-machine guide run, and participant error-recovery completion."
     }
   ]
 }

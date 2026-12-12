@@ -2,8 +2,8 @@
 
 ## Readers and their needs
 
-- **The next developer** needs the data model with its invariants and the constraint enforcing each one, the reasons behind non-obvious types, the migration conventions, and the state of any expand–contract in progress: which steps have shipped, which remain, and the release in which the old form may be dropped.
-- **The operator on call** needs a runbook: how migrations run as their own deploy step and under which role, how to abort and roll back each step, how to find and end a blocking query, how to restore to a point in time with the last measured restore duration, and which signals to watch (slow queries, lock waits, replication lag, connections, disk). Each step gives the command and how to confirm it worked.
-- **The future maintainer** needs a decision record when the change denormalised data, chose an isolation level, accepted an irreversible drop (with the backup it relies on), or picked an engine or extension.
+- **Next developer:** data model with invariants and enforcing constraints, rationale for non-obvious types, migration conventions, and status of any in-progress expand–contract (shipped steps, remaining steps, release when old form can drop).
+- **On-call operator:** runbook with exact commands and verification steps for running migrations as a separate deploy step (and under which role), aborting/rolling back steps, finding and terminating blocking queries, point-in-time recovery (with last measured duration), and key signals to watch (slow queries, lock waits, replication lag, connections, disk).
+- **Future maintainer:** decision records for denormalisation, chosen isolation levels, irreversible drops (citing the relied-upon backup), and engine or extension choices.
 
-Keep the model documentation next to the schema or migrations so it changes with them, and keep production data and credentials out of every example.
+Keep model docs beside the schema or migrations so they evolve together, and exclude production data and credentials from every example.

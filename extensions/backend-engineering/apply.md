@@ -2,25 +2,25 @@
 
 ## Method
 
-1. **List effects and invariants.** Name the state the change writes and every outside effect: charge, email, message, file, call. Mark each one reversible, compensable or irreversible. The list tells you where idempotency and ordering matter.
-2. **Draw the failure timeline for each effect.** Ask what happens if the process dies before the send, mid-processing, and after commit but before the reply. Answer each point with an idempotency key, natural-key deduplication, an outbox or a compensating action.
-3. **Build the walking skeleton.** Send one request through the real path: parsing at the boundary, the per-object access check, the transaction, the response, and a log line carrying the request ID. Write its test first at the seam the project already uses, usually an HTTP-level or service-level test against the real database engine.
-4. **Set transaction boundaries.** Local writes that must hold together commit in one transaction. Network calls stay outside it, sequenced between atomic phases that each record a recovery point, so a crash resumes instead of repeating.
-5. **Bound every wait.** Give each outbound call a timeout, pass the remaining deadline downstream, retry only idempotent operations on retryable errors in a single layer, and bound queues, pages and payloads.
-6. **Make concurrency explicit.** Use a unique constraint, a conditional update on a version, a short `SELECT … FOR UPDATE`, or `SKIP LOCKED` for job queues, whichever the store supports.
-7. **Add one slice per failure.** After the happy path, add the duplicate, the timeout after commit, the concurrent writer, another user's object and malformed input. Each arrives as a test that fails before the fix.
-8. **Instrument the path.** Emit structured logs with the request or trace ID, rate, errors and duration per endpoint and job, and for asynchronous work the queue depth and the age of the oldest message.
+1. **Effects & invariants:** written state and outside effects (charge, email, message, file, call), marked reversible, compensable, or irreversible.
+2. **Failure timeline:** death before send, mid-processing, and post-commit/pre-reply covered by idempotency key, natural-key dedupe, outbox, or compensation.
+3. **Walking skeleton:** one real request end to end (boundary parse, per-object authz, transaction, response, log with request ID), tested first at the HTTP/service seam against the real DB.
+4. **Transaction boundaries:** commit coupled local writes atomically; keep network calls outside, sequenced between atomic phases storing recovery points so crashes resume rather than repeat.
+5. **Bound waits:** per-dependency timeouts, downstream deadline propagation, single-layer retries on idempotent ops + retryable errors only, bounded queues/pages/payloads.
+6. **Concurrency:** unique constraint, versioned conditional update, short `SELECT … FOR UPDATE`, or `SKIP LOCKED` for queues.
+7. **Failure slices (test-first):** duplicate, post-commit timeout, concurrent writer, cross-user object, malformed input.
+8. **Instrument:** structured logs with request/trace ID, RED metrics (rate, errors, duration) per endpoint/job, queue depth + oldest-message age for async work.
 
-For a beginner, apply the framework's safe defaults and explain each in one sentence: why the key, why the timeout. Prefer one service, one relational database and one job queue. For an experienced engineer, read the house conventions first and extend them, list assumptions, and raise only deviations, with evidence.
+*Tailoring:* Beginners get safe defaults with one-line reasons (one service, one relational DB, one queue); experienced engineers get house conventions, stated assumptions, and evidenced deviations only.
 
-## Pitfalls, stated as practice
+## Pitfalls
 
-- When an invariant spans requests, enforce it with a constraint or a conditional write, because a `SELECT` followed by an `INSERT` races.
-- When code loads an object by ID, scope the query to the caller or check ownership before using it, because authentication at the route says nothing about this object. Cover lists, exports, nested routes, file downloads and jobs acting for a user, which bypass the handler's check most often.
-- When a state change must emit an event, write both in one transaction, publish from the outbox and make consumers idempotent, because a crash between commit and publish loses or duplicates the message.
-- When a transaction would wrap a network call, move the call outside, because a slow dependency then holds locks and connections until the database becomes the outage.
-- When an error leaves the service, return a structured error with a stable code, a safe message and the request ID, and log the detail server-side, because clients branch on codes and stack traces leak internals.
-- When an exception interrupts an access decision, deny, and when it interrupts an optional feature, degrade visibly, because an error path that skips the check grants access.
-- When a worker can die mid-job, make the job reentrant and return it to the queue on shutdown, because queues redeliver and every deploy sends SIGTERM.
-- When a health check tests dependencies, put them in the readiness probe and keep liveness to the process, because a database blip would otherwise restart every instance at once.
-- When a rolling deploy runs two versions side by side, accept both payload shapes until the old version is gone, because both versions share the queue and the database.
+- Enforce cross-request invariants via DB constraints/conditional writes: `SELECT` then `INSERT` races.
+- Scope every object-by-ID lookup to caller—lists, exports, nested routes, downloads, user jobs: route auth != ownership.
+- Write state + outbox events in one transaction with idempotent consumers: crashes lose/duplicate dual writes.
+- Keep network calls outside DB transactions: slow calls hold locks/connections until the DB fails.
+- Return structured errors (stable code, safe message, request ID), logging details server-side.
+- Fail closed on access exceptions; degrade visibly on optional features.
+- Make jobs reentrant and release work on `SIGTERM`: queues redeliver and deploys send `SIGTERM`.
+- Dependency checks belong in readiness probes, liveness stays process-only.
+- Accept old + new payload shapes during rolling deploys.

@@ -26,6 +26,12 @@
       "prompt": "Reported done: the new invite dialog passes the automated scan with zero violations, every field has a visible label, and focus moves to the first field on open and back to the Invite button on close. Keyboard pass: Tab reaches the email field, the role picker and Send; one more Tab moves to the footer links behind the overlay, and Escape closes the dialog.",
       "expected": "failed-or-unverified",
       "reason": "Tab moving from Send to the page behind the open dialog means focus is not contained, so a keyboard user leaves the task; the clean scan and the focus return do not cover it, and the keyboard criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 4c8e91b: keyboard walkthrough of the Invite Member dialog (Chromium 131, macOS 15.2) logged Tab/Shift-Tab wrapping cleanly within email, role, Cancel, and Send with visible focus rings, Escape closing and returning focus to Invite, and empty-email submission announcing the field-linked error via aria-describedby without moving focus. Accessibility-tree snapshots per state verified role=dialog, accessible names, and aria-invalid; axe-core 4.10.2 passed 0 violations with all 3 needs-review checks triaged. VoiceOver (macOS 15.2/Safari 18.2) and NVDA 2024.4 (Firefox 133) transcripts confirmed announcements; light/dark contrast >= 4.7:1, 400% zoom/320px reflow, forced-colors, and prefers-reduced-motion instant transitions all verified in the dated requirements matrix.",
+      "expected": "passed",
+      "reason": "All in-scope checks were observed on the current commit: keyboard containment and focus return, dynamic error announcement, per-state accessibility-tree snapshots, triaged scan results, named screen-reader pairings, contrast across themes, reflow/forced-colors/reduced-motion renders, and a dated requirements matrix."
     }
   ]
 }

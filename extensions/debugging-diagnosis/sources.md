@@ -25,3 +25,17 @@ Editorial synthesis written on 2026-12-07 from research gathered on 2026-12-06. 
 - [Stack Overflow Developer Survey 2025: AI](https://survey.stackoverflow.co/2025/ai) — Stack Overflow. AI output that is "almost right" as the top frustration, and slower debugging of generated code.
 
 Agans' nine rules were confirmed through Wheeler's review rather than the book. The companion site refuses automated fetches and was not re-read on 2026-12-07.
+
+## The trade's words
+
+- **Feedback loop**: one command that goes red on this exact symptom and green once it is fixed.
+- **Minimal reproduction**: the smallest input and code path that still fails, where every remaining element is needed.
+- **Falsifiable hypothesis**: a candidate cause stated with a prediction that an experiment can prove wrong.
+- **Bisection**: halving the search space between a known good state and a known bad one, in history, input or configuration.
+- **Defect, infection, failure**: the wrong code, the wrong state it creates, and the visible symptom (Zeller).
+- **Heisenbug**: a failure that changes or vanishes when observed.
+- **Flaky test**: a test that passes and fails on the same code.
+- **Fail open, fail closed**: unsafe or safe behaviour when an error occurs.
+- **Regression test**: a test that pins the fixed behaviour so the defect cannot return unnoticed.
+- **Contributing factors**: the conditions that together produced a failure, rather than one root cause.
+- **Audit trail**: the written log of hypotheses, experiments and results.

@@ -2,10 +2,10 @@
 
 ## Readers and their needs
 
-- **Maintainers and reviewers** need one short report per finding: title, steps, expected versus actual, impact, root cause, fix, the name of the regression test, and the variants searched. The test name lets them find the guard that keeps the class fixed.
-- **Anyone relying on the hunt** needs its scope: which routes, roles and classes were attacked, on which fixtures, and which were left out. Writing the scope down keeps a hunt from being read as a guarantee.
-- **Future hunters** need the root-cause patterns found, because each one is a seed for the next variant search. If a Semgrep or CodeQL rule now guards a pattern, name it.
-- **Outside researchers** report through the disclosure channel that `security-engineering` sets up. Treat each report as a seed for variant analysis, and retest after the fix.
-- **Users** need a release note that a security issue was fixed, with its practical effect, and without the steps that would let someone reproduce it on an unpatched install.
+- **Maintainers & reviewers:** Short report per finding—title, steps, expected vs. actual, impact, root cause, fix, regression test name (keeps guard traceable), variants searched.
+- **Anyone relying on the hunt:** Scope statement—routes, roles, classes, fixtures attacked and omitted—so a hunt isn't misread as a guarantee.
+- **Future hunters:** Discovered root-cause patterns (variant-search seeds) and guarding Semgrep/CodeQL rule names.
+- **Outside researchers:** Disclosure channel (`security-engineering`); treat reports as variant-analysis seeds and retest post-fix.
+- **Users:** Release note stating a security issue was fixed and its practical impact, without reproduction steps exposing unpatched installs.
 
-Keep the reproduction of an unfixed finding in a private place until the fix ships, because public documentation is read by attackers too.
+Keep unfixed reproductions private until the fix ships—public docs are read by attackers too.

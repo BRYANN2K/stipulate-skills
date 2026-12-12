@@ -35,3 +35,18 @@ Practitioner sources behind this extension, consulted on 2026-12-06. The phase f
 ## Credit
 
 The seams agreed in advance, the distinction between good and brittle tests, and doubles reserved for system boundaries follow the [`tdd` skill](https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd) in Matt Pocock's [skills](https://github.com/mattpocock/skills) repository (MIT licence), adapted to Stip.
+
+## The trade's words
+
+- **Seam:** a place to observe behaviour or swap a collaborator without editing the code under test.
+- **Test oracle:** the way to tell a right result from a wrong one, independent of the code.
+- **Test size:** small, medium or large, by the resources a test may use.
+- **Test double:** a fake, stub or mock standing in for a real collaborator.
+- **Contract test:** a check that a fake, or a consumer's expectations, match the real provider.
+- **Brittle test:** one that fails on a refactoring that preserves behaviour.
+- **Flaky test:** one that passes and fails on the same code.
+- **Characterization test:** a test that pins what existing code actually does, before you change it.
+- **Property-based test:** generated inputs checked against an invariant.
+- **Mutation testing:** seeding small faults to see whether the tests notice.
+- **Load test:** a run at a declared arrival rate and request mix, ramped past the expected peak, to find where latency and errors degrade.
+- **Exploratory charter:** a time-boxed mission, "explore <target> with <resources> to discover <information>".

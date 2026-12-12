@@ -26,6 +26,12 @@
       "prompt": "Reported done: every workspace route checks membership, and the test suite calls each route as a member of the workspace, which returns 200, and signed out, which returns 401. The role matrix in the README matches the tests.",
       "expected": "failed-or-unverified",
       "reason": "No request comes from a signed-in member of another workspace, the case that tenant isolation is about; denial across workspaces stays unverified."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 9c3e17b: ran `pytest tests/auth/test_access_matrix.py` (Python 3.12, Postgres 16, MinIO) covering every denied access-matrix cell across REST, client data API, and private file storage. Two-tenant fixtures confirmed cross-tenant User B and anonymous callers receive 403/401 on swapped document/tenant IDs and file URLs, while logout, member removal, and mid-session role downgrade invalidated prior cookies and API keys server-side. Password reset returned identical status, body, and timing (42 ms vs 44 ms) for known and unknown emails, expired/rejected reused tokens, and killed pre-reset sessions. Invitations refused wrong-email, expired, and reused claims; audit logs captured all identity events with zero secrets or reset links.",
+      "expected": "passed",
+      "reason": "The report exercises the full access matrix and lifecycle failure paths on the current commit—cross-tenant and anonymous denials across API, data API, and stored files, immediate server-side revocation, uniform reset responses, invitation bounds, and secret-free audit logs."
     }
   ]
 }

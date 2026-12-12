@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "cloud-engineering",
-  "description": "Build cloud environments from code on managed services, with workload identities, least privilege, backup policy, matching environments, cost limits and clean teardown.",
+  "description": "Infrastructure as code on managed cloud: workload identities, least privilege, backups, env parity, cost limits, teardown.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

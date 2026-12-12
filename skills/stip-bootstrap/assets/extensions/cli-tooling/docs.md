@@ -2,9 +2,9 @@
 
 ## Readers and their needs
 
-- **People at the terminal** need `--help` that leads with examples, a man page or web help for depth, and errors that point to the fix. For a TUI, they also need the key map, and `reset` as the recovery when the process was killed outright.
-- **Script and CI authors** need the exit-code table, the machine-output schema and how it is versioned, the environment variables, the config file locations and their precedence, and the flags that make a run non-interactive.
-- **Maintainers** need to know where the exit-code table and the output layer live, how to add a command that follows the house conventions, and how the output fixtures are updated.
-- **Everyone upgrading** needs a changelog that names interface changes, and deprecations with the release in which the old behaviour goes away.
+- **Terminal users**: examples-first `--help`, man page or web help for depth, errors ending with the fix, and (for TUIs) key map plus `reset` recovery after `SIGKILL`.
+- **Script and CI authors**: exit-code table, machine-output schema and versioning rules, environment variables, config file locations and precedence, and non-interactive flags.
+- **Maintainers**: locations of the exit-code table and output layer, how to add convention-compliant commands, and how to update output fixtures.
+- **Upgraders**: changelog listing interface changes and deprecations with removal versions.
 
-Generate help, completions and the man page from the same definitions as the parser where the tooling allows it, because hand-written copies drift from the flags they describe. Run every documented example as part of the tests, so that the documentation fails when the tool changes.
+Generate help, completions, and man pages from parser definitions wherever tooling allows so copies cannot drift, and execute every documented example in tests so docs fail when behaviour changes.

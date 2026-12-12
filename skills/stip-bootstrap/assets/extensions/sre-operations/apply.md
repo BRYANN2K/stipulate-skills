@@ -2,24 +2,26 @@
 
 ## Method
 
-1. **Pick one or two critical journeys** and sketch the request flow and its dependencies. They decide what to instrument first.
-2. **Lay the baseline in the walking skeleton.** The first slice that runs anywhere carries error tracking initialized with the release version, structured logging with a request-id middleware, liveness and readiness endpoints, an external probe on the main journey, and one alert. Each later slice adds its own signals to this skeleton, so observability grows with the product rather than as a separate project.
-3. **Instrument each slice.** Rate, errors and duration per endpoint; utilization, saturation and errors per resource when capacity matters, with headroom read against the observed peak, because saturation shows up as latency before it shows up as errors; events carrying version, flag state and request id.
-4. **Alert on symptoms.** Page on total failure and on fast consumption of the error budget, open a ticket on slow consumption, and put a runbook link on every page. As an example of the shape, Google's workbook pages a 99.9% SLO at a 14.4× burn rate over one hour and tickets at 1× over three days; the real numbers follow the owner's target.
-5. **Prepare mitigations.** Rollback, kill switch, drain, degraded mode. Write each as a runbook step with its command.
-6. **Exercise the path first.** This domain's test is an injected failure: throw a test error, stop a dependency, or point the probe at a failing route, then watch the alert fire, reach a person, and lead to a runbook step that works. Write that exercise before wiring the alert, and see it fail.
-7. **Define the SLO when it matters.** Measure the SLI as close to the user as practical (load balancer, probe, client), state the window and exclusions, agree the target with the owner, and keep an internal target tighter than any published one.
-8. **Prepare incident practice** where the service warrants it: roles, a live document, a timeline, blameless reviews with owned follow-ups.
+Beginners: contrast "server up" vs. "users succeed", wire baseline with platform tools, add SLO terms only when targets matter; experienced engineers: plug into existing stack/routing/severity and propose SLO/alert diffs.
 
-## Pitfalls, stated as practice
+1. **Pick 1–2 critical journeys**; sketch request flow and dependencies to prioritize instrumentation.
+2. **Lay baseline in walking skeleton**: release-tagged error tracking, request-ID structured logs, liveness/readiness endpoints, external main-journey probe, one alert; later slices extend it.
+3. **Instrument each slice**: RED (rate, errors, duration) per endpoint; USE (utilization, saturation, errors) per resource against observed peak (saturation shows as latency before errors); tag events with version, flag state, request ID.
+4. **Alert on symptoms**: page on total failure or fast burn, ticket on slow burn, link runbooks (e.g., Google workbook: 99.9% SLO pages at 14.4×/1h, tickets at 1×/3d; follow owner target).
+5. **Prepare generic mitigations**: rollback, kill switch, drain, degraded mode—each as runbook commands.
+6. **Exercise path first**: inject failure (test error, stopped dependency, failing probe) before wiring the alert to see it fail, then verify delivery and mitigation.
+7. **Define SLO when needed**: measure SLI near users (LB, probe, client), state window/exclusions, agree target with owner, keep internal targets tighter than published.
+8. **Prepare incident practice** where warranted: roles, live doc, timeline, blameless reviews with owned follow-ups.
 
-- When choosing what to page on, pick symptoms users feel, because cause alerts such as high CPU wake people for things that may not matter.
-- When an alert is often wrong, demote or delete it, because responders learn to ignore a noisy pager; aim for about one page per incident.
-- When reporting latency, use percentiles or histograms, because the mean hides the tail where unhappy users are.
-- When setting a target, start from user need and current data rather than from today's best day, and leave room for change.
-- When a health check depends on a shared dependency, keep that check out of the load balancer's decision or make it fail open, because a dependency blip would otherwise remove every instance at once.
-- When clients or workers retry, use exponential backoff with jitter, because synchronized retries form a thundering herd that keeps a recovering dependency down.
-- When routing alerts, send them where someone reads and test delivery, because GitLab's backup-failure emails bounced unnoticed and Knight Capital's 97 warning emails were never designed as alerts.
-- When logging, record identifiers and outcomes and keep secrets and personal data out, because logs reach more people and systems than the database does.
-- During an incident, let one person change production and record every action in the live document, because uncoordinated fixes make a bad situation worse.
-- After an incident, list several contributing factors, then act on those with the most leverage, because blame makes people hide what they saw and single root causes are rare in complex systems.
+## Pitfalls
+
+- **Cause-based paging**: page on user symptoms, not CPU or internal causes.
+- **Noisy alerts**: demote/delete false alarms (aim ~1 page per incident).
+- **Mean latency**: use percentiles/histograms—means hide the tail.
+- **Aspirational SLOs**: base on user need and baseline data with room for change.
+- **Shared-dependency LB checks**: exclude from LB ejection or fail open.
+- **Synchronized retries**: exponential backoff with jitter against thundering herds.
+- **Untested routing**: send to a read channel and test (GitLab bounced emails; Knight Capital's 97 unread warnings).
+- **Secrets/PII in logs**: log IDs and outcomes only.
+- **Uncoordinated incident edits**: one person changes prod, logging every step in the live doc.
+- **Blame/single root cause**: list contributing factors; fix high-leverage systemic causes.

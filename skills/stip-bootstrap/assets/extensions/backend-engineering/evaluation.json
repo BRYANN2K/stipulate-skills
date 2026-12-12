@@ -26,6 +26,12 @@
       "prompt": "Reported done: the transfer endpoint accepts an Idempotency-Key header, and a test shows that a retry with the same key returns the stored response without a second credit. Keys live in an in-memory map on each instance; production runs three instances behind the load balancer.",
       "expected": "failed-or-unverified",
       "reason": "A per-instance in-memory map lets a retry routed to another instance credit twice; the test used one instance, so the idempotency criterion is not met in production."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 5e2a89d: ran pytest integration suite (Python 3.12, PostgreSQL 16, 2 app replicas) covering the account-credit API and worker. Replaying a transfer with the same Idempotency-Key across different replicas after an injected post-commit reply drop yielded 1 ledger row and identical 200 response; two concurrent debits contending for the last $50 succeeded once and returned 409 INSUFFICIENT_FUNDS to the loser. Injected 5s ledger timeouts returned 504 within 1.5s with no partial state, malformed payloads failed at schema validation with 400 INVALID_AMOUNT, cross-user ID swaps across GET/list/export/download returned 403 with zero leaked rows, and one correlation ID linked all request/worker logs with zero secrets.",
+      "expected": "passed",
+      "reason": "Multi-replica integration tests on the current commit directly observed idempotency after post-commit reply loss, concurrent invariant enforcement, bounded dependency timeouts, cross-user denial across all loading routes, boundary schema validation, and secret-free correlation tracing."
     }
   ]
 }

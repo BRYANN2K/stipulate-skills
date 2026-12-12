@@ -26,3 +26,16 @@ Accessed 2026-12-06. Primary sources unless marked secondary.
 - [Design Theater](https://arxiv.org/abs/2607.22928) — Imteyaz et al., 2026. Secondary (preprint). Stated rationales versus implemented behaviour.
 
 Cooper's "perpetual intermediates" comes from About Face, 4th edition (secondary, chapter title only).
+
+## The trade's words
+
+- **Signifier**: a perceivable cue showing what action is possible.
+- **Gulfs of execution and evaluation**: the gap from intention to action, and from system state to understanding.
+- **State inventory**: every state of a screen or flow, including empty, loading, partial, error and success.
+- **Happy path, unhappy paths**: the main successful route, and everything else.
+- **Cognitive walkthrough**: stepping through a task asking whether a new user would find, understand and confirm each action.
+- **Heuristic evaluation**: inspection against Nielsen's ten heuristics, each finding rated for severity.
+- **Jakob's law**: people expect your product to work like the others they use.
+- **Undo over confirmation**: reversible actions proceed and offer undo instead of interrupting.
+- **Interruptible motion**: an animation the person can redirect or reverse mid-flight.
+- **Think-aloud**: a person narrates while doing a task, and the observer stays quiet.

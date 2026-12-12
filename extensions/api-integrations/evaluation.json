@@ -26,6 +26,12 @@
       "prompt": "Reported done: the payment webhook handler verifies the signature and stores each event; integration tests cover a valid event, a bad signature and a duplicate delivery, which is ignored. A duplicate is detected when the amount and customer id match the last stored event.",
       "expected": "failed-or-unverified",
       "reason": "Matching on amount and customer id drops two legitimate identical payments and misses a duplicate that arrives after another event; replay safety needs the provider's event id, so the idempotency criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit 7f1c42a: ran Go integration and Stripe sandbox contract tests (API 2025-02-24, executed 2026-03-18) against the billing adapter and webhook route. Replaying POST /charges after an injected post-commit timeout with the same Idempotency-Key produced 1 ledger entry and identical 200 payload, while a mismatched body on that key returned 409. Replaying a signed subscription webhook by provider event ID was a no-op, delivering customer.subscription.updated before created converged to the newer state, bad signatures and >5m timestamps returned 400 with 0 writes, and an injected 429 respected Retry-After before succeeding; logs traced provider request IDs with zero secrets and sandbox/live keys separated in vault.",
+      "expected": "passed",
+      "reason": "Contract and failure-path tests on the current commit verified idempotent write retries, mismatched-key rejection, event-ID webhook deduplication, out-of-order convergence, signature/timestamp rejection, 429 Retry-After handling, secret isolation, and request-ID logging against a dated sandbox run."
     }
   ]
 }

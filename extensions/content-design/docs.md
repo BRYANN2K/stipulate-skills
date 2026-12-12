@@ -2,9 +2,9 @@
 
 ## Readers and their needs
 
-- **Writers and engineers adding strings** need the glossary, a short voice and tone note with examples, the error anatomy, and the project's recorded choices on contractions, apologies and punctuation.
-- **Translators** need each string's key, its context, a description of each placeholder, and the room the layout leaves for growth.
-- **Support** needs error messages mapped to backend codes, worded the same way as their macros.
-- **Developers reading the docs** need each page to serve one Diátaxis type, and a map linking tutorials, how-to guides, reference and explanation.
-- **Readers of release notes** are served elsewhere: the "you can now…" story by `storytelling`, the formal changelog by `release-management`, the cadence of public updates by `build-in-public`. This domain keeps their terms aligned with the glossary.
-- **Whoever maintains the text** needs its owner and review trigger, so stale help gets caught.
+- **Writers and engineers adding strings:** glossary, short voice-and-tone note with examples, error anatomy, and recorded project choices on contractions, apologies, and punctuation.
+- **Translators:** string key, UI context, placeholder descriptions, and layout room for text expansion.
+- **Support:** error messages mapped to backend codes, aligned verbatim with support macros.
+- **Developers reading docs:** single-purpose Diátaxis pages plus a navigation map linking tutorials, how-to guides, reference, and explanation.
+- **Release-note readers:** terms kept aligned with the glossary (while narrative sits in `storytelling`, changelog in `release-management`, and public cadence in `build-in-public`).
+- **Content maintainers:** named owner and review trigger per text so stale help is caught early.

@@ -18,3 +18,17 @@ Practitioner sources behind this extension, accessed on 2026-12-06 unless noted.
 - [Home recap model README](https://github.com/twitter/the-algorithm-ml/blob/main/projects/home/recap/README.md) — X (Twitter), open-sourced ranking model; replies, and replies the author engages with, weighted far above likes as of April 2023. The page says weights change at any time. Consulted 2026-12-07.
 
 The writing method of this package adapts Matt Pocock's `writing-for-agents` skill ([mattpocock/skills](https://github.com/mattpocock/skills), MIT).
+
+## The trade's words
+
+- **Build in public**: sharing the making of a product as it happens.
+- **Learn in public**: publishing your learning exhaust, the notes and lessons produced while you work.
+- **Garage door open**: work in progress left visible on purpose.
+- **Show your work**: sharing process, not only the finished product.
+- **Thoughtful transparency**: disclosure boundaries chosen deliberately and revisited as the project grows.
+- **Input metrics**: numbers the maker controls, such as releases shipped or experiments run; safer to share than revenue.
+- **Changelog**: the dated public record of what users can now do.
+- **Devlog**: a running log of build decisions and lessons.
+- **Show HN**: the Hacker News showcase for things people can try now.
+- **Public roadmap**: shared intentions with an explicit statement that they are not commitments.
+- **Redaction**: removing sensitive details from text, images and recordings before they leave the project.

@@ -2,8 +2,8 @@
 
 ## Readers and their needs
 
-- **Operators:** an architecture diagram that matches the observed inventory, and short procedures with exact commands: how to restore (expected duration and the query that proves it worked), how to rotate a secret, how to rebuild an environment from code, how to tear one down.
-- **The cost owner:** what the system costs at the expected load, the budget, where alerts go, what scales automatically and what caps it.
-- **Developers:** how to get non-production access, which configuration and secrets exist (names and stores; the values stay in the store), and how environments differ.
-- **The ship step:** the target environment, the resources it needs, and the human-only steps (account, billing, domain, DNS, OAuth registrations) with how to verify each one.
-- **Future maintainers:** a decision record for each one-way door, such as provider, region, data location, a managed service choice, or the RTO and RPO, with the cost of reversing it.
+- **Operators**: architecture diagram matching live inventory plus exact-command procedures to restore (with expected duration and verification query), rotate secrets, rebuild an environment from code, and tear one down.
+- **Cost owner**: expected-load cost estimate, budget alert thresholds and recipients, autoscaling components, and hard spend/scale caps.
+- **Developers**: how to obtain non-prod access, inventory of config/secret names and stores (values stay in the store), and explicit environment differences.
+- **Ship step**: target environment, required resources, and human-only steps (accounts, billing, domain, DNS, OAuth registrations) with how to verify each.
+- **Future maintainers**: decision records for one-way doors (provider, region, data location, managed-service choice, RTO/RPO) stating reversal cost.

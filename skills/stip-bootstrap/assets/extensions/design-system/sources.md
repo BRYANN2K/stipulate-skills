@@ -15,3 +15,18 @@ Accessed 2026-12-06. Primary sources unless marked secondary.
 - [Design tokens specification reaches first stable version](https://w3.org/community/design-tokens/2025/10/28/design-tokens-specification-reaches-first-stable-version/) — W3C Design Tokens Community Group, 2025.
 - [Guide to the Dev Mode MCP Server](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Dev-Mode-MCP-Server) — Figma. Agents read components and variables; reuse depends on code mappings.
 - [shadcn/ui documentation](https://ui.shadcn.com/docs) — The open-code distribution model.
+
+## The trade's words
+
+- **Interface inventory**: a catalogue of every unique pattern in use, captured from shipped screens.
+- **Design token**: a named value; generic tokens hold the options, purposeful tokens alias them to decisions.
+- **Token taxonomy**: the levels in a token name, such as namespace, object, base and modifier.
+- **Theme and mode**: separate axes, such as brand on one and light or dark on the other.
+- **Component API**: the props, variants, slots and states a consumer relies on.
+- **Composition**: building variants from smaller parts instead of adding flags.
+- **Promote across**: moving a local decision into the shared system once it recurs.
+- **Blast radius**: everything a change can break among consumers.
+- **Breaking change, semantic versioning**: an incompatible change, released as a major version.
+- **Deprecation, codemod**: a warned removal, and the automated migration that goes with it.
+- **Drift**: design and code disagreeing.
+- **Stories, visual regression**: isolated renders of each state, compared against baselines.

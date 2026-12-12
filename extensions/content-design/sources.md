@@ -21,3 +21,16 @@ Accessed 2026-12-06. Primary sources unless marked secondary.
 - [Strategic Writing for UX](https://www.oreilly.com/library/view/strategic-writing-for/9781492049388/) — Torrey Podmajersky, 2019. Secondary. The voice chart.
 
 The 18F Content Guide, cited by an earlier version of this extension, has been archived since January 2025 and is treated as frozen.
+
+## The trade's words
+
+- **User need**: what someone must know or do, stated from their side.
+- **Plain language**: words the intended reader understands on first reading.
+- **Front-loading**: the meaningful words first in headings, lines and links.
+- **Voice and tone**: a stable personality, and a register adapted to the moment.
+- **Microcopy**: labels, hints, buttons, errors and empty states.
+- **Error anatomy**: what went wrong plus how to fix it, shown at the problem.
+- **Glossary**: one approved term per concept.
+- **Diátaxis**: four documentation types (tutorial, how-to guide, reference, explanation), each serving one reader need.
+- **Text expansion**: translated strings growing longer than the source.
+- **Highlighter test**: readers mark text that raises or lowers their confidence.

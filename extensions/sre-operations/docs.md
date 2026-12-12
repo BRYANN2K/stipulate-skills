@@ -2,9 +2,9 @@
 
 ## Readers and their needs
 
-- **The person on call:** one runbook entry per alert, in this order: what it means for users, how to confirm it, the first mitigation with its exact command, how to verify recovery, and whom to escalate to. Mitigation comes before diagnosis because that is the order of work during an incident.
-- **Developers:** how to log (the fields, the request id, what stays out of logs), how to add a metric or an alert, and where errors appear with their release tag.
-- **The owner:** the state of the operability baseline, the SLO and its window if one exists, who receives pages and what happens at night, and the open follow-ups.
-- **The team after an incident:** a blameless review with the timeline, user impact, contributing factors, what helped, and follow-ups with owners and dates.
-- **The ship step:** the signals that say "working" after a deploy (error groups, latency, probe status) and the thresholds that trigger a rollback.
-- **Future maintainers:** a decision record for an SLO target, an error-budget policy or an on-call arrangement, because each is a product commitment with a cost.
+- **On-call**: one runbook entry per alert ordered by incident workflow—user impact, confirmation check, first mitigation with exact command (mitigation before diagnosis), recovery check, and escalation path.
+- **Developers**: logging conventions (fields, request ID, prohibited secrets/PII), how to add metrics or alerts, and where release-tagged errors appear.
+- **Owner**: operability baseline status, SLO and window if defined, who receives pages and overnight coverage policy, and open follow-ups.
+- **Team post-incident**: blameless review with timeline, user impact, contributing factors, what helped, and follow-ups with owners and dates.
+- **Ship step**: post-deploy health signals (error groups, latency, probe status) and rollback thresholds.
+- **Future maintainers**: decision records for SLO targets, error-budget policies, or on-call arrangements, since each is a product commitment with a cost.

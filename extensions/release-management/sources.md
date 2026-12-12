@@ -31,3 +31,16 @@ Practitioner sources behind this extension, consulted on 2026-12-06. The phase f
 - [GNU licences FAQ](https://www.gnu.org/licenses/gpl-faq.html), Free Software Foundation: copyleft obligations when distributing.
 - [Choose a License appendix](https://choosealicense.com/appendix/), GitHub: licence conditions side by side.
 - [Open Source Security and Risk Analysis](https://www.blackduck.com/resources/analyst-reports/open-source-security-risk-analysis.html), Black Duck (vendor research, 2026): licence conflicts in audited codebases and AI-assisted "licence laundering".
+
+## The trade's words
+
+- **Public API:** everything consumers may rely on; the scope of the version's promise.
+- **Semantic versioning:** MAJOR.MINOR.PATCH, where a major bump signals a breaking change.
+- **Calendar versioning:** versions derived from the release date, for time-driven projects.
+- **Hyrum's Law:** with enough users, every observable behaviour becomes a dependency.
+- **Deprecation window:** the announced period during which old behaviour still works.
+- **Yank:** withdraw a version from resolution without deleting it or reusing its number.
+- **Roll forward:** ship a fixed version on top, the only way back for software you cannot recall.
+- **SBOM:** a software bill of materials, the machine-readable inventory of components and licences (SPDX, CycloneDX).
+- **Copyleft:** licences such as GPL, AGPL or MPL that oblige you to share source under the same terms, each with its own trigger and scope.
+- **Licence notice:** the attribution and licence text a licence asks you to ship with the artifact.

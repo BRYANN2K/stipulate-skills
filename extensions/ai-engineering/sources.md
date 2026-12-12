@@ -29,3 +29,17 @@ Governance, optional:
 - [AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework) — NIST. Accessed 2026-09-07.
 
 The writing approach adapts Matt Pocock's `writing-for-agents` skill from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT).
+
+## The trade's words
+
+- **Error analysis**: reading outputs, labelling failures, grouping them into a taxonomy and counting them.
+- **Eval set**: graded cases run on every change, as capability evals (what we want to reach) and regression evals (what must keep working).
+- **LLM-as-judge**: a model that grades outputs, trusted only once checked against human labels.
+- **pass^k**: the share of tasks that succeed on all of k runs, the measure for flows that must always work.
+- **Relevance judgments**: graded labels saying how well each document answers each query.
+- **Recall at k / nDCG**: the share of relevant documents in the top k, and a score rewarding relevant documents placed higher.
+- **Hybrid search**: lexical and semantic retrieval combined, often with a reranker.
+- **Grounding**: tying each claim in an answer to a retrieved source the user can open.
+- **Prompt injection**: untrusted text that overrides instructions, directly from the user or indirectly through content.
+- **Lethal trifecta**: private data, untrusted content and a way to send data out, together in one agent.
+- **Excessive agency**: more tools, permissions or autonomy than the task needs.

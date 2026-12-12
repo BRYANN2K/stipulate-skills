@@ -3,162 +3,162 @@
  "extensions": [
   {
    "id": "accessibility",
-   "description": "Make anything people perceive or operate work by keyboard, screen reader, zoom, reduced motion and forced colours.",
+   "description": "Make UI perceivable/operable by keyboard, screen reader, zoom, reduced motion, and forced colours.",
    "path": "accessibility"
   },
   {
    "id": "ai-engineering",
-   "description": "Features whose quality must be judged on real cases: language models, and relevance ranking with or without a model (full-text search, embeddings, recommendations). Graded evals, grounding, injection tests, budgets and fallbacks.",
+   "description": "Features judged on real cases: LLMs, and relevance ranking with or without a model (full-text search, embeddings, recommendations); evals, grounding, injection, budgets, fallbacks.",
    "path": "ai-engineering"
   },
   {
    "id": "analytics-experimentation",
-   "description": "Define and instrument how a change will show it worked: success metrics, guardrails, events, dashboards and A/B tests when traffic allows.",
+   "description": "Instrument and measure product impact: success metrics, guardrails, events, dashboards, and A/B tests.",
    "path": "analytics-experimentation"
   },
   {
    "id": "api-integrations",
-   "description": "Consume or expose APIs and webhooks across a party boundary: safe retries, verified webhooks, rate limits, scoped keys and compatible versioning.",
+   "description": "Consume or expose APIs/webhooks across party boundaries: retries, webhook verification, rate limits, scoped keys, compatible versioning.",
    "path": "api-integrations"
   },
   {
    "id": "backend-engineering",
-   "description": "Keep server behaviour correct when requests repeat, race, time out or fail halfway, and enforce access on every object.",
+   "description": "Server correctness under retries, races, timeouts, and partial failure; per-object authorization.",
    "path": "backend-engineering"
   },
   {
    "id": "build-in-public",
-   "description": "Share real progress in public when the owner asks: posts, threads, devlogs and Show HN, redacted, backed by the shipped version and on a steady cadence.",
+   "description": "Share owner-requested public progress (posts, threads, devlogs, Show HN): redacted, backed by shipped code.",
    "path": "build-in-public"
   },
   {
    "id": "cli-tooling",
-   "description": "Build command-line tools and terminal UIs that teach people, keep a stable contract for scripts, and always hand the terminal back clean.",
+   "description": "CLIs and TUIs with clear help, stable script contracts (exit codes, JSON/stdout vs stderr), and clean terminal teardown.",
    "path": "cli-tooling"
   },
   {
    "id": "cloud-engineering",
-   "description": "Build cloud environments from code on managed services, with workload identities, least privilege, backup policy, matching environments, cost limits and clean teardown.",
+   "description": "Infrastructure as code on managed cloud: workload identities, least privilege, backups, env parity, cost limits, teardown.",
    "path": "cloud-engineering"
   },
   {
    "id": "content-design",
-   "description": "Write the text people read to act: labels, errors, empty states, notifications, terminal messages and documentation.",
+   "description": "User-facing product text: labels, errors, empty states, notifications, CLI messages, and docs.",
    "path": "content-design"
   },
   {
    "id": "customer-support",
-   "description": "Get users unstuck when the product fails them: actionable errors with reference IDs, help articles, saved replies, escalation and ticket feedback.",
+   "description": "Unstick users on failure: actionable errors with reference IDs, help articles, saved replies, escalation, ticket loops.",
    "path": "customer-support"
   },
   {
    "id": "data-engineering",
-   "description": "Build pipelines that rerun to the same answer: declared grain, data contracts, late and duplicate data handled, lineage, and analytics kept off transactional storage.",
+   "description": "Idempotent pipelines: declared grain, data contracts, late/duplicate handling, lineage, analytics off OLTP.",
    "path": "data-engineering"
   },
   {
    "id": "database-engineering",
-   "description": "Change schemas, queries and stored data without losing data or stopping the service: constraints, expand–contract migrations, measured indexes and timed restores.",
+   "description": "Safe schema/query/data changes: DB constraints, expand-contract migrations, measured indexes, timed restores.",
    "path": "database-engineering"
   },
   {
    "id": "debugging-diagnosis",
-   "description": "Fix a defect at its cause: reproduce it with a fast failing signal, find the cause by experiment, and keep a regression test that would have caught it.",
+   "description": "Fix root causes: fast failing reproducer, hypothesis-driven diagnosis, permanent regression test.",
    "path": "debugging-diagnosis"
   },
   {
    "id": "design-system",
-   "description": "Reuse, add or change shared tokens and components without breaking the products that consume them.",
+   "description": "Reuse or evolve shared UI tokens and components without breaking consuming apps.",
    "path": "design-system"
   },
   {
    "id": "desktop-engineering",
-   "description": "Ship desktop apps that never lose work or freeze, follow each OS's conventions, and install, sandbox, sign and update safely.",
+   "description": "Desktop apps that never lose work or freeze: OS conventions, sandboxing, signing, safe updates.",
    "path": "desktop-engineering"
   },
   {
    "id": "devops-delivery",
-   "description": "Take each commit to production as one tested artifact: CI, promotion across environments, progressive rollout behind flags, smoke tests and a rehearsed rollback.",
+   "description": "One tested commit artifact to prod: CI, env promotion, flags/progressive rollout, smoke tests, rehearsed rollback.",
    "path": "devops-delivery"
   },
   {
    "id": "frontend-engineering",
-   "description": "Build web interfaces that hold up in every state, network and device, from state and async data to Core Web Vitals and compositor-friendly motion.",
+   "description": "Web UI resilient across states, networks, and devices: async state, Core Web Vitals, compositor-friendly motion.",
    "path": "frontend-engineering"
   },
   {
    "id": "identity-access",
-   "description": "Design the identity lifecycle and the access model: who users are, how they prove and recover it, and what each identity may do to which data.",
+   "description": "Identity lifecycle and access model: authentication, recovery, roles, and who may access which data.",
    "path": "identity-access"
   },
   {
    "id": "mobile-engineering",
-   "description": "Ship iOS and Android apps, native or cross-platform, that survive process death, poor networks and refused permissions, feel native, and pass store review.",
+   "description": "iOS/Android apps surviving process death, poor networks, and denied permissions; native feel and store review.",
    "path": "mobile-engineering"
   },
   {
    "id": "privacy-engineering",
-   "description": "Collect less personal data, and make its purpose, retention, consent and deletion work in code.",
+   "description": "Data minimization and enforceable purpose, consent, retention, and deletion in code.",
    "path": "privacy-engineering"
   },
   {
    "id": "product-strategy",
-   "description": "Frame a change that commits product direction as a bet: the job, who it serves first, the evidence, what to cut and how to tell it paid off.",
+   "description": "Frame directional bets: user job, first audience, evidence, what to cut, and payoff criteria.",
    "path": "product-strategy"
   },
   {
    "id": "quality-engineering",
-   "description": "Design tests where behaviour is risky: oracles, seams and test sizes, boundary-only doubles, flaky tests, characterization of inherited code, and pre-production load tests.",
+   "description": "Risk-based test design: seams, oracles, boundary-only doubles, flake control, characterization, pre-prod load tests.",
    "path": "quality-engineering"
   },
   {
    "id": "release-management",
-   "description": "Keep the promise to consumers of distributed artifacts: truthful versions, curated release notes, deprecation windows, and licence hygiene.",
+   "description": "Promises to artifact consumers: semantic versions, curated release notes, deprecation windows, licence hygiene.",
    "path": "release-management"
   },
   {
    "id": "security-bughunting",
-   "description": "Attack what a change exposes (endpoints, objects by id, inputs, roles, limits, client artifacts) like a pentester, and turn each proven finding into a regression test. Add it next to security-engineering whenever an attacker can reach what the change adds: one designs the boundary, this one probes it.",
+   "description": "Probe exposed surfaces (endpoints, objects by ID, inputs, roles, limits, client bundles) like a pentester and turn findings into regression tests. Pair with security-engineering whenever an attacker can reach the change.",
    "path": "security-bughunting"
   },
   {
    "id": "security-engineering",
-   "description": "Threat-model a change that adds or moves a trust boundary: untrusted input, roles, secrets, dependencies, exposed services, LLM tools or the pipeline.",
+   "description": "Threat-model added/moved trust boundaries: untrusted input, roles, secrets, dependencies, exposed services, LLM tools, or pipeline.",
    "path": "security-engineering"
   },
   {
    "id": "seo-discoverability",
-   "description": "Make public pages crawlable, indexable and well presented by search and AI engines, and keep private pages out.",
+   "description": "Make public pages crawlable, indexable, and clear to search/AI engines while keeping private pages out.",
    "path": "seo-discoverability"
   },
   {
    "id": "software-architecture",
-   "description": "Shape modules, boundaries, dependency direction, and hard-to-reverse decisions so the system stays cheap to change as it grows.",
+   "description": "Module boundaries, dependency direction, and hard-to-reverse structural decisions keeping change cheap.",
    "path": "software-architecture"
   },
   {
    "id": "sre-operations",
-   "description": "Connect user-perceived reliability to instrumentation, error tracking, objectives, alerts, and incident response.",
+   "description": "User-perceived reliability: instrumentation, error tracking, SLOs, actionable alerts, incident response.",
    "path": "sre-operations"
   },
   {
    "id": "storytelling",
-   "description": "Tell a true product story in launches, landing pages, demos, READMEs and release notes, with every claim backed by the shipped version.",
+   "description": "Truthful product narratives for launches, landing pages, demos, READMEs, and release notes backed by shipped code.",
    "path": "storytelling"
   },
   {
    "id": "user-research",
-   "description": "Test a costly belief about people with the least research that changes the decision, and run the participant studies other domains hand over.",
+   "description": "Test costly beliefs about users with minimal decisive research and participant studies.",
    "path": "user-research"
   },
   {
    "id": "ux-design",
-   "description": "Design how people complete a task: flows, every state, feedback, recovery and the purpose of motion.",
+   "description": "End-to-end task completion: flows, every UI state, feedback, error recovery, and purposeful motion.",
    "path": "ux-design"
   },
   {
    "id": "visual-design",
-   "description": "Shape how an interface looks: hierarchy, type, colour, spacing, theming and the feel of motion, terminal screens included.",
+   "description": "Visual craft: hierarchy, typography, colour, spacing, theming, and motion feel (terminal UIs included).",
    "path": "visual-design"
   }
  ]

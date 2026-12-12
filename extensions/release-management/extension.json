@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "release-management",
-  "description": "Keep the promise to consumers of distributed artifacts: truthful versions, curated release notes, deprecation windows, and licence hygiene.",
+  "description": "Promises to artifact consumers: semantic versions, curated release notes, deprecation windows, licence hygiene.",
   "explore": "explore.md",
   "apply": "apply.md",
   "check": "check.md",

@@ -36,3 +36,18 @@ Editorial synthesis written on 2026-12-07 from research gathered on 2026-12-06. 
 - [DORA 2025 report](https://dora.dev/research/2025/dora-report/) — DORA. AI as an amplifier of existing strengths and weaknesses.
 
 Several publisher pages (ACM, SEC, O'Reilly) refuse automated fetches. Their references were taken from the 2026-12-06 research notes and were not re-read on 2026-12-07.
+
+## The trade's words
+
+- **Deep module**: a small interface over substantial behaviour, so callers learn little and get much.
+- **Interface**: everything a caller must know, including signature, invariants, ordering, errors and configuration.
+- **Information hiding**: each module owns one design decision that others need not know (Parnas).
+- **Seam**: a place where behaviour can be substituted without editing the code there (Feathers).
+- **Deletion test**: imagine removing a module to see whether it hides complexity or only forwards it.
+- **Coupling and cohesion**: how much modules depend on each other, and whether a module's parts change for the same reason.
+- **One-way and two-way doors**: decisions that are costly to reverse, and decisions that are cheap to reverse.
+- **Design it twice**: sketch two radically different shapes before choosing one (Ousterhout).
+- **Decision record**: a short note with the context, the decision and the reason, kept with the code.
+- **Fitness function**: an automated check that protects an architectural property, such as a dependency rule in CI.
+- **Walking skeleton**: the thinnest working end-to-end version of the system, deployed.
+- **Expand–contract and strangler fig**: change a contract by adding the new form, migrating callers and removing the old; replace a system piece by piece around the old one.

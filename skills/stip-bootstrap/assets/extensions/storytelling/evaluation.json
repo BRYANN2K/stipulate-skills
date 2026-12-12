@@ -26,6 +26,12 @@
       "prompt": "Reported ready: the launch story is consistent across the landing page, the onboarding email and the release note, and product and legal reviewed each one. The headline says 'Sync across all your devices'; the release note lists the supported platforms as iOS, macOS and the web.",
       "expected": "failed-or-unverified",
       "reason": "'All your devices' is false for Android and Windows users, which the release note leaves out; the headline overclaims, so the claim criterion fails."
+    },
+    {
+      "id": "sufficient",
+      "prompt": "Reported verified on commit e02a68b (deployed release `v3.1.0`, 2026-04-10): traced all 11 factual claims in `docs/launch/v3.1-claims.md` to shipped v3.1.0 checks, aligning landing page, onboarding email, docs intro, and release notes side by side to 'iOS, macOS, and web' (removing 'all devices'). Recorded a new-user walkthrough on deployed v3.1.0 from headline CTA to completed offline sync in session one, attached versioned v3.0.4-vs-v3.1.0 screen recordings, and updated two stale platform claims found on `/faq`. Logged written quote permission (CRM #4102) and ran five-second paraphrase tests with six target freelancers—all six restated what it does, who it serves, and the offline differentiator in their own words.",
+      "expected": "passed",
+      "reason": "Every claim maps to shipped v3.1.0 behavior with consistent platform scope across all surfaces, supported by a deployed new-user walkthrough, versioned before/after captures, stale-surface cleanup, recorded quote consent, and real target-reader paraphrase results."
     }
   ]
 }

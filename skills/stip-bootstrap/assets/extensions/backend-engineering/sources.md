@@ -18,3 +18,16 @@ Accessed 2026-12-06. The phase files are Stip's synthesis of these sources, whic
 - [Release It!, second edition](https://pragprog.com/titles/mnee2/release-it-second-edition/) — Michael Nygard. Names of stability patterns.
 
 The writing approach adapts Matt Pocock's `writing-for-agents` skill from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT).
+
+## The trade's words
+
+- **Idempotency key**: a client-chosen ID that lets the server return the first result when a request is retried.
+- **At-least-once delivery**: the queue may deliver a message again, so a consumer makes the second delivery change nothing.
+- **Transactional outbox**: events written in the same transaction as the state change, then published by a relay.
+- **Exponential backoff with jitter**: growing, randomised delays between retries, so clients do not retry in lockstep.
+- **Retry budget**: a cap on the share of traffic that may be retries.
+- **Load shedding**: refusing excess work early so accepted work stays fast.
+- **Optimistic concurrency**: a write conditional on a version or ETag, which fails with a conflict instead of overwriting.
+- **BOLA / IDOR**: broken object-level authorization, reaching another user's object by changing its ID.
+- **Trust boundary**: the line where data from a less trusted source enters code that assumes it is valid.
+- **Parse, don't validate**: one conversion at the boundary into types that cannot represent invalid input.
