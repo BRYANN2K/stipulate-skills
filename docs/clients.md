@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-CLIENTS
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Coding clients
 
 Stip uses the same seven Agent Skills packages and Python runtime across clients. Domain extensions remain project-local references selected per change. Python 3.10+ and Git are required. Unset worker models inherit the coordinator model. Native model assignments are optional; Stip does not grant tool permissions or bypass the client's approval controls.

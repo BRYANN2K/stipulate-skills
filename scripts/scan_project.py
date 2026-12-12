@@ -1008,6 +1008,87 @@ def render_markdown(r):
     return '\n'.join(lines) + '\n'
 
 
+DOC_BUDGETS = {
+    'index': 450, 'prd': 900, 'system-design': 1350, 'c4': 900, 'tdr': 1200,
+    'adr': 600, 'contract': 600, 'runbook': 750, 'postmortem': 900, 'standard': 3500,
+}
+REQUIRED_FRONTMATTER = ('doc_type', 'id', 'status', 'owner', 'updated')
+VALID_DOC_STATUSES = {'draft', 'proposed', 'accepted', 'superseded', 'deprecated'}
+
+
+def _parse_frontmatter(text):
+    lines = text.lstrip('\ufeff').replace('\r\n', '\n').split('\n')
+    if not lines or lines[0].strip() != '---':
+        return None
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
+    if end is None:
+        return None
+    meta = {}
+    for raw in lines[1:end]:
+        s = raw.strip()
+        if not s or s.startswith('#') or ':' not in s:
+            continue
+        k, _, v = s.partition(':')
+        v = v.split('#', 1)[0].strip().strip('"\'')
+        meta[k.strip()] = v
+    return meta
+
+
+def check_docs_standard(root, max_files=MAX_FILES):
+    """Deterministic, 0-LLM-token check of docs/ against Stip's Human+Agent Engineering Docs Standard."""
+    root = Path(root).resolve()
+    result = scan(root, max_files)
+    docs_dir = root / 'docs'
+    issues = []
+    checked = 0
+    index_path = docs_dir / 'INDEX.md'
+    index_text = index_path.read_text(encoding='utf-8', errors='replace') if index_path.is_file() else ''
+    if docs_dir.is_dir() and not index_path.is_file():
+        issues.append({'doc': 'docs/INDEX.md', 'issue': 'missing-index', 'detail': 'Create docs/INDEX.md to route humans and agents by scope.'})
+    skip_parts = {'archive', 'templates', 'evaluations', 'mockups', 'launch'}
+    if docs_dir.is_dir():
+        for path in sorted(docs_dir.rglob('*.md')):
+            rel = path.relative_to(root).as_posix()
+            rel_in_docs = path.relative_to(docs_dir).as_posix()
+            if any(part in skip_parts for part in path.relative_to(docs_dir).parts):
+                continue
+            checked += 1
+            text = path.read_text(encoding='utf-8', errors='replace')
+            meta = _parse_frontmatter(text)
+            est_tok = (len(text) + 3) // 4
+            if meta is None:
+                issues.append({'doc': rel, 'issue': 'missing-frontmatter', 'detail': 'Add YAML frontmatter (doc_type, id, status, owner, updated).'})
+            else:
+                missing = [k for k in REQUIRED_FRONTMATTER if not meta.get(k)]
+                if missing:
+                    issues.append({'doc': rel, 'issue': 'incomplete-frontmatter', 'detail': 'Missing keys: ' + ', '.join(missing)})
+                status = meta.get('status', '')
+                if status and status not in VALID_DOC_STATUSES:
+                    issues.append({'doc': rel, 'issue': 'invalid-status', 'detail': f'Unknown status {status!r}.'})
+                budget = None
+                if meta.get('token_budget', '').isdigit():
+                    budget = int(meta['token_budget'])
+                elif meta.get('doc_type') in DOC_BUDGETS:
+                    budget = DOC_BUDGETS[meta['doc_type']]
+                if budget and est_tok > budget:
+                    issues.append({'doc': rel, 'issue': 'over-token-budget', 'detail': f'~{est_tok} tok exceeds budget of {budget} tok.'})
+            if path != index_path and index_text and rel_in_docs not in index_text and rel not in index_text:
+                if not (meta and meta.get('status') in ('deprecated', 'superseded')):
+                    issues.append({'doc': rel, 'issue': 'orphan-doc', 'detail': 'Not linked from docs/INDEX.md.'})
+    for d in result['doc_drift']['entries']:
+        if any(part in skip_parts for part in Path(d['doc']).parts):
+            continue
+        issues.append({'doc': d['doc'], 'issue': d['issue'], 'detail': f"line {d['line']}: {d['target']}"})
+    return {
+        'ok': not issues,
+        'checked_docs': checked,
+        'index_present': index_path.is_file(),
+        'drift_count': result['doc_drift']['total'],
+        'issue_count': len(issues),
+        'issues': issues,
+    }
+
+
 def render(result, fmt):
     if fmt == 'markdown':
         return render_markdown(result)
@@ -1020,9 +1101,19 @@ def main():
     parser.add_argument('--format', choices=('json', 'markdown'), default='json')
     parser.add_argument('--max-files', type=int, default=MAX_FILES,
                         help=f'Maximum number of files to scan (default {MAX_FILES})')
+    parser.add_argument('--check-docs', action='store_true',
+                        help='Lint docs/ against Stip\'s Human+Agent Engineering Docs Standard (0 LLM tokens)')
+    parser.add_argument('--strict', action='store_true',
+                        help='With --check-docs, exit with status 1 if any doc issue or drift is found')
     args = parser.parse_args()
     if args.max_files < 1:
         raise ValueError('--max-files must be at least 1.')
+    if args.check_docs:
+        report = check_docs_standard(Path(args.root), args.max_files)
+        sys.stdout.buffer.write((json.dumps(report, indent=2, sort_keys=True) + '\n').encode('utf-8', 'replace'))
+        if args.strict and not report['ok']:
+            raise SystemExit(1)
+        return
     text = render(scan(Path(args.root), args.max_files), args.format)
     sys.stdout.buffer.write(text.encode('utf-8', 'replace'))
 

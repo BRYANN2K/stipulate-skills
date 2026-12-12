@@ -1,3 +1,11 @@
+---
+doc_type: reference
+id: DOC-NATIVE-AGENTS
+status: accepted
+owner: stip-core
+updated: 2026-12-12
+---
+
 # Native worker configuration
 
 Stip delegates inside the coding client that is already running. An OpenCode worker is an OpenCode child session. Codex and Claude Code use their own subagents. The OpenCode plugin never starts either of those clients.
