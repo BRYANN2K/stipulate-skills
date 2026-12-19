@@ -1,0 +1,258 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+const status = `{
+ "schema_version": 1, "engine": "3.0.0-preview", "project": "lab", "root": "/tmp/lab", "base": "dev",
+ "run": {"state": "idle", "label": "no run yet"},
+ "specs": [
+  {"id": "alpha", "title": "answer alpha", "status": "parked", "label": "parked", "stage": 1,
+   "question": "Return 42 or 43?", "criteria": [{"id": "AC-1", "text": "returns 42", "ok": false, "known": true}],
+   "total": 1, "attempts": 1, "max_attempts": 4},
+  {"id": "beta", "title": "answer beta", "status": "pr", "label": "PR", "proven": true, "stage": 3,
+   "pr": ".stip/state/beta/PR.md", "pr_label": "PR.md", "criteria": [{"id": "AC-1", "text": "returns 42", "ok": true, "known": true}],
+   "passing": 1, "total": 1, "try": {"command": "python3 -c pass", "scenarios": ["it runs"]},
+   "review": {"verdict": "ok", "findings": [{"where": "src/beta.py", "problem": "a nit", "severity": "low"}]},
+   "history": [{"at": "2026-12-19T10:00:00", "event": "draft pr"}]}
+ ],
+ "drafts": [{"id": "gamma", "title": "answer gamma", "questions": [], "criteria": [{"id": "AC-1", "text": "returns 42"}],
+   "inputs": ["DESIGN.md#answer-screen"], "contract_path": "CONTRACT", "tests_path": "TESTS"}],
+ "needs_you": [
+  {"kind": "question", "id": "alpha", "text": "Return 42 or 43?", "commands": ["answer alpha \"<your answer>\""]},
+  {"kind": "review", "id": "beta", "text": "PR.md · 1/1 AC", "commands": ["accept beta"]},
+  {"kind": "approve", "id": "gamma", "text": "1 AC", "commands": ["approve gamma"]}
+ ],
+ "progress": 0.5, "merged_progress": 0, "passing": 1, "total": 2, "merged": 0, "count": 2, "cost": 0.12, "events": []
+}`
+
+// fixture is a cockpit on the model above, with gamma's contract and tests on disk.
+func fixture(t *testing.T, contractLines int) model {
+	t.Helper()
+	dir := t.TempDir()
+	contract := filepath.Join(dir, "contract.md")
+	lines := make([]string, contractLines)
+	for i := range lines {
+		lines[i] = "- AC-1: When asked, the system shall return 42."
+	}
+	if err := os.WriteFile(contract, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests := filepath.Join(dir, "tests")
+	_ = os.MkdirAll(tests, 0o755)
+	_ = os.WriteFile(filepath.Join(tests, "gamma_test.py"), []byte("assert True\n"), 0o644)
+	raw := strings.NewReplacer(`"CONTRACT"`, `"`+contract+`"`, `"TESTS"`, `"`+tests+`"`).Replace(status)
+	mod, err := parseModel([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(Engine{Python: "python3", Path: "/x/stip.py", Root: dir})
+	m.m, m.w, m.h = mod, 140, 44
+	return m
+}
+
+func key(k string) tea.KeyMsg {
+	switch k {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "tab":
+		return tea.KeyMsg{Type: tea.KeyTab}
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+}
+
+// press sends keys and returns the model and the engine command the last
+// key would run in the embedded terminal (nil when none). The Spec screen
+// learns what was read while drawing, so each key is followed by a frame.
+func press(t *testing.T, m model, keys ...string) (model, []string) {
+	t.Helper()
+	var ran []string
+	for _, k := range keys {
+		nm, cmd := m.Update(key(k))
+		m = nm.(model)
+		m.View()
+		ran = nil
+		if cmd != nil {
+			if o, ok := cmd().(openTermMsg); ok {
+				ran = o.argv[2:] // drop the interpreter and stip.py
+			}
+		}
+	}
+	return m, ran
+}
+
+func TestAnotherSchemaIsRefusedWithAClearMessage(t *testing.T) {
+	_, err := parseModel([]byte(`{"schema_version": 2}`))
+	if err == nil || !strings.Contains(err.Error(), "schema 1") || !strings.Contains(err.Error(), "schema 2") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTheHomeScreenOpensOnWhatNeedsYouInTheEnginesOrder(t *testing.T) {
+	m := fixture(t, 5)
+	view := m.View()
+	a, b, c := strings.Index(view, "alpha"), strings.Index(view, "beta"), strings.Index(view, "gamma")
+	if a < 0 || b < 0 || c < 0 || !(a < b && b < c) {
+		t.Fatalf("expected alpha, beta, gamma in that order:\n%s", view)
+	}
+	for _, want := range []string{"stip cockpit", "needs you", "1 question", "1 PR to review", "1 draft to approve", "q quit"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("home screen lacks %q", want)
+		}
+	}
+}
+
+func TestAnsweringAParkedQuestionRunsTheEnginesAnswer(t *testing.T) {
+	m := fixture(t, 5)
+	m, _ = press(t, m, "right", "a")
+	if m.ask == nil || m.ask.kind != "answer" {
+		t.Fatal("a on a question should ask for the answer")
+	}
+	_, ran := press(t, m, "4", "2", "enter")
+	if strings.Join(ran, " ") != "answer alpha 42" {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestApprovalWaitsUntilTheContractAndTestsAreReadToTheEnd(t *testing.T) {
+	m := fixture(t, 200)
+	m, _ = press(t, m, "right", "down", "down", "enter") // gamma, a draft: its contract and tests
+	if m.scr != scrSpec || m.spec.id != "gamma" {
+		t.Fatalf("enter on a draft should open its contract, got screen %d spec %q", m.scr, m.spec.id)
+	}
+	m, ran := press(t, m, "a")
+	if ran != nil || !strings.Contains(m.View(), "read both to the end") {
+		t.Fatalf("approved before reading: ran %v", ran)
+	}
+	_, ran = press(t, m, "G", "a") // the contract read; the short tests fit on screen
+	if strings.Join(ran, " ") != "approve gamma" {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestAMergeWithoutATryAsksWhyAndKeepsTheReason(t *testing.T) {
+	m := fixture(t, 5)
+	m, _ = press(t, m, "right", "down", "enter") // beta, a proven PR
+	if m.scr != scrPR {
+		t.Fatalf("enter on a review should open the PR, got %d", m.scr)
+	}
+	m, ran := press(t, m, "m")
+	if m.ask == nil || m.ask.kind != "untried" || ran != nil {
+		t.Fatalf("m without a try should ask why, ran %v", ran)
+	}
+	_, ran = press(t, m, "o", "k", "enter")
+	if strings.Join(ran, "|") != "accept|beta|--untried|ok" {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestATriedPRMergesAtOnce(t *testing.T) {
+	m := fixture(t, 5)
+	beta := m.m.spec("beta")
+	beta.History = append(beta.History, Event{Event: "tried by the human"})
+	_, ran := press(t, m, "right", "down", "enter", "m")
+	if strings.Join(ran, " ") != "accept beta" {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestTheKeyBarShowsTheCommandAsItWouldBeTyped(t *testing.T) {
+	got := Engine{}.Line("reject", "beta", "the export is wrong")
+	if got != `stip.py reject beta "the export is wrong"` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestEveryScreenFitsTheWindow(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {140, 44}, {200, 60}} {
+		m := fixture(t, 300)
+		m.w, m.h = size[0], size[1]
+		check := func(name string) {
+			for i, l := range strings.Split(m.View(), "\n") {
+				if i >= m.h {
+					t.Errorf("%dx%d %s: more than %d lines", m.w, m.h, name, m.h)
+					break
+				}
+				_ = l
+			}
+			if n := len(strings.Split(m.View(), "\n")); n != m.h {
+				t.Errorf("%dx%d %s: %d lines", m.w, m.h, name, n)
+			}
+		}
+		check("home")
+		m, _ = press(t, m, "right", "down", "down", "enter")
+		check("spec")
+		m, _ = press(t, m, "esc", "up", "enter")
+		check("pr")
+		nm, _ := m.Update(logMsg{id: "beta", steps: []stepInfo{{name: "01-build-1"}}, text: "beta · 01-build-1\ncmd\n\n[assistant] **Done.** It returns `42`.\n[tool] Edit {\"file\": \"src/beta.py\"}\n[result] done"})
+		m = nm.(model)
+		m.live.id, m.scr = "beta", scrLive
+		nm, _ = m.Update(logMsg{id: "beta", steps: []stepInfo{{name: "01-build-1"}}, text: "beta · 01-build-1\ncmd\n\n[assistant] **Done.** It returns `42`.\n[tool] Edit {\"file\": \"src/beta.py\"}\n[result] done"})
+		m = nm.(model)
+		check("live")
+	}
+}
+
+// sbx-burner's rule: no emoji anywhere in the TUI. Text, box drawing and
+// braille only. These dingbats are text symbols, allowed: ✓ ✗ ❯.
+var allowed = map[rune]bool{'✓': true, '✗': true, '❯': true}
+
+func isEmoji(r rune) bool {
+	if allowed[r] {
+		return false
+	}
+	switch {
+	case r >= 0x1F000 && r <= 0x1FAFF, r >= 0x2600 && r <= 0x27BF, r >= 0x2B00 && r <= 0x2BFF,
+		r >= 0x231A && r <= 0x231B, r == 0x2328, r == 0x23CF, r >= 0x23E9 && r <= 0x23FA,
+		r == 0xFE0F, r == 0x200D, r == 0x20E3, r == 0x3030, r == 0x303D, r == 0x3297, r == 0x3299:
+		return true
+	}
+	return false
+}
+
+func TestNoEmojiInSourcesAndScreens(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	texts := map[string]string{}
+	for _, f := range files {
+		raw, _ := os.ReadFile(f)
+		texts[f] = string(raw)
+	}
+	m := fixture(t, 5)
+	texts["home"] = m.View()
+	m, _ = press(t, m, "right", "down", "enter")
+	texts["pr"] = m.View()
+	for where, s := range texts {
+		for i, line := range strings.Split(s, "\n") {
+			for _, r := range line {
+				if isEmoji(r) {
+					t.Errorf("%s:%d: emoji %q (U+%04X)", where, i+1, string(r), r)
+				}
+			}
+		}
+	}
+}
+
+func TestTheLogReadsLikeALiveRun(t *testing.T) {
+	lines := renderLog("beta · 01-build-1\ncmd\n\n[assistant] **Done.**\n[tool] Edit {}\n[result] all green", 60)
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"▎", "agent", "Done.", "› ", "Edit", "result", "all green"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log lacks %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "**") {
+		t.Error("markdown markers should be rendered, not shown")
+	}
+}

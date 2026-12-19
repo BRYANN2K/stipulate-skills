@@ -30,5 +30,17 @@
       "name": "stip-archive",
       "path": "skills/stip-archive"
     }
+  ],
+  "preview": [
+    {
+      "name": "stip-define",
+      "path": "skills/stip-define",
+      "version": "3.0.0-preview"
+    },
+    {
+      "name": "stip-build",
+      "path": "skills/stip-build",
+      "version": "3.0.0-preview"
+    }
   ]
 }

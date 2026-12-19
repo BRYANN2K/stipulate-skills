@@ -1,0 +1,174 @@
+# Stip 3 (preview)
+
+Stip 3 turns the developer into a tech lead with a team of agents. You discuss an idea until it holds, approve an executable contract, and the engine builds it unattended (overnight if you like). In the morning you get draft pull requests carrying their own evidence. You read the diff, try it locally, and merge.
+
+It ships as two preview skills next to the seven 2.x skills, which are unchanged: `stip-define` and `stip-build`. They share one engine, `scripts/stip.py` (Python 3.10+, standard library only).
+
+## Quick start
+
+1. **Install the preview skills** in your project. Pick one of these commands:
+
+   ```sh
+   npx skills add BRYANN2K/stipulate-skills --skill stip-define stip-build --agent claude-code   # preview skills only
+   npx github:BRYANN2K/stipulate-skills --agent claude-code --preview                          # 2.x skills plus the preview
+   python3 scripts/install.py --destination <skills folder> --preview                          # from a clone, no Node.js
+   ```
+
+2. **Bring an idea** in your coding client: `/stip-define I want to export my links as CSV. Challenge me.` On first use, the skill runs `stip.py init`, which:
+   - copies the engine to `.stip/stip.py`;
+   - writes `.stip/config.json`, with the base branch, the acceptance runner and the repository checks it detected;
+   - adds the `.gitignore` lines;
+   - writes Claude Code deny rules in `.claude/settings.json`.
+
+   Commit those files.
+3. **Argue it out**, then say "go spec". The agent writes the drafts under `.stip/drafts/<id>/` and runs their tests with `python3 .stip/stip.py draft-test <id>`. They must fail.
+4. **Approve** each spec you accept: `python3 .stip/stip.py approve <id>`.
+5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits.
+6. **Watch it** if you like: `python3 .stip/stip.py tui` (see [The monitor](#the-monitor)).
+7. **Review in the morning**:
+   - `python3 .stip/stip.py status`;
+   - read the draft PRs;
+   - `try <id> --run`;
+   - then `accept <id>`, `answer <id> "..."` or `reject <id> "..."`.
+
+The base branch should exist before the first run. Specs start from it, and their PRs target it. `init` picks `dev` when it exists, otherwise the current branch.
+
+## The monitor
+
+`python3 .stip/stip.py tui` opens a full-screen live view of the project in the terminal, using Python's own `curses`, with no dependency. `tui --once` prints a single snapshot instead, and so does any terminal without `curses` (Windows outside WSL). It only reads the engine's files, so it can run in any terminal while a run is going, or the next morning.
+
+- **Header**: the run's state from its heartbeat (active, ended, or interrupted when the heartbeat stops), its duration and the total cost.
+- **Project bar**: criteria merged (█), criteria proven and waiting for your review (▓), criteria still to build (░). Specs that share a `group` in `spec.json` (one idea split into several specs) get their own bar.
+- **Specs**: every spec with its status (build, review, PR, parked, waiting, blocked, merged, error) and attempt count. Each row also shows the criteria passing on its latest evidence, its cost and its duration. The last column holds what matters for that spec: the live activity of the agent working on it, the PR, the parked question, or why it waits.
+- **Detail** of the selected spec: its stage (approved → build → review → PR → merged), each criterion passed (✓), failed (✗) or not yet run (·), the agent's current action, the last decision, the review's findings by severity, and the PR.
+- **Events**: the latest state changes across all specs.
+
+| Key | Action |
+|---|---|
+| `↑` `↓` (or `k` `j`) | Select a spec. |
+| `d` | The spec's diff, in your pager. |
+| `l` | The log of the spec's latest step: the agent's messages and tool calls. |
+| `o` | Open the PR in the browser. |
+| `t` | The try kit. |
+| `q` | Quit. |
+
+The engine reads per-criterion results from the runner's output when tests are named after their criterion. It understands TAP (`node --test`), `pytest -v` and `go test -v`. Otherwise, a passing suite proves every criterion and a failing one proves none. The agent's live activity needs a streaming agent: the default Claude command uses `--output-format stream-json`.
+
+## The cockpit
+
+`stip-cockpit` is an optional terminal app for the decisions only you take. It is built like sbx-burner's TUI, on the same stack (Go, Bubble Tea, Lip Gloss, an embedded terminal on a pty), with the same look: greys on `#141414`, rounded boxes, joined columns, a key bar, and no emoji. Install it with `go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3`, then run `stip-cockpit` in the project. `--engine <path>` picks another `stip.py`; `--once` prints the home screen.
+
+| Screen | For | Keys |
+|---|---|---|
+| **Home** | Stip's octopus and the project (run, cost, what needs you, progress), then three columns: VIEW (needs you, in progress, PR, merged, drafts, all), SPEC, and the selected spec in detail | `↑↓ ←→`, `enter` opens it where it is settled |
+| **Contract** | Approval: the contract beside its tests, and the inputs it cites | `tab`, `↑↓ G`, `a` approve, `e` edit |
+| **PR** | Merge or send back: the evidence per criterion, the review, the decisions, the try kit, the PR, the history | `d` diff, `o` PR, `t` try, `m` merge, `r` reject, `a` answer |
+| **Live** | A spec's steps and the log of the one selected: the agent's words in markdown, its tools, the result | `↑↓`, `tab`, `f` follow, `w` wrap |
+
+It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes. Every action is a `stip.py` command (or `git diff`, the try kit, your editor), run inside the cockpit in an embedded terminal, as sbx-burner does: it never leaves the screen, and an engine command closes its panel by itself when it succeeds. Two guards slow the reflex approval:
+
+- `a` approves only once the contract and its tests have been scrolled to the end.
+- `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`.
+
+The curses monitor (`tui`) stays, with no dependency, for machines without the cockpit.
+
+## For tools and bots
+
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py log <id> [--step N]` prints a spec's latest step (or step N), readable: the agent's messages and tool calls.
+
+The cockpit and the team's bots read these two commands, and act through the same commands as you.
+
+## Your project's files
+
+```text
+.stip/
+  stip.py          # the engine, copied by init (commit it)
+  stip_tui.py      # the monitor, copied by init (commit it)
+  config.json      # base branch, runners, budgets, agent commands (commit it)
+  specs/<id>/      # the approved contract, committed on the spec's branch
+  drafts/<id>/     # contracts being written (ignored by git)
+  state/<id>.json  # status, attempts, cost, evidence, decisions (ignored)
+  state/<id>/      # PR.md, live.json (the agent's current action), one record per step (ignored)
+  state/run.beat   # the running engine's heartbeat (ignored)
+  worktrees/<id>/  # one worktree per spec under construction (ignored)
+tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
+```
+
+## The cycle
+
+1. **Define** (`stip-define`). The agent challenges the idea for at least three rounds: the strongest counter-argument, a pre-mortem, an alternative, and numbered questions with recommended answers. When you declare agreement, it splits the idea into specs, each with:
+   - EARS acceptance criteria;
+   - acceptance tests that fail today;
+   - what builders may decide alone;
+   - the files and docs the spec owns;
+   - its dependencies and a try kit.
+2. **Approve** (you). `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. Approval is refused while questions are open, while the template is still there, or when the tests already pass.
+3. **Build** (`stip-build`, or `python3 .stip/stip.py run`, run directly or from a schedule). For each ready spec, the engine:
+   - creates a branch `bot/<id>` and a worktree with the approved contract committed;
+   - starts one fresh builder process per attempt;
+   - after each attempt, restores the contract and the project inputs if they changed, commits leftovers, and runs the acceptance tests, the repository checks and the docs check itself;
+   - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
+   - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
+   - opens a draft PR, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub.
+4. **Morning review** (you). Use `status`, `try <id> [--run]`, then `accept <id>` to merge, `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. The next run resumes a spec once its question is answered.
+
+## Project inputs
+
+The tech lead's own files tell the team what to build: `PRODUCT.md` (the users and their journeys), `DESIGN.md` (tokens, screens, voice), `ARCHITECTURE.md` (the technical decisions) and `AGENTS.md` (how the team works). `stip-define` reads them before its first round and offers the templates in `skills/stip-define/assets/` for a missing one, which it fills with you, never alone.
+
+- **A spec cites what it relies on** in the `inputs` field of `spec.json`: a whole file (`PRODUCT.md`) or one section (`DESIGN.md#answer-screen`, the heading's GitHub anchor). A cited section runs to the next heading of the same or a higher level, and carries the file's YAML frontmatter with it, so the design tokens travel with a screen.
+- **Approval reads the citations on the base branch** and records a hash of each. It refuses a citation whose file is not on the base branch, whose anchor matches no heading or several, or whose file has local changes that are not committed to the base branch yet.
+- **The builders and the reviewer receive the cited texts** in their prompts, read from the commit the spec started from. The builder's prompt also names every project input as locked.
+- **The project inputs are locked during a build.** A spec cannot own one in `files` or `docs`: approval refuses it. When an attempt or the review fix changes, adds or deletes a project input, the engine restores it, like the contract: the attempt counts as red, and a review fix is undone.
+- **A changed citation stops the spec before it starts.** When a cited text changed on the base branch since approval, `run` sets the spec to `changed` and builds nothing for it; `status`, `run --dry-run` and the monitor name the citation. Read the new text, adjust the spec if needed, and approve it again. A change elsewhere in the file, outside the cited section, does not stop it. A spec already started keeps going, with a warning (⚠) in `status` and the monitor.
+- **The list is configurable**: `project_inputs` in `.stip/config.json` replaces the default list (`PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md`, `AGENTS.md`, `CLAUDE.md`, `design/`).
+
+## What the engine guarantees
+
+- **Evidence is the engine's, not the agent's.** "Green" means the acceptance tests and the repository checks passed and every listed doc changed, all measured by the engine on the PR's commit.
+- **The contract cannot drift.** Any change to the contract, the acceptance tests or the project inputs is reverted and costs an attempt. A draft edited after approval, or a cited text changed on the base branch, needs a new approval.
+- **Only the human approves, answers, rejects and merges.** Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. `init` also writes Claude Code deny rules for them.
+- **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR. A spec listing no files runs alone.
+- **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
+- **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, session).
+
+## Configuration (`.stip/config.json`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `base` | `dev` if it exists | Branch the specs start from and PRs target. |
+| `acceptance` | detected | Acceptance runner. `{tests}` expands to the test files, `{dir}` to their folder. A spec can override it. |
+| `check` | `bash scripts/check.sh` if present | Repository checks run with every evaluation. |
+| `max_parallel` | 3 | Specs built at the same time. |
+| `max_attempts`, `max_cost_usd` | 6, 10 | Default budgets per spec. `spec.json` can override them. |
+| `max_diff_lines` | 400 | Above this, the PR says the diff is large. |
+| `step_timeout_s`, `test_timeout_s` | 1800, 600 | Time limits for one agent step and for one test run. |
+| `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
+| `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
+
+The default agents are `claude -p --permission-mode auto --output-format json --setting-sources project,local --strict-mcp-config`, with `--model sonnet` added for the reviewer. Leaving out the user's settings and MCP servers makes a run behave the same on every machine. It also keeps personal hooks out of the night. Claude Code also reads instruction files from the folders above the repository, for instance `~/.claude/CLAUDE.md` when the project sits under the home folder. So the engine passes `--settings` with `claudeMdExcludes` listing those files, and only the repository's own instructions apply (`"isolate": false` turns this off). The engine reads cost and session from Claude's JSON output. Any other CLI that takes a prompt and prints the agent's reply works too, though without cost tracking.
+
+The builder ends its reply with `{"status": "done" | "park", "decisions": [{"decision", "why"}], "question"}`. The reviewer ends with `{"verdict": "ok" | "changes", "findings": [{"where", "problem", "severity"}]}`. A reply without that object counts as saying nothing, and the engine's tests still decide.
+
+## Verified, and not yet
+
+**Verified:**
+- `tests/test_stip3_engine.py` drives the whole loop with a scripted agent. It covers:
+  - red, then green;
+  - acceptance tests changed by the agent, then restored;
+  - an exhausted budget;
+  - a park, an answer, then a resume;
+  - missing docs;
+  - a review fix that is kept, and one that is undone;
+  - parallel and overlapping specs;
+  - stacking and merge order;
+  - a step timeout that stops the agent's children;
+  - the guard on human commands;
+  - the checks at approval;
+  - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
+  - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
+- Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
+- One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
+
+**Not yet built:** generating CI and branch protection at setup, `dev` → `staging` → `main` promotion, risk classes, scheduled runs, and a migration guide from 2.x.

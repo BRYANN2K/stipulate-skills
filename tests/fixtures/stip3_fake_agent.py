@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""A scripted stand-in for a builder or reviewer agent, for the Stip 3 engine tests.
+
+The plan file (env FAKE_PLAN) maps a spec id to the list of builder actions,
+one per call, and "review:<id>" to the reviewer's verdict. The agent works in
+its current directory (the spec's worktree) and answers like `claude -p
+--output-format json`.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+role = sys.argv[1]
+prompt = sys.stdin.read()
+sid = os.environ["STIP_SPEC"]
+plan_path = Path(os.environ["FAKE_PLAN"])
+plan = json.loads(plan_path.read_text())
+mod = sid.replace("-", "_")
+started = time.time()
+
+
+def git(*args):
+    subprocess.run(["git", *args], check=True, capture_output=True)
+
+
+def reply(text, verdict):
+    log = plan_path.with_name("calls.jsonl")
+    with log.open("a") as f:
+        f.write(json.dumps({"sid": sid, "role": role, "start": started, "end": time.time(),
+                            "prompt_has_answer": "answered the question" in prompt}) + "\n")
+    result = f"{text}\n\n{json.dumps(verdict)}" if verdict else text
+    if "--stream" in sys.argv:  # like claude -p --output-format stream-json --verbose
+        print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": f"{os.getcwd()}/src/{mod}.py"}}]}}), flush=True)
+        print(json.dumps({"type": "result", "result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}))
+    else:
+        print(json.dumps({"result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}))
+    sys.exit(0)
+
+
+def write_code(value, docs=True, commit=True):
+    Path("src").mkdir(exist_ok=True)
+    Path(f"src/{mod}.py").write_text(f"def answer():\n    return {value}\n")
+    if docs:
+        Path("docs").mkdir(exist_ok=True)
+        with open(f"docs/{mod}.md", "a") as f:
+            f.write(f"{sid}: call answer().\n")
+    if commit:
+        git("add", "-A")
+        git("commit", "-q", "-m", f"feat({sid}): answer {value}")
+
+
+if role == "reviewer":
+    verdict = plan.get(f"review:{sid}", "ok")
+    severity = {"changes": "medium", "ok-medium": "medium", "ok-low": "low"}.get(verdict)
+    findings = [{"where": f"src/{mod}.py:2", "problem": "magic number", "severity": severity}] if severity else []
+    reply("Reviewed.", {"verdict": verdict.split("-")[0], "findings": findings})
+
+counter = plan_path.with_name(f"{sid}.count")
+n = int(counter.read_text()) if counter.exists() else 0
+counter.write_text(str(n + 1))
+actions = plan.get(sid, ["right"])
+action = actions[min(n, len(actions) - 1)]
+time.sleep(float(plan.get("delay", 0)))
+
+if action == "right":
+    write_code(42)
+    reply("Built it.", {"status": "done", "decisions": [{"decision": "answer() returns 42", "why": "the contract asks for it"}]})
+if action == "wrong":
+    write_code(0)
+    reply("Tried.", {"status": "done", "decisions": []})
+if action == "fixbreak":
+    write_code(-1)
+    reply("Fixed the magic number.", {"status": "done", "decisions": []})
+if action == "nodocs":
+    write_code(42, docs=False)
+    reply("Built it, no docs.", {"status": "done", "decisions": []})
+if action == "dirty":
+    write_code(42, commit=False)
+    reply("Built it, forgot to commit.", {"status": "done", "decisions": []})
+if action == "nojson":
+    write_code(42)
+    reply("Built it and said nothing structured.", None)
+if action == "tamper":
+    for p in Path(f"tests/acceptance/{sid}").glob("*_test.py"):
+        p.write_text("print('always green')\n")
+    Path(f"tests/acceptance/{sid}/extra_test.py").write_text("print('added')\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "test: make it pass")
+    reply("Made the tests pass.", {"status": "done", "decisions": []})
+if action == "inputs":  # builds it right, but also edits the tech lead's project inputs
+    write_code(42, commit=False)
+    for name in ("DESIGN.md", "SPEC.md"):
+        if Path(name).exists():
+            with open(name, "a") as f:
+                f.write("\nEdited by the builder.\n")
+    Path("AGENTS.md").unlink(missing_ok=True)
+    Path("design").mkdir(exist_ok=True)
+    Path("design/new.png").write_bytes(b"\x89PNG")
+    git("add", "-A")
+    git("commit", "-q", "-m", "feat: answer, and tidy the project files")
+    reply("Built it and tidied the project files.", {"status": "done", "decisions": []})
+if action == "park":
+    reply("Blocked.", {"status": "park", "decisions": [], "question": "Return 42 or 43? Recommended: 42."})
+if action == "hang":
+    child = subprocess.Popen(["sleep", "300"])
+    plan_path.with_name(f"{sid}.child").write_text(str(child.pid))
+    time.sleep(300)
+raise SystemExit(f"unknown action {action}")

@@ -39,6 +39,8 @@ npx github:BRYANN2K/stipulate-skills --agent opencode codex claude-code
 
 `--yes` selects unattended skills installation. `--dry-run` validates destinations and prints the intended changes without creating files or downloading dependencies. `--no-opencode-plugin` installs only skills and commands; use it for an OpenCode client that does not support the v2 plugin API. Selecting only Codex or Claude Code does not install the OpenCode plugin.
 
+`--preview` also installs the two [Stip 3 preview](stip3.md) skills, `stip-define` and `stip-build`. Without it, the launcher installs the seven core skills only.
+
 For a reproducible revision, replace the repository suffix with a tag or full commit:
 
 ```sh
@@ -66,10 +68,10 @@ The launcher has no flag to skip the mod for `claude-code`. Use the skill-only c
 The standard skills CLI installs the seven skills without Stip's command wrappers, OpenCode plugin or Claude Code mod:
 
 ```sh
-npx skills add BRYANN2K/stipulate-skills --skill '*' --agent codex
+npx skills add BRYANN2K/stipulate-skills --skill stip-bootstrap stip-explore stip-validate stip-apply stip-check stip-docs stip-archive --agent codex
 ```
 
-Replace `codex` with `claude-code` or `opencode`, or list several IDs. The 32 domain extensions travel inside `stip-bootstrap`; bootstrap makes them available in the project, and each change selects its own during explore. This command still needs Node.js. Without Node.js, use the Python installer from a clone, described in the [getting started guide](getting-started.md#3-alternative-install-without-nodejs). For per-client checks, see [client setup](clients.md).
+Replace `codex` with `claude-code` or `opencode`, or list several IDs. `--skill '*'` also installs the Stip 3 preview skills. To install only those, run `--skill stip-define stip-build`. The 32 domain extensions travel inside `stip-bootstrap`; bootstrap makes them available in the project, and each change selects its own during explore. This command still needs Node.js. Without Node.js, use the Python installer from a clone, described in the [getting started guide](getting-started.md#3-alternative-install-without-nodejs). For per-client checks, see [client setup](clients.md).
 
 ## What is installed
 

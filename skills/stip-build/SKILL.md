@@ -1,0 +1,32 @@
+---
+name: stip-build
+description: Start the unattended Stip 3 build of every approved contract, follow it, and present the morning review (draft PRs, evidence, parked questions, try kits). Use when the user asks to run the build, build tonight, or see what the last run produced. Approving, answering and merging stay with the user.
+license: Apache-2.0
+metadata:
+  version: "3.0.0-preview"
+  author: BRYANN2K
+---
+
+# stip-build
+
+The engine runs the build, not you. `python3 .stip/stip.py run` takes every approved spec whose dependencies are ready and builds the independent ones in parallel, each in its own worktree. Every attempt is a fresh agent process. The engine runs the acceptance tests itself, counts attempts and cost, has a fresh reviewer read the diff, and opens a draft PR with the evidence. A question outside the contract parks the spec and the run moves on.
+
+## Start a run
+
+1. Run `python3 .stip/stip.py run --dry-run`. It shows what starts now and why each other spec waits. If nothing is ready, say why and stop.
+2. Start `python3 .stip/stip.py run`. It can take hours, so run it in the background or in a terminal the user can watch, and do not wait in the foreground. To run it later, schedule that same command (cron, launchd, a CI job, or a cloud task).
+3. Tell the user what started and where the output goes. Tell them they can watch the run live in another terminal with `python3 .stip/stip.py tui`: specs, project progress, criteria passing, each agent's current action and the cost. Each step also leaves a record under `.stip/state/<id>/steps/` (prompt, command, output, duration, cost).
+
+Do not build, fix or review the specs yourself during a run. The engine owns the worktrees, and anything you change there gets mixed into its evidence.
+
+## The morning review
+
+When the run ends, read `python3 .stip/stip.py status`. Present each spec in one line, by status:
+
+- **PR**: link, attempts, cost, diff size, and whether it is proven. For a NOT PROVEN or oversized PR, say so first.
+- **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
+- **Waiting or error**: the reason the engine gives.
+
+Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and merges with `! python3 .stip/stip.py accept <id>`, or sends it back with `reject`. Merging a PR can unblock waiting specs, so offer another run afterwards.
+
+Approving, answering, rejecting and merging are the user's commands. Never run `approve`, `answer`, `reject`, `accept` or `gh pr merge`.

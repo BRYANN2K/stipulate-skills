@@ -7,7 +7,7 @@ import { installPlugin, preflightPlugin, opencodeConfigDirectory } from './plugi
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
-let global = false, yes = false, dry = false, plugin = true;
+let global = false, yes = false, dry = false, plugin = true, preview = false;
 const agents = [];
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
@@ -15,6 +15,7 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === '--yes' || arg === '-y') yes = true;
   else if (arg === '--dry-run') dry = true;
   else if (arg === '--no-opencode-plugin') plugin = false;
+  else if (arg === '--preview') preview = true;
   else if (arg === '--opencode-plugin') plugin = true;
   else if (arg === '--agent' || arg === '-a') {
     let count = 0;
@@ -25,7 +26,7 @@ for (let i = 0; i < args.length; i++) {
     }
     if (!count) fail('--agent requires at least one client ID');
   } else if (arg === '--help' || arg === '-h') {
-    console.log('Stip installer: [--agent opencode codex claude-code] [--global] [--yes] [--dry-run] [--no-opencode-plugin]\nDefault: OpenCode v2, project-local. Installs seven skills, OpenCode commands and the native Stipulate plugin. Use --no-opencode-plugin for skills and commands only. With claude-code, also installs the Claude Code mod by running: claude plugin install stipulate --marketplace BRYANN2K/stipulate-skills --scope project (--scope user with --global). Without a claude CLI on the PATH, prints the /plugin install line to type in a Claude Code session.');
+    console.log('Stip installer: [--agent opencode codex claude-code] [--global] [--yes] [--dry-run] [--no-opencode-plugin] [--preview]\nDefault: OpenCode v2, project-local. Installs seven skills (--preview adds the Stip 3 preview skills stip-define and stip-build), OpenCode commands and the native Stipulate plugin. Use --no-opencode-plugin for skills and commands only. With claude-code, also installs the Claude Code mod by running: claude plugin install stipulate --marketplace BRYANN2K/stipulate-skills --scope project (--scope user with --global). Without a claude CLI on the PATH, prints the /plugin install line to type in a Claude Code session.');
     process.exit(0);
   } else fail(`Unknown option: ${arg}`);
 }
@@ -49,6 +50,9 @@ function run(cmd, argv) {
   if (result.error) fail(`${cmd}: ${result.error.message}`);
   if (result.status !== 0) process.exit(result.status || 1);
 }
+// Name the skills: the seven core ones, plus the Stip 3 preview ones only on request.
+const registry = JSON.parse(readFileSync(join(root, 'skill-registry.json'), 'utf8'));
+const skillNames = [...registry.skills, ...(preview ? registry.preview || [] : [])].map((s) => s.name);
 // Preflight Python and command collisions before modifying installed skills.
 run('python3', ['-c', 'import sys; assert sys.version_info >= (3,10), "Python 3.10+ required"']);
 if (selected.includes('opencode')) run('python3', [helper, '--destination', commandDir, '--dry-run']);
@@ -60,11 +64,11 @@ if (selected.includes('opencode') && plugin) {
   } catch (error) { fail(error.message); }
 }
 if (dry) {
-  console.log(JSON.stringify({ agents: selected, scope: global ? 'global' : 'project', skills: 7, extensions: JSON.parse(readFileSync(join(root, 'skills/stip-bootstrap/assets/extensions/catalog.json'), 'utf8')).extensions.length, commands: selected.includes('opencode') ? commandDir : null, plugin: pluginPreview, claudeCode }, null, 2));
+  console.log(JSON.stringify({ agents: selected, scope: global ? 'global' : 'project', skills: skillNames, extensions: JSON.parse(readFileSync(join(root, 'skills/stip-bootstrap/assets/extensions/catalog.json'), 'utf8')).extensions.length, commands: selected.includes('opencode') ? commandDir : null, plugin: pluginPreview, claudeCode }, null, 2));
   process.exit(0);
 }
 // Copy resources so installations do not depend on npm's temporary package cache.
-const skillArgs = ['--yes', '--package=skills@1.5.25', 'skills', 'add', root, '--skill', '*', '--agent', ...selected, '--copy'];
+const skillArgs = ['--yes', '--package=skills@1.5.25', 'skills', 'add', root, '--skill', ...skillNames, '--agent', ...selected, '--copy'];
 if (global) skillArgs.push('--global');
 if (yes) skillArgs.push('--yes');
 run('npx', skillArgs);
