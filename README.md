@@ -159,6 +159,7 @@ Stip works with the skills alone. Codex, and Claude Code without the mod, can de
 | [Bench baseline](docs/evaluations/2026-12-11-bench-baseline.md) | The behavioural bench before and after the craft rewrite: method, results, limits. |
 | [Bench findings](docs/evaluations/2026-12-11-bench-findings.md) | The fixes the baseline led to, measured under the same judges. |
 | [Token & score optimization](docs/evaluations/2026-12-12-token-and-score-optimization.md) | Context compression (-45 % tokens), 3-block Round 1 (18.87/20), and 64-case check discrimination (100 %). |
+| [Stip 3 (preview)](docs/stip3.md) | Discuss, approve an executable contract, let the engine build it unattended and in parallel, review draft PRs in the morning. |
 | [Contributing](CONTRIBUTING.md) | Engine changes and validation commands. |
 | [Security](SECURITY.md) | Boundaries and security reporting. |
 
