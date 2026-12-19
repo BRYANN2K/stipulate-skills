@@ -33,3 +33,16 @@ jobs:
       - run: npm run typecheck
         working-directory: packages/opencode
       - run: node --test packages/opencode/tests/*.test.mjs tests/*.mjs
+  cockpit:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/cockpit/go.mod
+          cache-dependency-path: packages/cockpit/go.sum
+      - run: go vet ./... && go test ./...
+        working-directory: packages/cockpit

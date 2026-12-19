@@ -54,6 +54,25 @@ The base branch should exist before the first run. Specs start from it, and thei
 
 The engine reads per-criterion results from the runner's output when tests are named after their criterion. It understands TAP (`node --test`), `pytest -v` and `go test -v`. Otherwise, a passing suite proves every criterion and a failing one proves none. The agent's live activity needs a streaming agent: the default Claude command uses `--output-format stream-json`.
 
+## The cockpit
+
+`stip-cockpit` is an optional terminal app, written in Go with Bubble Tea, for the decisions only you take. Install it with `go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3`, then run `stip-cockpit` in the project. `--engine <path>` picks another `stip.py`; `--once` prints one frame.
+
+| Screen | For | Keys |
+|---|---|---|
+| **1 Needs you** (home) | What waits for you, most urgent first: a parked question, a proven PR, a PR not proven, a changed spec, a draft to approve, an error | `enter` opens it, `a` answers a question |
+| **2 Specs** | Progress: every spec and draft, its criteria, cost, time and the agent's live activity | `↑↓`, `enter`, `l` |
+| **3 Spec** | Approval: the contract beside its tests, and the inputs it cites | `tab`, `↑↓ G`, `a` approve, `e` edit |
+| **4 PR** | Merge or send back: the evidence per criterion, the review, the decisions, the try kit, the history | `d` diff, `o` PR, `t` try, `m` merge, `r` reject |
+| **5 Live** | A step's log: the agent's messages and tool calls, followed live | `↑↓`, `G`, `w` |
+
+It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes, and every key runs a `stip.py` command, shown in the key bar, so the same action works in a terminal or from a bot. Two guards slow the reflex approval:
+
+- `a` approves only once the contract and its tests have been scrolled to the end.
+- `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`.
+
+The curses monitor (`tui`) stays, with no dependency, for machines without the cockpit.
+
 ## For tools and bots
 
 - `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. A field only changes meaning or goes away with a new `schema_version`.
