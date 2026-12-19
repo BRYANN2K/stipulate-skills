@@ -1,0 +1,37 @@
+name: Cockpit release
+# Runs only when a cockpit-v<version> tag is pushed: builds the archives, signs their
+# checksums keylessly with the workflow's own identity, and creates the GitHub release.
+on:
+  push:
+    tags:
+      - 'cockpit-v*'
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: packages/cockpit/go.mod
+          cache: false
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - name: Build the archives
+        run: |
+          version="${GITHUB_REF_NAME#cockpit-v}"
+          bash packages/cockpit/scripts/build-release.sh "$version" dist
+      - name: Sign the checksums
+        working-directory: dist
+        run: cosign sign-blob --yes --bundle checksums.txt.sigstore.json checksums.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "stip-cockpit ${GITHUB_REF_NAME#cockpit-v}" \
+            --notes "Verify before use: see packages/cockpit/README.md, section Install a signed binary." \
+            dist/*.tar.gz dist/checksums.txt dist/checksums.txt.sigstore.json
