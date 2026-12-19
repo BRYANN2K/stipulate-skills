@@ -281,30 +281,59 @@ func TestEngineCommandsRunInTheProjectRoot(t *testing.T) {
 	t.Fatalf("the command never ran in the project root %s", want)
 }
 
-// A decision runs in the background: you are back on Home at once, the
-// status line shows it working, then the engine's own words.
-func TestADecisionRunsInTheBackgroundAndHomeComesBack(t *testing.T) {
+// A decision shows a wait screen while the engine works: Home comes back by
+// itself on success; a refusal stays on screen with its reasons.
+func TestADecisionWaitsOnScreenThenHomeComesBack(t *testing.T) {
 	m := fixture(t, 3)
 	m, _ = press(t, m, "right", "down", "down", "enter", "G")
 	nm, cmd := m.Update(key("a"))
 	m = nm.(model)
 	run, ok := cmd().(bgRunMsg)
 	if !ok {
-		t.Fatalf("a should start the approval in the background, got %T", cmd())
+		t.Fatalf("a should start the approval, got %T", cmd())
 	}
 	nm, _ = m.Update(run)
 	m = nm.(model)
-	if m.scr != scrHome || !strings.Contains(m.View(), "approving gamma") {
-		t.Fatalf("expected Home with the approval running, screen %d", m.scr)
+	if v := m.View(); m.scr != scrWait || !strings.Contains(v, "Approving gamma") || !strings.Contains(v, "must fail") {
+		t.Fatalf("expected the wait screen, screen %d", m.scr)
+	}
+	if m, _ = press(t, m, "enter"); m.scr != scrWait {
+		t.Fatal("enter must not leave while the approval runs")
 	}
 	nm, _ = m.Update(bgDoneMsg{line: run.line, out: "Approval refused:\n- open questions: ['CSV or JSON?']\n", err: errors.New("exit status 1")})
 	m = nm.(model)
-	view := m.View()
-	if len(m.busy) != 0 || !strings.Contains(view, "open questions") || strings.Contains(view, "approving gamma") {
-		t.Fatalf("the refusal's reason should replace the busy line: busy %v", m.busy)
+	if v := m.View(); m.scr != scrWait || !strings.Contains(v, "open questions") || !strings.Contains(v, "refused") || len(m.busy) != 0 {
+		t.Fatalf("a refusal should stay on screen with its reason, screen %d busy %v", m.scr, m.busy)
 	}
+	if m, _ = press(t, m, "enter"); m.scr != scrHome {
+		t.Fatal("enter after a refusal goes back to Home")
+	}
+	nm, _ = m.Update(run)
+	m = nm.(model)
 	nm, _ = m.Update(bgDoneMsg{line: run.line, out: "Contract gamma approved. The next run builds it.\n"})
-	if v := nm.(model).View(); !strings.Contains(v, "gamma approved") {
-		t.Fatal("the engine's success line should show")
+	m = nm.(model)
+	if m.scr != scrHome || !strings.Contains(m.View(), "gamma approved") {
+		t.Fatalf("success should bring Home back with the engine's words, screen %d", m.scr)
+	}
+}
+
+// esc leaves the wait screen at once; the decision keeps running and the
+// status line shows it.
+func TestEscLeavesTheWaitScreenAndTheDecisionRunsOn(t *testing.T) {
+	m := fixture(t, 3)
+	nm, _ := m.Update(bgRunMsg{line: "stip.py approve gamma", busy: "approving gamma: its tests run, they must fail",
+		argv: []string{"python3", "/x/stip.py", "approve", "gamma"}})
+	m = nm.(model)
+	m, _ = press(t, m, "esc")
+	if m.scr != scrHome || !strings.Contains(m.View(), "approving gamma") {
+		t.Fatalf("esc should go Home with the approval still shown running, screen %d", m.scr)
+	}
+	for _, size := range [][2]int{{80, 24}, {200, 60}} {
+		m.w, m.h = size[0], size[1]
+		nm, _ = m.Update(bgRunMsg{line: "x", busy: "x", argv: []string{"python3", "/x/stip.py", "approve", "gamma"}})
+		w := nm.(model)
+		if n := len(strings.Split(w.View(), "\n")); n != w.h {
+			t.Errorf("%dx%d wait screen: %d lines", w.w, w.h, n)
+		}
 	}
 }

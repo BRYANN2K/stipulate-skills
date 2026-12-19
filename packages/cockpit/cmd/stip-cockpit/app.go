@@ -20,6 +20,7 @@ const (
 	scrSpec
 	scrPR
 	scrLive
+	scrWait
 )
 
 // model is the cockpit, built like sbx-burner's TUI: a value model, one
@@ -49,6 +50,7 @@ type model struct {
 	note   string // the status line: the last command and how it ended
 	noteOK bool
 	busy   []bgRunMsg // decisions running in the background
+	wait   *waitModel // the decision the wait screen shows
 
 	sig      string
 	loadedAt time.Time
@@ -121,7 +123,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case bgRunMsg:
 		m.busy = append(m.busy, msg)
-		m.scr = scrHome
+		m.wait, m.scr = &waitModel{run: msg, started: time.Now()}, scrWait
 		return m, runBg(m.eng.Root, msg)
 	case bgDoneMsg:
 		for i, b := range m.busy {
@@ -142,6 +144,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note = "✓ " + m.note
 		} else {
 			m.note = "✗ " + m.note
+		}
+		if m.scr == scrWait && m.wait != nil && m.wait.run.line == msg.line {
+			if ok {
+				m.scr, m.wait = scrHome, nil
+			} else {
+				m.wait.done, m.wait.reasons = true, reasonLines(msg.out, msg.err)
+			}
 		}
 		m.loading = true
 		return m, m.load()
@@ -187,6 +196,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updatePR(msg)
 	case scrLive:
 		return m.updateLive(msg)
+	case scrWait:
+		return m.updateWait(msg)
 	}
 	return m, nil
 }
@@ -214,6 +225,8 @@ func (m model) View() string {
 			v = m.viewPR()
 		case scrLive:
 			v = m.viewLive()
+		case scrWait:
+			v = m.viewWait()
 		}
 	}
 	return paintBG(fit(v, m.w, m.h), m.w)
@@ -221,10 +234,11 @@ func (m model) View() string {
 
 // ---------- commands run for you ------------------------------------------------
 
-// engineCmd runs a decision (approve, answer, reject, merge) in the
-// background, from the project root, and takes you back to Home so you can
-// go on deciding. The status line shows it working, then how it ended, in
-// the engine's own words.
+// engineCmd runs a decision (approve, answer, reject, merge) from the
+// project root, behind a wait screen that says what the engine is doing.
+// Home comes back by itself when it succeeds, with the engine's own words
+// in the status line; a failure stays on screen with its reasons. esc leaves
+// the wait screen at once, and the decision keeps running.
 func (m model) engineCmd(args ...string) tea.Cmd {
 	line := m.eng.Line(args...)
 	argv := append([]string{m.eng.Python, m.eng.Path}, args...)
@@ -284,7 +298,15 @@ func outcome(out string, ok bool) string {
 	if ok {
 		return lines[len(lines)-1]
 	}
-	return strings.Join(lines, " · ")
+	out = lines[0]
+	for _, l := range lines[1:] {
+		if strings.HasSuffix(out, ":") {
+			out += " " + l
+		} else {
+			out += " · " + l
+		}
+	}
+	return out
 }
 
 // shellCmd runs a program for you in the embedded terminal (a diff, a try,
