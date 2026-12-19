@@ -65,7 +65,7 @@ The engine reads per-criterion results from the runner's output when tests are n
 | **PR** | Merge or send back: the evidence per criterion, the review, the decisions, the try kit, the PR, the history | `d` diff, `o` PR, `t` try, `m` merge, `r` reject, `a` answer |
 | **Live** | A spec's steps and the log of the one selected: the agent's words in markdown, its tools, the result | `↑↓`, `tab`, `f` follow, `w` wrap |
 
-It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes. Every action is a `stip.py` command (or `git diff`, the try kit, your editor), run inside the cockpit in an embedded terminal, as sbx-burner does: it never leaves the screen, and an engine command closes its panel by itself when it succeeds. Two guards slow the reflex approval:
+It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes. Every action is a `stip.py` command (or `git diff`, the try kit, your editor), run from the project's root. Decisions (approve, answer, reject, merge) run in the background: you are back on Home at once to chain the next one, the status line shows each one working, then the engine's own words (its reasons when it refuses). The diff, the try kit and your editor open in an embedded terminal, as sbx-burner does, so the cockpit never leaves the screen. Two guards slow the reflex approval:
 
 - `a` approves only once the contract and its tests have been scrolled to the end.
 - `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`.

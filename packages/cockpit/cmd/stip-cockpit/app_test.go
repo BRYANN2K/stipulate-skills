@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,7 @@ func key(k string) tea.KeyMsg {
 }
 
 // press sends keys and returns the model and the engine command the last
-// key would run in the embedded terminal (nil when none). The Spec screen
+// key would run, in the background or the embedded terminal (nil when none). The Spec screen
 // learns what was read while drawing, so each key is followed by a frame.
 func press(t *testing.T, m model, keys ...string) (model, []string) {
 	t.Helper()
@@ -86,8 +87,11 @@ func press(t *testing.T, m model, keys ...string) (model, []string) {
 		m.View()
 		ran = nil
 		if cmd != nil {
-			if o, ok := cmd().(openTermMsg); ok {
+			switch o := cmd().(type) {
+			case openTermMsg:
 				ran = o.argv[2:] // drop the interpreter and stip.py
+			case bgRunMsg:
+				ran = o.argv[2:]
 			}
 		}
 	}
@@ -275,4 +279,32 @@ func TestEngineCommandsRunInTheProjectRoot(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("the command never ran in the project root %s", want)
+}
+
+// A decision runs in the background: you are back on Home at once, the
+// status line shows it working, then the engine's own words.
+func TestADecisionRunsInTheBackgroundAndHomeComesBack(t *testing.T) {
+	m := fixture(t, 3)
+	m, _ = press(t, m, "right", "down", "down", "enter", "G")
+	nm, cmd := m.Update(key("a"))
+	m = nm.(model)
+	run, ok := cmd().(bgRunMsg)
+	if !ok {
+		t.Fatalf("a should start the approval in the background, got %T", cmd())
+	}
+	nm, _ = m.Update(run)
+	m = nm.(model)
+	if m.scr != scrHome || !strings.Contains(m.View(), "approving gamma") {
+		t.Fatalf("expected Home with the approval running, screen %d", m.scr)
+	}
+	nm, _ = m.Update(bgDoneMsg{line: run.line, out: "Approval refused:\n- open questions: ['CSV or JSON?']\n", err: errors.New("exit status 1")})
+	m = nm.(model)
+	view := m.View()
+	if len(m.busy) != 0 || !strings.Contains(view, "open questions") || strings.Contains(view, "approving gamma") {
+		t.Fatalf("the refusal's reason should replace the busy line: busy %v", m.busy)
+	}
+	nm, _ = m.Update(bgDoneMsg{line: run.line, out: "Contract gamma approved. The next run builds it.\n"})
+	if v := nm.(model).View(); !strings.Contains(v, "gamma approved") {
+		t.Fatal("the engine's success line should show")
+	}
 }

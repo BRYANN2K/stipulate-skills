@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ type model struct {
 
 	note   string // the status line: the last command and how it ended
 	noteOK bool
+	busy   []bgRunMsg // decisions running in the background
 
 	sig      string
 	loadedAt time.Time
@@ -117,6 +119,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err, m.m, m.sig = "", msg.m, msg.sig
 		m.home.clamp(m.m)
 		return m, nil
+	case bgRunMsg:
+		m.busy = append(m.busy, msg)
+		m.scr = scrHome
+		return m, runBg(m.eng.Root, msg)
+	case bgDoneMsg:
+		for i, b := range m.busy {
+			if b.line == msg.line {
+				m.busy = append(m.busy[:i:i], m.busy[i+1:]...)
+				break
+			}
+		}
+		ok := msg.err == nil
+		m.note, m.noteOK = outcome(msg.out, ok), ok
+		if m.note == "" {
+			m.note = msg.line + ": done"
+			if !ok {
+				m.note = msg.line + ": " + msg.err.Error()
+			}
+		}
+		if ok {
+			m.note = "✓ " + m.note
+		} else {
+			m.note = "✗ " + m.note
+		}
+		m.loading = true
+		return m, m.load()
 	case cmdDoneMsg:
 		m.note, m.noteOK = msg.line, msg.err == nil
 		if msg.err != nil {
@@ -193,13 +221,70 @@ func (m model) View() string {
 
 // ---------- commands run for you ------------------------------------------------
 
-// engineCmd runs a stip.py command in the embedded terminal. The panel closes
-// by itself when the command succeeds and stays open on a failure, so its
-// last words stay readable.
+// engineCmd runs a decision (approve, answer, reject, merge) in the
+// background, from the project root, and takes you back to Home so you can
+// go on deciding. The status line shows it working, then how it ended, in
+// the engine's own words.
 func (m model) engineCmd(args ...string) tea.Cmd {
 	line := m.eng.Line(args...)
 	argv := append([]string{m.eng.Python, m.eng.Path}, args...)
-	return termAutoCmd(line, argv, func(err error) tea.Msg { return cmdDoneMsg{line, err} })
+	return func() tea.Msg { return bgRunMsg{line: line, busy: busyText(args), argv: argv} }
+}
+
+// bgRunMsg starts a decision in the background; bgDoneMsg is its end.
+type bgRunMsg struct {
+	line, busy string
+	argv       []string
+}
+
+type bgDoneMsg struct {
+	line, out string
+	err       error
+}
+
+func runBg(root string, o bgRunMsg) tea.Cmd {
+	return func() tea.Msg {
+		c := exec.Command(o.argv[0], o.argv[1:]...)
+		c.Dir = root
+		out, err := c.CombinedOutput()
+		return bgDoneMsg{line: o.line, out: string(out), err: err}
+	}
+}
+
+// busyText says what a running decision is doing, for the status line.
+func busyText(args []string) string {
+	if len(args) < 2 {
+		return strings.Join(args, " ")
+	}
+	switch args[0] {
+	case "approve":
+		return "approving " + args[1] + ": its tests run, they must fail"
+	case "answer":
+		return "answering " + args[1]
+	case "reject":
+		return "sending " + args[1] + " back"
+	case "accept":
+		return "merging " + args[1]
+	}
+	return args[0] + " " + args[1]
+}
+
+// outcome is the engine's last words: its final line on success, every
+// line on a failure (the reasons of a refusal).
+func outcome(out string, ok bool) string {
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, strings.TrimPrefix(l, "- "))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if ok {
+		return lines[len(lines)-1]
+	}
+	return strings.Join(lines, " · ")
 }
 
 // shellCmd runs a program for you in the embedded terminal (a diff, a try,
@@ -345,6 +430,17 @@ func (m model) statusLine() string {
 			st = sAmber
 		}
 		left = "  " + st.Render(m.note)
+	}
+	if len(m.busy) > 0 {
+		texts := make([]string, len(m.busy))
+		for i, b := range m.busy {
+			texts[i] = b.busy
+		}
+		busy := sViolet.Render(m.spin() + " " + strings.Join(texts, " · "))
+		if left != "" {
+			busy += sDim.Render("  │") + left
+		}
+		left = "  " + busy
 	}
 	if m.err != "" && m.m != nil {
 		left = "  " + sRed.Render(m.err)
