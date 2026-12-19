@@ -145,6 +145,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "question": st.get("question"), "error": st.get("error"),
         "decisions": [{"decision": d.get("decision") or d.get("text", ""), "why": d.get("why", "")}
                       for d in st.get("decisions", [])], "review": st.get("review") or {},
+        "findings": engine.finding_counts((st.get("review") or {}).get("findings") or []),
         "live": live if live_now else {}, "live_age": (now - (parse_time(live.get("at")) or now)) if live_now else None,
         "worktree": st.get("worktree"), "base": st.get("base"), "base_commit": st.get("base_commit"),
         "approved_at": st.get("approved_at", ""),
@@ -243,11 +244,8 @@ def detail_lines(v: dict, width: int) -> list[str]:
         out.append(f"Decisions: {len(v['decisions'])} · last: {d.get('decision', '')}{why}")
     rv = v["review"]
     if rv:
-        sev = {}
-        for f in rv.get("findings", []):
-            sev[str(f.get("severity", "?"))] = sev.get(str(f.get("severity", "?")), 0) + 1
-        counts = ", ".join(f"{n} {k}" for k, n in sorted(sev.items())) or "no finding"
-        out.append(f"Review: {rv.get('verdict', '')} · {counts}{' · fixed in one round' if rv.get('fixed') else ''}")
+        fix = " · fixed in one round" if rv.get("fixed") else (" · fix undone, it broke the checks" if rv.get("note") else "")
+        out.append(f"Review: {rv.get('verdict', '')} · {v['findings']}{fix}")
     if v["pr"]:
         size = f" · {v['diff_lines']} lines" if v["diff_lines"] else ""
         out.append(f"PR: {v['pr']}{size}")

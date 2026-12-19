@@ -201,6 +201,9 @@ class EngineTest(unittest.TestCase):
         self.assertEqual((st["status"], st["proven"]), ("pr", True))
         self.assertFalse(st["review"]["fixed"])
         self.assertIn("undid it", st["review"]["note"])
+        events = [h["event"] for h in st["history"]]
+        self.assertIn("review changes: 1 medium", events)
+        self.assertIn("review fix undone: it broke the checks", events)
         self.assertIn("return 42", (Path(st["worktree"]) / "src/alpha.py").read_text())
         self.assertIn("magic number", (lab.root / st["pr"]).read_text())
 
@@ -220,6 +223,8 @@ class EngineTest(unittest.TestCase):
         lab.stip("run")
         self.assertTrue(lab.state("alpha")["review"]["fixed"])
         self.assertFalse(lab.state("beta")["review"]["fixed"])
+        self.assertIn("review fix kept", [h["event"] for h in lab.state("alpha")["history"]])
+        self.assertIn("review ok: 1 low", [h["event"] for h in lab.state("beta")["history"]])
         self.assertEqual([c["sid"] for c in lab.calls() if c["role"] == "builder"].count("beta"), 1)
 
     def test_disjoint_specs_run_in_parallel_and_overlapping_ones_wait(self):
@@ -429,6 +434,11 @@ class HelpersTest(unittest.TestCase):
             self.assertIn(str(top / "AGENTS.md"), found)
             self.assertNotIn(str(repo / "CLAUDE.md"), found)
 
+
+    def test_finding_counts_put_the_most_severe_first(self):
+        fs = [{"severity": "low"}, {"severity": "high"}, {"severity": "low"}, {"severity": "nit"}]
+        self.assertEqual(stip.finding_counts(fs), "1 high, 2 low, 1 nit")
+        self.assertEqual(stip.finding_counts([]), "no finding")
 
     def test_overlaps(self):
         cases = [(["src/**"], ["src/cli.js"], True), (["src/*.js"], ["src/a/b.js"], True),

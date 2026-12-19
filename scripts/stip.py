@@ -838,6 +838,19 @@ def build_spec(s: Stip, sid: str) -> None:
     open_pr(s, sid, st, ev, proven=ok)
 
 
+SEVERITIES = ("high", "medium", "low", "nit")
+
+
+def finding_counts(findings: list) -> str:
+    """'1 medium, 3 low', most severe first, or 'no finding'."""
+    sev: dict = {}
+    for f in findings:
+        k = str(f.get("severity", "?")).lower()
+        sev[k] = sev.get(k, 0) + 1
+    order = sorted(sev, key=lambda k: SEVERITIES.index(k) if k in SEVERITIES else len(SEVERITIES))
+    return ", ".join(f"{sev[k]} {k}" for k in order) or "no finding"
+
+
 def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
     """A fresh reviewer reads the engine-computed diff. When the build is
     green, its findings get one fix round; a round that breaks the tests is
@@ -857,6 +870,8 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
     review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings, "fixed": False}
     real = [f for f in findings if str(f.get("severity", "")).lower() in {"high", "medium"}]
+    st["review"] = review
+    s.save(sid, st, f"review {review['verdict']}: {finding_counts(findings)}")
     if proven and real:
         before = git(wt, "rev-parse", "HEAD")
         listing = "\n".join(f"- [{f.get('severity', '?')}] {f.get('where', '?')}: {f.get('problem', '')}"
@@ -877,8 +892,7 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
             review["fixed"] = False
             review["note"] = "the fix round broke the checks, so the engine undid it"
         st["diff_lines"] = diff_lines(wt, st, sid)
-    st["review"] = review
-    s.save(sid, st, f"review {review['verdict']}")
+        s.save(sid, st, "review fix kept" if review["fixed"] else "review fix undone: it broke the checks")
 
 
 def cell(text: str) -> str:
