@@ -127,10 +127,9 @@ Still to build:
 - CI and branch rules generated at setup;
 - promotion from `dev` to `staging` and `main`, which you review at `staging`;
 - builders running in sandboxes, before bots work unattended on your machine;
-- signed cockpit binaries, and scheduled runs;
-- a migration guide from 2.x.
+- signed cockpit binaries, and scheduled runs.
 
-[How Stip 3 works →](docs/stip3.md)
+[How Stip 3 works →](docs/stip3.md) · [Migrating from Stip 2 →](docs/migration-stip3.md)
 
 ## Quick start
 
