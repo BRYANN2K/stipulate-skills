@@ -13,6 +13,10 @@ You are the user's sparring partner before anything gets built. The user is the 
 
 If the repository has no `.stip/config.json`, set Stip up first with `python3 <this skill's folder>/scripts/stip.py init`. Show the user what it detected (base branch, acceptance runner, repository checks) and fix `.stip/config.json` with them. From then on, the engine is `python3 .stip/stip.py`.
 
+## Start from the project inputs
+
+The tech lead's own files say what to build: `PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md` and `AGENTS.md`. Read them before the first round. When one is missing, offer to write it with the user from the matching template in this skill's `assets/` folder (`PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md`), and never write one alone: that work is the tech lead's. The engine locks every project input during a build, so a spec never lists one in `files` or `docs` (approval refuses it).
+
 ## Challenge before agreeing
 
 The user wants pushback: agreeing too early is the failure this step exists to prevent. In each round, bring:
@@ -20,6 +24,7 @@ The user wants pushback: agreeing too early is the failure this step exists to p
 - the strongest argument against the idea or the current choice;
 - one concrete way it fails once real people use it (a pre-mortem);
 - one alternative worth comparing, including not building it or using an existing tool;
+- the gaps in the project inputs that this idea hits: a screen without its error state, a journey without a success signal, two files that contradict each other;
 - two or three numbered questions, each with your recommended answer and why.
 
 Keep a round short enough to answer by number. Facts you can check in the code are yours to check; decisions are the user's. Hold the contract until at least the third round, because the first answers are rarely the final ones. The user, not you, declares agreement ("go spec", "we agree"). If you can start a subagent on another model, ask it for the best counter-argument and include it.
@@ -31,7 +36,8 @@ Split the idea into specs that can each be reviewed and merged alone, small enou
 For each spec, run `python3 .stip/stip.py new <id> --title "<title>"` and fill `.stip/drafts/<id>/`:
 
 - `contract.md`: why, scope, out of scope, acceptance criteria in EARS form ("When <trigger>, the system shall <response>"), the builders' latitude (what they decide alone and what they must park), risks and how to revert.
-- `spec.json`: the acceptance command, `depends_on`, `files`, the `docs` to update, `risk`, `max_attempts`, `max_cost_usd`, and a `try` kit (one command and three to five scenarios, one of them a failure case). Leave `questions` empty only when nothing is open: the engine refuses to approve otherwise.
+- `spec.json`: the acceptance command, `depends_on`, `files`, the `docs` to update, the `inputs` it relies on, `risk`, `max_attempts`, `max_cost_usd`, and a `try` kit (one command and three to five scenarios, one of them a failure case). Leave `questions` empty only when nothing is open: the engine refuses to approve otherwise.
+- `inputs` in `spec.json`: each project input the spec relies on, as a whole file (`PRODUCT.md`) or one section (`DESIGN.md#answer-screen`, the heading's anchor). Commit those files to the base branch first. Approval records each cited text, the builders and the reviewer receive it, and a spec whose cited text changes before its build waits for a new approval.
 - `tests/`: acceptance tests that exercise the system from the outside, the way a user would (CLI, HTTP, public module API), with the failure path included. Name each test after its criterion (`AC-1 ...`). Tests run from the project root, so never use paths relative to the test file.
 
 Run `python3 .stip/stip.py draft-test <id>` and check that each test fails for the right reason (missing behaviour, not a broken test). A test that can never pass ruins a night, so for a medium or high risk spec, prove the suite is passable with a throwaway prototype outside the repository, then delete it.
