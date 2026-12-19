@@ -191,6 +191,16 @@ def overlaps(a: list[str], b: list[str]) -> bool:
     return False
 
 
+def outside_instructions(root: Path) -> list[str]:
+    """Instruction files Claude Code would load from the folders above the
+    repository (a home folder's .claude/CLAUDE.md, for instance). A night run
+    must follow the repository's instructions only."""
+    names = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md")
+    found = [anc / n for anc in root.parents for n in names]
+    found.append(Path.home() / ".claude" / "CLAUDE.md")
+    return sorted({str(f) for f in found if f.is_file()})
+
+
 # ---------- project ----------------------------------------------------------
 
 class Stip:
@@ -284,6 +294,8 @@ class Stip:
         sdir = steps / f"{len(list(steps.iterdir())) + 1:02d}-{kind}"
         sdir.mkdir()
         (sdir / "prompt.md").write_text(prompt)
+        if Path(cmd[0]).name == "claude" and self.cfg.get("isolate", True) and "--settings" not in cmd:
+            cmd += ["--settings", json.dumps({"claudeMdExcludes": outside_instructions(self.root)})]
         via_file = any("{prompt_file}" in c for c in cmd)
         cmd = [c.replace("{prompt_file}", str(sdir / "prompt.md")) for c in cmd]
         (sdir / "command.txt").write_text(shlex.join(cmd) + ("" if via_file else " < prompt.md") + "\n")
@@ -721,11 +733,11 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
     review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings, "fixed": False}
-    real = [f for f in findings if str(f.get("severity", "")).lower() != "nit"]
-    if proven and review["verdict"] == "changes" and real:
+    real = [f for f in findings if str(f.get("severity", "")).lower() in {"high", "medium"}]
+    if proven and real:
         before = git(wt, "rev-parse", "HEAD")
         listing = "\n".join(f"- [{f.get('severity', '?')}] {f.get('where', '?')}: {f.get('problem', '')}"
-                            for f in findings)
+                            for f in real)
         situation = ("The build is green. A fresh reviewer read the diff and reported the findings below. "
                      "Fix the ones that hold up, in one round, and keep the acceptance tests passing. Record "
                      f"each finding you reject as a decision, with the reason.\n{listing}")

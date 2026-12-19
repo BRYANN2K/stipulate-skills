@@ -211,6 +211,17 @@ class EngineTest(unittest.TestCase):
         lab.stip("run")
         self.assertTrue(lab.state("alpha")["review"]["fixed"])
 
+    def test_a_medium_finding_gets_the_fix_round_even_under_an_ok_verdict(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.spec("beta")
+        lab.plan(alpha=["right", "right"], beta=["right", "right"],
+                 **{"review:alpha": "ok-medium", "review:beta": "ok-low"})
+        lab.stip("run")
+        self.assertTrue(lab.state("alpha")["review"]["fixed"])
+        self.assertFalse(lab.state("beta")["review"]["fixed"])
+        self.assertEqual([c["sid"] for c in lab.calls() if c["role"] == "builder"].count("beta"), 1)
+
     def test_disjoint_specs_run_in_parallel_and_overlapping_ones_wait(self):
         lab = self.lab()
         lab.spec("alpha", files=["src/alpha.py"])
@@ -295,6 +306,21 @@ class EngineTest(unittest.TestCase):
 
 
 class HelpersTest(unittest.TestCase):
+    def test_outside_instructions_lists_only_files_above_the_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp).resolve()
+            repo = top / "work" / "repo"
+            (repo / ".claude").mkdir(parents=True)
+            (repo / "CLAUDE.md").write_text("repo rules")
+            (top / "work" / ".claude").mkdir()
+            (top / "work" / ".claude" / "CLAUDE.md").write_text("personal rules")
+            (top / "AGENTS.md").write_text("more personal rules")
+            found = stip.outside_instructions(repo)
+            self.assertIn(str(top / "work" / ".claude" / "CLAUDE.md"), found)
+            self.assertIn(str(top / "AGENTS.md"), found)
+            self.assertNotIn(str(repo / "CLAUDE.md"), found)
+
+
     def test_overlaps(self):
         cases = [(["src/**"], ["src/cli.js"], True), (["src/*.js"], ["src/a/b.js"], True),
                  (["bin/short.js", "src/cli/"], ["src/app.js", "README.md"], False), (["*.md"], ["src/x.js"], True),

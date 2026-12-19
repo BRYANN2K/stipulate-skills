@@ -50,8 +50,9 @@ def write_code(value, docs=True, commit=True):
 
 if role == "reviewer":
     verdict = plan.get(f"review:{sid}", "ok")
-    findings = [{"where": f"src/{mod}.py:2", "problem": "magic number", "severity": "medium"}] if verdict == "changes" else []
-    reply("Reviewed.", {"verdict": verdict, "findings": findings})
+    severity = {"changes": "medium", "ok-medium": "medium", "ok-low": "low"}.get(verdict)
+    findings = [{"where": f"src/{mod}.py:2", "problem": "magic number", "severity": severity}] if severity else []
+    reply("Reviewed.", {"verdict": verdict.split("-")[0], "findings": findings})
 
 counter = plan_path.with_name(f"{sid}.count")
 n = int(counter.read_text()) if counter.exists() else 0
