@@ -6,6 +6,7 @@
 
 [![Core skills](https://img.shields.io/badge/core_skills-7-F59E0B?style=flat-square)](#how-it-works)
 [![Domain extensions](https://img.shields.io/badge/domain_extensions-32-1D2027?style=flat-square)](#domain-craft)
+[![Stip 3](https://img.shields.io/badge/Stip_3-preview-F59E0B?style=flat-square)](#stip-3-preview-build-while-you-sleep)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-1D2027?style=flat-square)](#quick-start)
 [![License](https://img.shields.io/badge/license-Apache--2.0-1D2027?style=flat-square)](LICENSE)
 [![X — @bryann2k_dev](https://img.shields.io/badge/%40bryann2k__dev-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/bryann2k_dev)
@@ -17,7 +18,7 @@ Skills only, with no third-party dependency: the engine needs just Python and Gi
 npx github:BRYANN2K/stipulate-skills --agent codex
 ```
 
-[Quick start](#quick-start) · [What you get](#what-you-get) · [How it works](#how-it-works) · [Domain craft](#domain-craft) · [Integrations](#optional-integrations) · [Guide](docs/getting-started.md)
+[Quick start](#quick-start) · [What you get](#what-you-get) · [How it works](#how-it-works) · [Stip 3 preview](#stip-3-preview-build-while-you-sleep) · [Domain craft](#domain-craft) · [Integrations](#optional-integrations) · [Guide](docs/getting-started.md)
 
 </div>
 
@@ -54,6 +55,44 @@ On the **behavioural & E2E bench** (SWE-2.1), Stip scores **19.7 out of 20** (up
 
 A local engine, offline and without telemetry, enforces the order and a few hard locks, listed [below](#what-the-engine-locks). The skills carry the judgement.
 
+## Stip 3 preview: build while you sleep
+
+Stip 3 makes you the tech lead of a small team of agents. You argue an idea into shape and approve an executable contract. The engine then builds it unattended, independent specs in parallel, overnight if you like. In the morning you review draft pull requests that carry their own evidence, try them, and merge.
+
+| Step | Who | What happens |
+| --- | --- | --- |
+| [stip-define](skills/stip-define/SKILL.md) | You and the agent | At least three rounds of pushback (the strongest counter-argument, a pre-mortem, an alternative), then specs with EARS criteria and acceptance tests that fail today. |
+| Approve | You | `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. |
+| [stip-build](skills/stip-build/SKILL.md) | The engine | One fresh agent per attempt, in the spec's own worktree. The engine runs the tests itself, counts attempts and cost, has a fresh reviewer read the diff, then opens a draft PR. A question outside the contract parks the spec, and the run moves on. |
+| Morning review | You | `status`, `try <id>`, then `accept <id>` to merge, `answer <id>` for a parked question, or `reject <id>`. |
+
+- **Green means the engine saw it.** The acceptance tests, the repository checks and the docs check all ran on the PR's commit, not just in an agent's report.
+- **The contract holds.** An agent's change to the contract or its tests is reverted and costs an attempt. Only you approve, answer and merge.
+- **Parallel without collisions.** Specs that own disjoint files build together. Overlapping ones wait for the merge, and dependent ones stack.
+- **Same night on every machine.** Night agents ignore your personal settings, hooks, MCP servers and the instruction files above the repository.
+
+The prototype ran twice on a lab project: 3 stacked specs in 16 minutes ($4.43), then 2 parallel specs with draft PRs on GitHub in 8 minutes ($3.75). With the engine driving, the last run built 2 parallel specs in 2 minutes ($1.68). Each PR stayed under 400 lines, and CI passed on both.
+
+Install only the preview skills, then bring an idea:
+
+```sh
+npx skills add BRYANN2K/stipulate-skills --skill stip-define stip-build --agent claude-code
+```
+
+```text
+/stip-define I want to export my links as CSV. Challenge me.
+```
+
+The engine needs Python 3.10+ and Git. By default its agents are Claude Code (`claude -p`), and any CLI that reads a prompt on stdin can replace them. The seven skills above are unchanged.
+
+Still to build:
+- CI and branch rules generated at setup;
+- promotion from `dev` to `staging` and `main`;
+- scheduled runs;
+- a migration guide from 2.x.
+
+[How Stip 3 works →](docs/stip3.md)
+
 ## Quick start
 
 You need **Node.js 22.20+** for the installer, **Python 3.10+** and **Git**, plus a supported coding client.
@@ -80,7 +119,7 @@ You need **Node.js 22.20+** for the installer, **Python 3.10+** and **Git**, plu
    $stip-explore Let's add a sign-in flow. Help me define the scope and acceptance criteria.
    ```
 
-Global installs, Orca, skill-only and dry-run options, updates and removal are in the [installation guide](docs/installation.md). The [getting started guide](docs/getting-started.md#walk-through-your-first-feature) walks one feature from idea to archive.
+Add `--preview` to the first command to also install the [Stip 3 preview](#stip-3-preview-build-while-you-sleep) skills. Global installs, Orca, skill-only and dry-run options, updates and removal are in the [installation guide](docs/installation.md). The [getting started guide](docs/getting-started.md#walk-through-your-first-feature) walks one feature from idea to archive.
 
 ## Domain craft
 

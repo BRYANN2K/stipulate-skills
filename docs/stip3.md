@@ -2,7 +2,49 @@
 
 Stip 3 turns the developer into a tech lead with a team of agents. You discuss an idea until it holds, approve an executable contract, and the engine builds it unattended (overnight if you like). In the morning you get draft pull requests carrying their own evidence. You read the diff, try it locally, and merge.
 
-It ships as two preview skills next to the seven 2.x skills, which are unchanged: `stip-define` and `stip-build`. They share one engine, `scripts/stip.py` (Python 3.10+, standard library only). Install them with `python3 scripts/install.py --destination <skills dir> --preview`.
+It ships as two preview skills next to the seven 2.x skills, which are unchanged: `stip-define` and `stip-build`. They share one engine, `scripts/stip.py` (Python 3.10+, standard library only).
+
+## Quick start
+
+1. **Install the preview skills** in your project. Pick one of these commands:
+
+   ```sh
+   npx skills add BRYANN2K/stipulate-skills --skill stip-define stip-build --agent claude-code   # preview skills only
+   npx github:BRYANN2K/stipulate-skills --agent claude-code --preview                          # 2.x skills plus the preview
+   python3 scripts/install.py --destination <skills folder> --preview                          # from a clone, no Node.js
+   ```
+
+2. **Bring an idea** in your coding client: `/stip-define I want to export my links as CSV. Challenge me.` On first use, the skill runs `stip.py init`, which:
+   - copies the engine to `.stip/stip.py`;
+   - writes `.stip/config.json`, with the base branch, the acceptance runner and the repository checks it detected;
+   - adds the `.gitignore` lines;
+   - writes Claude Code deny rules in `.claude/settings.json`.
+
+   Commit those files.
+3. **Argue it out**, then say "go spec". The agent writes the drafts under `.stip/drafts/<id>/` and runs their tests, which must fail.
+4. **Approve** each spec you accept: `python3 .stip/stip.py approve <id>`.
+5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits.
+6. **Review in the morning**:
+   - `python3 .stip/stip.py status`;
+   - read the draft PRs;
+   - `try <id> --run`;
+   - then `accept <id>`, `answer <id> "..."` or `reject <id> "..."`.
+
+The base branch should exist before the first run. Specs start from it, and their PRs target it. `init` picks `dev` when it exists, otherwise the current branch.
+
+## Your project's files
+
+```text
+.stip/
+  stip.py          # the engine, copied by init (commit it)
+  config.json      # base branch, runners, budgets, agent commands (commit it)
+  specs/<id>/      # the approved contract, committed on the spec's branch
+  drafts/<id>/     # contracts being written (ignored by git)
+  state/<id>.json  # status, attempts, cost, evidence, decisions (ignored)
+  state/<id>/      # PR.md and one record per step (ignored)
+  worktrees/<id>/  # one worktree per spec under construction (ignored)
+tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
+```
 
 ## The cycle
 
@@ -64,5 +106,6 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - the guard on human commands;
   - the checks at approval.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
+- One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
 **Not yet built:** generating CI and branch protection at setup, `dev` → `staging` → `main` promotion, risk classes, scheduled runs, and a migration guide from 2.x.

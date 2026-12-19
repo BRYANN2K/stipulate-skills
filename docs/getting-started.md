@@ -8,6 +8,8 @@ updated: 2026-12-12
 
 # Installation and workflow guide
 
+This guide covers the seven 2.x skills. For the unattended build with parallel specs and draft PRs, see the [Stip 3 preview](stip3.md).
+
 ### 1. Check the prerequisites
 
 Use Codex, Claude Code, Grok Build, or OpenCode v2, Node.js/npm for `npx`, Python 3.10+, and Git. Commands use a macOS/Linux shell. Stip does not install application dependencies.
