@@ -15,6 +15,7 @@
     "bin/",
     "skills/",
     "scripts/",
+    "skill-registry.json",
     "LICENSE",
     "NOTICE.md",
     "packages/opencode/src/",
