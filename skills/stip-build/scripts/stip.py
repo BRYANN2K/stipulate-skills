@@ -10,12 +10,14 @@ with the evidence. Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
 
 Human commands: init, approve, answer, reject, try, accept, status, tui.
+For tools and bots: status --json, log, events.
 Define step (an agent may run these): new, draft-test, check.
 Build: run.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -30,11 +32,19 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # not POSIX: appends are still serialized inside one process
+    fcntl = None
+
 VERSION = "3.0.0-preview"
 TAIL = 4000
 DIFF_LIMIT = 60_000
 PRINT_LOCK = threading.Lock()
 BEAT_SECONDS = 3
+EVENTS_SCHEMA = "1"  # bump when a field of an events.ndjson line changes meaning or goes away
+EVENTS_LOCK = threading.Lock()
+FOLLOW_SECONDS = 0.5
 BAD_DEP = {"parked", "rejected", "error", "changed"}
 HUMAN_ONLY = {"approve", "answer", "reject", "accept"}
 TEST_SUFFIXES = (".test.js", ".test.mjs", ".test.ts", "_test.py", "_test.go", ".spec.ts", ".spec.js")
@@ -284,6 +294,64 @@ def write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+# ---------- event stream -------------------------------------------------------
+# .stip/state/events.ndjson: one JSON line per state change, in sbx-burner's
+# envelope (schema_version, type, seq, ts, run_id). `seq` counts the lines from
+# 0 and serves as a cursor.
+
+def event_of(line: bytes | str) -> dict | None:
+    """The event on one line of the stream, or None when the line is not one (torn, empty, not an object)."""
+    try:
+        obj = json.loads(line)
+    except ValueError:  # includes bytes that are not UTF-8
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def event_seq(event: dict | None) -> int | None:
+    seq = (event or {}).get("seq")
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+
+
+def next_seq(fd: int, size: int) -> int:
+    """The seq after the last valid line, read from the end of the file."""
+    chunk = 8192
+    while size:
+        start = max(0, size - chunk)
+        data = os.pread(fd, size - start, start)
+        lines = data.split(b"\n")
+        if start:  # the first piece may be the end of a line cut by the chunk
+            lines = lines[1:]
+        for line in reversed(lines):
+            seq = event_seq(event_of(line)) if line.strip() else None
+            if seq is not None:
+                return seq + 1
+        if not start:
+            break
+        chunk *= 4
+    return 0
+
+
+def append_event(path: Path, run_id: str | None, kind: str, **fields) -> dict:
+    """Append one line to the event stream. The file lock keeps `seq`
+    consecutive across threads and processes, and the line goes out in a
+    single write, on a new line even when a crash left a torn one behind."""
+    with EVENTS_LOCK:
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            size = os.fstat(fd).st_size
+            event = {"schema_version": EVENTS_SCHEMA, "type": kind, "seq": next_seq(fd, size),
+                     "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                     "run_id": run_id, **fields}
+            torn = bool(size) and os.pread(fd, 1, size - 1) != b"\n"
+            os.write(fd, (("\n" if torn else "") + json.dumps(event, ensure_ascii=False) + "\n").encode())
+            return event
+        finally:
+            os.close(fd)  # closing releases the lock
+
+
 def outside_instructions(root: Path) -> list[str]:
     """Instruction files Claude Code would load from the folders above the
     repository (a home folder's .claude/CLAUDE.md, for instance). A night run
@@ -391,6 +459,8 @@ class Stip:
         self.max_parallel = int(self.cfg["max_parallel"])
         self.state_dir = self.dir / "state"
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.events_path = self.state_dir / "events.ndjson"
+        self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
 
     def draft(self, sid: str) -> Path:
         return self.dir / "drafts" / sid
@@ -412,6 +482,15 @@ class Stip:
     def save(self, sid: str, st: dict, event: str) -> None:
         st.setdefault("history", []).append({"at": now(), "event": event})
         write_json(self.state_path(sid), st)
+        self.emit("spec", id=sid, event=event, status=st.get("status"))
+
+    def emit(self, kind: str, **fields) -> None:
+        """One line on the event stream. The stream reports the state, it never
+        decides it: a failed append is reported and the engine goes on."""
+        try:
+            append_event(self.events_path, self.run_id, kind, **fields)
+        except OSError as e:
+            print(f"stip: event not written to {self.events_path}: {e}", file=sys.stderr)
 
     def contract_text(self, sid: str, st: dict | None = None) -> str:
         """The contract as approved: from the spec's worktree, the base branch, or the draft."""
@@ -1216,6 +1295,8 @@ def cmd_run(s: Stip, a) -> None:
             print(f"- {sid}: {why}")
         return
     lock = take_lock(s)
+    s.run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.urandom(3).hex()}"
+    s.emit("run", status="start")
     try:
         for st in s.all_states():  # this run owns the specs: anything still building was interrupted
             if st["status"] == "building":
@@ -1256,6 +1337,8 @@ def cmd_run(s: Stip, a) -> None:
         beat.update(beat=now(), running=[], ended=now())
         write_json(beat_path, beat)
     finally:
+        s.emit("run", status="end")
+        s.run_id = None
         lock.unlink(missing_ok=True)
     print()
     cmd_status(s, a)
@@ -1355,6 +1438,46 @@ def cmd_log(s: Stip, a) -> None:
     """The readable record of a spec's latest step (or step N): the agent's messages and tool calls."""
     s.load(a.id)
     print(monitor().step_log(s, {"id": a.id}, step=a.step))
+
+
+def cmd_events(s: Stip, a) -> None:
+    """Print the event stream as NDJSON, oldest first. `--follow` keeps printing
+    the lines appended later, until interrupted."""
+    offset, pending = 0, b""
+
+    def show(line: bytes) -> None:
+        event = event_of(line) if line.strip() else None
+        if event is None:
+            return
+        if a.id is not None and (event.get("type") != "spec" or event.get("id") != a.id):
+            return
+        if a.since is not None and (event_seq(event) is None or event_seq(event) <= a.since):
+            return
+        sys.stdout.write(line.decode().strip() + "\n")
+
+    try:
+        while True:
+            try:
+                with s.events_path.open("rb") as f:
+                    if os.fstat(f.fileno()).st_size < offset:  # the file was replaced: start over
+                        offset, pending = 0, b""
+                    f.seek(offset)
+                    data = f.read()
+            except FileNotFoundError:
+                data, offset, pending = b"", 0, b""
+            offset += len(data)
+            *lines, pending = (pending + data).split(b"\n")
+            for line in lines:
+                show(line)
+            if not a.follow:
+                show(pending)  # a last line without its newline is printed when it is whole
+                return
+            sys.stdout.flush()
+            time.sleep(FOLLOW_SECONDS)
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:  # the reader went away
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def changed_detail(st: dict, base: str) -> str:
@@ -1475,6 +1598,10 @@ def main() -> None:
     x.add_argument("--json", action="store_true", help="The full model, as versioned JSON (schema_version)")
     x = sub.add_parser("log", help="The latest step of a spec, readable: agent messages and tool calls")
     x.add_argument("id"); x.add_argument("--step", type=int, help="Step number instead of the latest")
+    x = sub.add_parser("events", help="The event stream (.stip/state/events.ndjson) as NDJSON, oldest first")
+    x.add_argument("--id", help="Only this spec's lines (run lines are dropped)")
+    x.add_argument("--since", type=int, metavar="SEQ", help="Only lines whose seq is greater")
+    x.add_argument("--follow", action="store_true", help="Keep printing new lines until interrupted")
     x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
     x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
     a = p.parse_args()
