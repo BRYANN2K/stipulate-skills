@@ -22,7 +22,8 @@ func main() {
 	engineFlag := flag.String("engine", "", "the engine to run (default: <root>/.stip/stip.py)")
 	python := flag.String("python", "python3", "the Python interpreter")
 	once := flag.Bool("once", false, "print one frame of the home screen and exit")
-	width := flag.Int("width", 120, "the width of the --once frame")
+	width := flag.Int("width", 140, "the width of the --once frame")
+	height := flag.Int("height", 44, "the height of the --once frame")
 	showVersion := flag.Bool("version", false, "print the version")
 	flag.Parse()
 	if *showVersion {
@@ -43,17 +44,17 @@ func main() {
 	eng := Engine{Python: *python, Path: enginePath, Root: root}
 	info, _ := os.Stdout.Stat()
 	setupColor(info != nil && info.Mode()&os.ModeCharDevice != 0)
-	a := newApp(eng)
+	m := newModel(eng)
 	if *once {
-		m, err := eng.Status()
+		mod, err := eng.Status()
 		if err != nil {
 			fail(err)
 		}
-		a.m, a.w, a.h = m, *width, 40
-		fmt.Println(a.View())
+		m.m, m.w, m.h = mod, *width, *height
+		fmt.Println(m.View())
 		return
 	}
-	if _, err := tea.NewProgram(a, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
+	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fail(err)
 	}
 }

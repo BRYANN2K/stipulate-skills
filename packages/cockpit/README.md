@@ -11,4 +11,4 @@ From a clone: `cd packages/cockpit && go build -o stip-cockpit ./cmd/stip-cockpi
 
 It reads `python3 .stip/stip.py status --json` (schema 1) and acts only through the engine's commands, shown in the key bar. See [docs/stip3.md](../../docs/stip3.md#the-cockpit).
 
-Built with Bubble Tea and Lip Gloss. The palette, the scroller and the text helpers come from [sbx-burner](https://github.com/BRYANN2K/sbx-burner) (Apache-2.0, same author).
+Built like [sbx-burner](https://github.com/BRYANN2K/sbx-burner)'s TUI, on its stack and with its code (Apache-2.0, same author): the palette and layout helpers, the scroller, the markdown renderer and the embedded terminal (`creack/pty`, `vt10x`). The logo is Stip's octopus mascot drawn in braille, and it blinks like burner's.

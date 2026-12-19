@@ -56,17 +56,16 @@ The engine reads per-criterion results from the runner's output when tests are n
 
 ## The cockpit
 
-`stip-cockpit` is an optional terminal app, written in Go with Bubble Tea, for the decisions only you take. Install it with `go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3`, then run `stip-cockpit` in the project. `--engine <path>` picks another `stip.py`; `--once` prints one frame.
+`stip-cockpit` is an optional terminal app for the decisions only you take. It is built like sbx-burner's TUI, on the same stack (Go, Bubble Tea, Lip Gloss, an embedded terminal on a pty), with the same look: greys on `#141414`, rounded boxes, joined columns, a key bar, and no emoji. Install it with `go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3`, then run `stip-cockpit` in the project. `--engine <path>` picks another `stip.py`; `--once` prints the home screen.
 
 | Screen | For | Keys |
 |---|---|---|
-| **1 Needs you** (home) | What waits for you, most urgent first: a parked question, a proven PR, a PR not proven, a changed spec, a draft to approve, an error | `enter` opens it, `a` answers a question |
-| **2 Specs** | Progress: every spec and draft, its criteria, cost, time and the agent's live activity | `↑↓`, `enter`, `l` |
-| **3 Spec** | Approval: the contract beside its tests, and the inputs it cites | `tab`, `↑↓ G`, `a` approve, `e` edit |
-| **4 PR** | Merge or send back: the evidence per criterion, the review, the decisions, the try kit, the history | `d` diff, `o` PR, `t` try, `m` merge, `r` reject |
-| **5 Live** | A step's log: the agent's messages and tool calls, followed live | `↑↓`, `G`, `w` |
+| **Home** | Stip's octopus and the project (run, cost, what needs you, progress), then three columns: VIEW (needs you, in progress, PR, merged, drafts, all), SPEC, and the selected spec in detail | `↑↓ ←→`, `enter` opens it where it is settled |
+| **Contract** | Approval: the contract beside its tests, and the inputs it cites | `tab`, `↑↓ G`, `a` approve, `e` edit |
+| **PR** | Merge or send back: the evidence per criterion, the review, the decisions, the try kit, the PR, the history | `d` diff, `o` PR, `t` try, `m` merge, `r` reject, `a` answer |
+| **Live** | A spec's steps and the log of the one selected: the agent's words in markdown, its tools, the result | `↑↓`, `tab`, `f` follow, `w` wrap |
 
-It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes, and every key runs a `stip.py` command, shown in the key bar, so the same action works in a terminal or from a bot. Two guards slow the reflex approval:
+It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes. Every action is a `stip.py` command (or `git diff`, the try kit, your editor), run inside the cockpit in an embedded terminal, as sbx-burner does: it never leaves the screen, and an engine command closes its panel by itself when it succeeds. Two guards slow the reflex approval:
 
 - `a` approves only once the contract and its tests have been scrolled to the end.
 - `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`.

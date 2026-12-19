@@ -13,12 +13,13 @@ const status = `{
  "schema_version": 1, "engine": "3.0.0-preview", "project": "lab", "root": "/tmp/lab", "base": "dev",
  "run": {"state": "idle", "label": "no run yet"},
  "specs": [
-  {"id": "alpha", "title": "answer alpha", "status": "parked", "glyph": "‖", "label": "parked", "colour": "orange",
+  {"id": "alpha", "title": "answer alpha", "status": "parked", "label": "parked", "stage": 1,
    "question": "Return 42 or 43?", "criteria": [{"id": "AC-1", "text": "returns 42", "ok": false, "known": true}],
    "total": 1, "attempts": 1, "max_attempts": 4},
-  {"id": "beta", "title": "answer beta", "status": "pr", "glyph": "◆", "label": "PR", "colour": "cyan", "proven": true,
+  {"id": "beta", "title": "answer beta", "status": "pr", "label": "PR", "proven": true, "stage": 3,
    "pr": ".stip/state/beta/PR.md", "pr_label": "PR.md", "criteria": [{"id": "AC-1", "text": "returns 42", "ok": true, "known": true}],
    "passing": 1, "total": 1, "try": {"command": "python3 -c pass", "scenarios": ["it runs"]},
+   "review": {"verdict": "ok", "findings": [{"where": "src/beta.py", "problem": "a nit", "severity": "low"}]},
    "history": [{"at": "2026-12-19T10:00:00", "event": "draft pr"}]}
  ],
  "drafts": [{"id": "gamma", "title": "answer gamma", "questions": [], "criteria": [{"id": "AC-1", "text": "returns 42"}],
@@ -31,15 +32,14 @@ const status = `{
  "progress": 0.5, "merged_progress": 0, "passing": 1, "total": 2, "merged": 0, "count": 2, "cost": 0.12, "events": []
 }`
 
-// fixture builds a cockpit on the model above, with gamma's contract and
-// tests on disk, and records the engine commands it would run.
-func fixture(t *testing.T, contractLines int) (*app, *[][]string) {
+// fixture is a cockpit on the model above, with gamma's contract and tests on disk.
+func fixture(t *testing.T, contractLines int) model {
 	t.Helper()
 	dir := t.TempDir()
 	contract := filepath.Join(dir, "contract.md")
 	lines := make([]string, contractLines)
 	for i := range lines {
-		lines[i] = "line of the contract"
+		lines[i] = "- AC-1: When asked, the system shall return 42."
 	}
 	if err := os.WriteFile(contract, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
 		t.Fatal(err)
@@ -48,36 +48,49 @@ func fixture(t *testing.T, contractLines int) (*app, *[][]string) {
 	_ = os.MkdirAll(tests, 0o755)
 	_ = os.WriteFile(filepath.Join(tests, "gamma_test.py"), []byte("assert True\n"), 0o644)
 	raw := strings.NewReplacer(`"CONTRACT"`, `"`+contract+`"`, `"TESTS"`, `"`+tests+`"`).Replace(status)
-	m, err := parseModel([]byte(raw))
+	mod, err := parseModel([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newApp(Engine{Python: "python3", Path: "/x/stip.py", Root: dir})
-	a.m, a.w, a.h = m, 120, 30
-	ran := &[][]string{}
-	a.run = func(args ...string) tea.Cmd { *ran = append(*ran, args); return nil }
-	a.exec = func(string, *execCmd) tea.Cmd { return nil }
-	return a, ran
+	m := newModel(Engine{Python: "python3", Path: "/x/stip.py", Root: dir})
+	m.m, m.w, m.h = mod, 140, 44
+	return m
 }
 
-func press(a *app, keys ...string) {
-	for _, k := range keys {
-		var msg tea.KeyMsg
-		switch k {
-		case "enter":
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
-		case "tab":
-			msg = tea.KeyMsg{Type: tea.KeyTab}
-		case "down":
-			msg = tea.KeyMsg{Type: tea.KeyDown}
-		case "esc":
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
-		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
-		}
-		a.Update(msg)
-		a.View() // the Spec screen learns what was read while drawing
+func key(k string) tea.KeyMsg {
+	switch k {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "tab":
+		return tea.KeyMsg{Type: tea.KeyTab}
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
 	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+}
+
+// press sends keys and returns the model and the engine command the last
+// key would run in the embedded terminal (nil when none). The Spec screen
+// learns what was read while drawing, so each key is followed by a frame.
+func press(t *testing.T, m model, keys ...string) (model, []string) {
+	t.Helper()
+	var ran []string
+	for _, k := range keys {
+		nm, cmd := m.Update(key(k))
+		m = nm.(model)
+		m.View()
+		ran = nil
+		if cmd != nil {
+			if o, ok := cmd().(openTermMsg); ok {
+				ran = o.argv[2:] // drop the interpreter and stip.py
+			}
+		}
+	}
+	return m, ran
 }
 
 func TestAnotherSchemaIsRefusedWithAClearMessage(t *testing.T) {
@@ -87,14 +100,14 @@ func TestAnotherSchemaIsRefusedWithAClearMessage(t *testing.T) {
 	}
 }
 
-func TestNeedsYouIsTheHomeScreenInTheEnginesOrder(t *testing.T) {
-	a, _ := fixture(t, 5)
-	view := a.View()
-	q, r, d := strings.Index(view, "alpha"), strings.Index(view, "beta"), strings.Index(view, "gamma")
-	if q < 0 || r < 0 || d < 0 || !(q < r && r < d) {
+func TestTheHomeScreenOpensOnWhatNeedsYouInTheEnginesOrder(t *testing.T) {
+	m := fixture(t, 5)
+	view := m.View()
+	a, b, c := strings.Index(view, "alpha"), strings.Index(view, "beta"), strings.Index(view, "gamma")
+	if a < 0 || b < 0 || c < 0 || !(a < b && b < c) {
 		t.Fatalf("expected alpha, beta, gamma in that order:\n%s", view)
 	}
-	for _, want := range []string{"NEEDS YOU · 3", "« Return 42 or 43? »", "3 need you"} {
+	for _, want := range []string{"stip cockpit", "needs you", "1 question", "1 PR to review", "1 draft to approve", "q quit"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("home screen lacks %q", want)
 		}
@@ -102,59 +115,56 @@ func TestNeedsYouIsTheHomeScreenInTheEnginesOrder(t *testing.T) {
 }
 
 func TestAnsweringAParkedQuestionRunsTheEnginesAnswer(t *testing.T) {
-	a, ran := fixture(t, 5)
-	press(a, "a")
-	if a.inputFor != "answer" {
-		t.Fatalf("a on a question should ask for the answer, got %q", a.inputFor)
+	m := fixture(t, 5)
+	m, _ = press(t, m, "right", "a")
+	if m.ask == nil || m.ask.kind != "answer" {
+		t.Fatal("a on a question should ask for the answer")
 	}
-	press(a, "4", "2", "enter")
-	if len(*ran) != 1 || strings.Join((*ran)[0], " ") != "answer alpha 42" {
-		t.Fatalf("ran %v", *ran)
+	_, ran := press(t, m, "4", "2", "enter")
+	if strings.Join(ran, " ") != "answer alpha 42" {
+		t.Fatalf("ran %v", ran)
 	}
 }
 
 func TestApprovalWaitsUntilTheContractAndTestsAreReadToTheEnd(t *testing.T) {
-	a, ran := fixture(t, 200)
-	press(a, "down", "down", "enter") // gamma, a draft: its contract and tests
-	if a.screen != scrSpec || a.focus != "gamma" {
-		t.Fatalf("enter on a draft should open its contract, got screen %d focus %q", a.screen, a.focus)
+	m := fixture(t, 200)
+	m, _ = press(t, m, "right", "down", "down", "enter") // gamma, a draft: its contract and tests
+	if m.scr != scrSpec || m.spec.id != "gamma" {
+		t.Fatalf("enter on a draft should open its contract, got screen %d spec %q", m.scr, m.spec.id)
 	}
-	press(a, "a")
-	if len(*ran) != 0 || !strings.Contains(a.lastOut, "Read the contract") {
-		t.Fatalf("approved before reading: ran %v, note %q", *ran, a.lastOut)
+	m, ran := press(t, m, "a")
+	if ran != nil || !strings.Contains(m.View(), "read both to the end") {
+		t.Fatalf("approved before reading: ran %v", ran)
 	}
-	press(a, "G", "a") // the contract read; the short tests fit on screen
-	if len(*ran) != 1 || strings.Join((*ran)[0], " ") != "approve gamma" {
-		t.Fatalf("ran %v", *ran)
+	_, ran = press(t, m, "G", "a") // the contract read; the short tests fit on screen
+	if strings.Join(ran, " ") != "approve gamma" {
+		t.Fatalf("ran %v", ran)
 	}
 }
 
 func TestAMergeWithoutATryAsksWhyAndKeepsTheReason(t *testing.T) {
-	a, ran := fixture(t, 5)
-	press(a, "down", "enter") // beta, a proven PR
-	if a.screen != scrPR {
-		t.Fatalf("enter on a review should open the PR, got %d", a.screen)
+	m := fixture(t, 5)
+	m, _ = press(t, m, "right", "down", "enter") // beta, a proven PR
+	if m.scr != scrPR {
+		t.Fatalf("enter on a review should open the PR, got %d", m.scr)
 	}
-	press(a, "m")
-	if a.inputFor != "untried" || len(*ran) != 0 {
-		t.Fatalf("m without a try should ask why: input %q, ran %v", a.inputFor, *ran)
+	m, ran := press(t, m, "m")
+	if m.ask == nil || m.ask.kind != "untried" || ran != nil {
+		t.Fatalf("m without a try should ask why, ran %v", ran)
 	}
-	for _, r := range "one line" {
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
-	}
-	press(a, "enter")
-	if len(*ran) != 1 || strings.Join((*ran)[0], "|") != "accept|beta|--untried|one line" {
-		t.Fatalf("ran %v", *ran)
+	_, ran = press(t, m, "o", "k", "enter")
+	if strings.Join(ran, "|") != "accept|beta|--untried|ok" {
+		t.Fatalf("ran %v", ran)
 	}
 }
 
 func TestATriedPRMergesAtOnce(t *testing.T) {
-	a, ran := fixture(t, 5)
-	beta := a.m.spec("beta")
+	m := fixture(t, 5)
+	beta := m.m.spec("beta")
 	beta.History = append(beta.History, Event{Event: "tried by the human"})
-	press(a, "down", "enter", "m")
-	if len(*ran) != 1 || strings.Join((*ran)[0], " ") != "accept beta" {
-		t.Fatalf("ran %v", *ran)
+	_, ran := press(t, m, "right", "down", "enter", "m")
+	if strings.Join(ran, " ") != "accept beta" {
+		t.Fatalf("ran %v", ran)
 	}
 }
 
@@ -166,12 +176,83 @@ func TestTheKeyBarShowsTheCommandAsItWouldBeTyped(t *testing.T) {
 }
 
 func TestEveryScreenFitsTheWindow(t *testing.T) {
-	a, _ := fixture(t, 300)
-	for _, k := range []string{"1", "2", "3", "4", "5"} {
-		press(a, k)
-		lines := strings.Split(a.View(), "\n")
-		if len(lines) != a.h {
-			t.Errorf("screen %s draws %d lines for a height of %d", k, len(lines), a.h)
+	for _, size := range [][2]int{{80, 24}, {140, 44}, {200, 60}} {
+		m := fixture(t, 300)
+		m.w, m.h = size[0], size[1]
+		check := func(name string) {
+			for i, l := range strings.Split(m.View(), "\n") {
+				if i >= m.h {
+					t.Errorf("%dx%d %s: more than %d lines", m.w, m.h, name, m.h)
+					break
+				}
+				_ = l
+			}
+			if n := len(strings.Split(m.View(), "\n")); n != m.h {
+				t.Errorf("%dx%d %s: %d lines", m.w, m.h, name, n)
+			}
 		}
+		check("home")
+		m, _ = press(t, m, "right", "down", "down", "enter")
+		check("spec")
+		m, _ = press(t, m, "esc", "up", "enter")
+		check("pr")
+		nm, _ := m.Update(logMsg{id: "beta", steps: []stepInfo{{name: "01-build-1"}}, text: "beta · 01-build-1\ncmd\n\n[assistant] **Done.** It returns `42`.\n[tool] Edit {\"file\": \"src/beta.py\"}\n[result] done"})
+		m = nm.(model)
+		m.live.id, m.scr = "beta", scrLive
+		nm, _ = m.Update(logMsg{id: "beta", steps: []stepInfo{{name: "01-build-1"}}, text: "beta · 01-build-1\ncmd\n\n[assistant] **Done.** It returns `42`.\n[tool] Edit {\"file\": \"src/beta.py\"}\n[result] done"})
+		m = nm.(model)
+		check("live")
+	}
+}
+
+// sbx-burner's rule: no emoji anywhere in the TUI. Text, box drawing and
+// braille only. These dingbats are text symbols, allowed: ✓ ✗ ❯.
+var allowed = map[rune]bool{'✓': true, '✗': true, '❯': true}
+
+func isEmoji(r rune) bool {
+	if allowed[r] {
+		return false
+	}
+	switch {
+	case r >= 0x1F000 && r <= 0x1FAFF, r >= 0x2600 && r <= 0x27BF, r >= 0x2B00 && r <= 0x2BFF,
+		r >= 0x231A && r <= 0x231B, r == 0x2328, r == 0x23CF, r >= 0x23E9 && r <= 0x23FA,
+		r == 0xFE0F, r == 0x200D, r == 0x20E3, r == 0x3030, r == 0x303D, r == 0x3297, r == 0x3299:
+		return true
+	}
+	return false
+}
+
+func TestNoEmojiInSourcesAndScreens(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	texts := map[string]string{}
+	for _, f := range files {
+		raw, _ := os.ReadFile(f)
+		texts[f] = string(raw)
+	}
+	m := fixture(t, 5)
+	texts["home"] = m.View()
+	m, _ = press(t, m, "right", "down", "enter")
+	texts["pr"] = m.View()
+	for where, s := range texts {
+		for i, line := range strings.Split(s, "\n") {
+			for _, r := range line {
+				if isEmoji(r) {
+					t.Errorf("%s:%d: emoji %q (U+%04X)", where, i+1, string(r), r)
+				}
+			}
+		}
+	}
+}
+
+func TestTheLogReadsLikeALiveRun(t *testing.T) {
+	lines := renderLog("beta · 01-build-1\ncmd\n\n[assistant] **Done.**\n[tool] Edit {}\n[result] all green", 60)
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"▎", "agent", "Done.", "› ", "Edit", "result", "all green"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log lacks %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "**") {
+		t.Error("markdown markers should be rendered, not shown")
 	}
 }
