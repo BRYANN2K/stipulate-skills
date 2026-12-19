@@ -1286,6 +1286,8 @@ def cmd_try(s: Stip, a) -> None:
     for i, sc in enumerate(t.get("scenarios", []), 1):
         print(f"{i}. {sc}")
     if a.run and t.get("command"):
+        if not os.environ.get("STIP_AGENT"):  # the cockpit asks for a try before a merge
+            s.save(a.id, st, "tried by the human")
         print("\n--- running ---")
         sys.exit(subprocess.call(t["command"], cwd=str(wt), shell=True))
 
@@ -1326,6 +1328,8 @@ def cmd_accept(s: Stip, a) -> None:
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
     git(s.root, "branch", "-D", st["branch"], check=False)
     st["status"] = "merged"
+    if a.untried:
+        s.save(a.id, st, f"merged without a try: {a.untried}")
     s.save(a.id, st, "merged by the human")
     print(f"{a.id} merged into {target}.")
 
@@ -1466,6 +1470,7 @@ def main() -> None:
     x = sub.add_parser("check", help="Run a spec's acceptance tests now"); x.add_argument("id")
     x = sub.add_parser("try", help="HUMAN: show (or --run) the try kit"); x.add_argument("id"); x.add_argument("--run", action="store_true")
     x = sub.add_parser("accept", help="HUMAN: merge the PR"); x.add_argument("id")
+    x.add_argument("--untried", metavar="REASON", help="Merge without trying it, and keep the reason in the history")
     x = sub.add_parser("status", help="State of every spec")
     x.add_argument("--json", action="store_true", help="The full model, as versioned JSON (schema_version)")
     x = sub.add_parser("log", help="The latest step of a spec, readable: agent messages and tool calls")

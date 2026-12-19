@@ -71,6 +71,23 @@ class StatusJsonTest(unittest.TestCase):
         self.assertIn("alpha · 01-build-1", self.lab.stip("log", "alpha", "--step", "1").stdout)
         self.assertNotEqual(self.lab.stip("log", "nope", check=False).returncode, 0)
 
+    def test_a_try_and_a_merge_without_a_try_are_kept_in_the_history(self):
+        lab = self.lab
+        lab.spec("alpha", approve=False)
+        p = lab.root / ".stip/drafts/alpha/spec.json"
+        data = json.loads(p.read_text())
+        data["try"] = {"command": "python3 -c pass", "scenarios": ["it runs"]}
+        p.write_text(json.dumps(data))
+        lab.stip("approve", "alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        lab.stip("try", "alpha", "--run")
+        events = [h["event"] for h in lab.state("alpha")["history"]]
+        self.assertIn("tried by the human", events)
+        lab.stip("accept", "alpha", "--untried", "a one-line change")
+        events = [h["event"] for h in lab.state("alpha")["history"]]
+        self.assertEqual(events[-2:], ["merged without a try: a one-line change", "merged by the human"])
+
 
 if __name__ == "__main__":
     unittest.main()
