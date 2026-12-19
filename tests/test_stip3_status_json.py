@@ -63,6 +63,22 @@ class StatusJsonTest(unittest.TestCase):
         self.assertEqual((item["kind"], item["commands"]), ("approve", []))
         self.assertIn("open question", item["text"])
 
+    def test_an_approved_draft_edited_afterwards_shows_as_changed_at_once(self):
+        lab = self.lab
+        lab.spec("alpha")
+        lab.spec("beta")
+        test = lab.root / ".stip/drafts/alpha/tests/alpha_test.py"
+        test.write_text(test.read_text() + "# fixed after approval\n")
+        specs = {v["id"]: v for v in self.model()["specs"]}
+        self.assertEqual(specs["alpha"]["status"], "changed")
+        self.assertIn("approve it again", specs["alpha"]["detail"])
+        self.assertEqual(specs["beta"]["status"], "approved")
+        item = next(i for i in self.model()["needs_you"] if i["id"] == "alpha")
+        self.assertEqual((item["kind"], item["commands"]), ("changed", ["approve alpha"]))
+        self.assertEqual(lab.state("alpha")["status"], "approved", "status only shows it; the state is not rewritten")
+        lab.stip("approve", "alpha")
+        self.assertEqual({v["id"]: v["status"] for v in self.model()["specs"]}["alpha"], "approved")
+
     def test_log_prints_the_latest_step_or_a_given_one(self):
         self.lab.spec("alpha")
         self.lab.plan(alpha=["wrong", "right"])

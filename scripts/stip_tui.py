@@ -229,9 +229,20 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
     return sorted(items, key=lambda i: NEEDS.index(i["kind"]))
 
 
+def stale_approval(s, st: dict) -> dict:
+    """An approved spec whose draft was edited afterwards shows as changed at
+    once, not only when a run reaches it, so the tech lead approves it again
+    first. Only the view changes: the run records it when it gets there."""
+    sid = st["id"]
+    if st.get("status") == "approved" and st.get("hash") and s.draft(sid).exists() \
+            and s.digest(s.contract_files(sid)) != st["hash"]:
+        return {**st, "status": "changed"}
+    return st
+
+
 def build_model(s, engine) -> dict:
     now = time.time()
-    states = [st for st in s.all_states() if st.get("id")]
+    states = [stale_approval(s, st) for st in s.all_states() if st.get("id")]
     try:
         _, waiting = engine.schedule(s)
     except Exception:  # noqa: BLE001 - the monitor must keep showing what it can
