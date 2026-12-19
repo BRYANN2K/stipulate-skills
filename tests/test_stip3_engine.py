@@ -1,0 +1,313 @@
+"""Behaviour of the Stip 3 engine (scripts/stip.py), driven by a scripted fake agent."""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGINE = ROOT / "scripts" / "stip.py"
+FAKE = ROOT / "tests" / "fixtures" / "stip3_fake_agent.py"
+
+spec = importlib.util.spec_from_file_location("stip_engine", ENGINE)
+stip = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stip)
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
+
+CONTRACT = """# {sid}: answer
+
+## Why
+Callers need the answer to everything, computed in one place.
+
+## Acceptance criteria (EARS)
+- AC-1: When a caller asks for the answer, the system shall return 42.
+
+## Builders' latitude
+- Decide alone: internal structure.
+"""
+
+
+class Lab:
+    """A throwaway repository with a dev branch, Stip set up, and a fake agent."""
+
+    def __init__(self, tmp: Path, **cfg) -> None:
+        self.root = tmp / "repo"
+        self.root.mkdir()
+        self.plan_path = tmp / "plan.json"
+        self.plan_path.write_text("{}")
+        self.env = {**os.environ, **GIT_ENV, "FAKE_PLAN": str(self.plan_path)}
+        self.env.pop("STIP_AGENT", None)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "commit.gpgsign", "false")
+        (self.root / "README.md").write_text("# lab\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "init")
+        self.git("switch", "-q", "-c", "dev")
+        subprocess.run([sys.executable, str(ENGINE), "init", "--no-claude"], cwd=self.root, env=self.env,
+                       check=True, capture_output=True)
+        config = json.loads((self.root / ".stip/config.json").read_text())
+        config.update({"acceptance": "python3 {tests}", "check": "", "max_parallel": 3,
+                       "agents": {"builder": [sys.executable, str(FAKE), "builder"],
+                                  "reviewer": [sys.executable, str(FAKE), "reviewer"]}}, **cfg)
+        (self.root / ".stip/config.json").write_text(json.dumps(config, indent=2))
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "chore: set up stip")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=self.root, env=getattr(self, "env", {**os.environ, **GIT_ENV}),
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def stip(self, *args: str, check: bool = True, env: dict | None = None) -> subprocess.CompletedProcess:
+        p = subprocess.run([sys.executable, str(self.root / ".stip/stip.py"), *args], cwd=self.root,
+                           env=env or self.env, capture_output=True, text=True, timeout=120)
+        if check and p.returncode != 0:
+            raise AssertionError(f"stip {' '.join(args)} failed ({p.returncode}):\n{p.stdout}\n{p.stderr}")
+        return p
+
+    def plan(self, **entries) -> None:
+        data = json.loads(self.plan_path.read_text())
+        data.update(entries)
+        self.plan_path.write_text(json.dumps(data))
+
+    def spec(self, sid: str, files=None, depends_on=(), max_attempts=4, approve=True) -> None:
+        self.stip("new", sid, "--title", f"answer {sid}")
+        d = self.root / ".stip/drafts" / sid
+        (d / "contract.md").write_text(CONTRACT.format(sid=sid))
+        mod = sid.replace("-", "_")
+        (d / "tests" / f"{mod}_test.py").write_text(
+            f"import sys\nsys.path.insert(0, 'src')\nimport {mod}\n"
+            f"assert {mod}.answer() == 42, {mod}.answer()\nprint('AC-1 ok')\n")
+        data = json.loads((d / "spec.json").read_text())
+        data.update(files=list(files if files is not None else [f"src/{mod}.py"]),
+                    depends_on=list(depends_on), docs=[f"docs/{mod}.md"], max_attempts=max_attempts)
+        (d / "spec.json").write_text(json.dumps(data, indent=2))
+        if approve:
+            self.stip("approve", sid)
+            time.sleep(1.1)  # approval order is by timestamp
+
+    def state(self, sid: str) -> dict:
+        return json.loads((self.root / ".stip/state" / f"{sid}.json").read_text())
+
+    def calls(self) -> list[dict]:
+        p = self.plan_path.with_name("calls.jsonl")
+        return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+class EngineTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def lab(self, **cfg) -> Lab:
+        return Lab(self.tmp, **cfg)
+
+    def test_red_then_green_counts_attempts_and_opens_a_local_pr(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["wrong", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["status"], "pr")
+        self.assertTrue(st["proven"])
+        self.assertEqual(st["attempts"], 2)
+        self.assertEqual([e["acceptance"]["code"] == 0 for e in st["evidence"]], [False, True, True])
+        self.assertEqual(st["decisions"][0]["decision"], "answer() returns 42")
+        self.assertAlmostEqual(st["cost_usd"], 0.03)
+        steps = sorted(p.name for p in (lab.root / ".stip/state/alpha/steps").iterdir())
+        self.assertEqual(steps, ["01-build-1", "02-build-2", "03-review"])
+        body = (lab.root / st["pr"]).read_text()
+        self.assertIn("| answer() returns 42 | the contract asks for it |", body)
+        self.assertNotIn("NOT PROVEN", body)
+        self.assertIn("2 attempt(s)", body)
+
+    def test_changed_acceptance_tests_are_restored_and_cost_an_attempt(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        original = (lab.root / ".stip/drafts/alpha/tests/alpha_test.py").read_text()
+        lab.plan(alpha=["tamper", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 2))
+        wt = Path(st["worktree"])
+        self.assertEqual((wt / "tests/acceptance/alpha/alpha_test.py").read_text(), original)
+        self.assertFalse((wt / "tests/acceptance/alpha/extra_test.py").exists())
+        log = subprocess.run(["git", "log", "--format=%s"], cwd=wt, capture_output=True, text=True).stdout
+        self.assertIn("revert(alpha): restore the approved contract and acceptance tests", log)
+        second_prompt = (lab.root / ".stip/state/alpha/steps/02-build-2/prompt.md").read_text()
+        self.assertIn("changed the locked contract", second_prompt)
+
+    def test_exhausted_attempts_open_a_not_proven_pr(self):
+        lab = self.lab()
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["wrong"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", False, 2))
+        self.assertIn("NOT PROVEN", (lab.root / st["pr"]).read_text())
+        self.assertIn("PR NOT PROVEN", lab.stip("status").stdout)
+
+    def test_a_parked_spec_resumes_with_the_answer(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["park", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["status"], "parked")
+        self.assertIn("Recommended: 42", st["question"])
+        self.assertIn("question: Return 42 or 43?", lab.stip("status").stdout)
+        lab.stip("answer", "alpha", "42, as recommended")
+        self.assertEqual(lab.state("alpha")["status"], "resume")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"]), ("pr", True))
+        self.assertTrue(lab.calls()[1]["prompt_has_answer"])
+
+    def test_missing_docs_keep_the_spec_red(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["nodocs", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 2)
+        self.assertEqual(st["evidence"][0]["docs_missing"], ["docs/alpha.md"])
+        self.assertIn("These docs were not updated: docs/alpha.md",
+                      (lab.root / ".stip/state/alpha/steps/02-build-2/prompt.md").read_text())
+
+    def test_uncommitted_work_and_a_reply_without_json_still_count(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.spec("beta")
+        lab.plan(alpha=["dirty"], beta=["nojson"])
+        lab.stip("run")
+        self.assertTrue(lab.state("alpha")["proven"])
+        self.assertTrue(lab.state("beta")["proven"])
+        self.assertEqual(lab.state("beta").get("decisions", []), [])
+
+    def test_a_review_fix_that_breaks_the_tests_is_undone(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["right", "fixbreak"], **{"review:alpha": "changes"})
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"]), ("pr", True))
+        self.assertFalse(st["review"]["fixed"])
+        self.assertIn("undid it", st["review"]["note"])
+        self.assertIn("return 42", (Path(st["worktree"]) / "src/alpha.py").read_text())
+        self.assertIn("magic number", (lab.root / st["pr"]).read_text())
+
+    def test_a_good_review_fix_is_kept(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["right", "right"], **{"review:alpha": "changes"})
+        lab.stip("run")
+        self.assertTrue(lab.state("alpha")["review"]["fixed"])
+
+    def test_disjoint_specs_run_in_parallel_and_overlapping_ones_wait(self):
+        lab = self.lab()
+        lab.spec("alpha", files=["src/alpha.py"])
+        lab.spec("beta", files=["src/beta.py"])
+        lab.spec("gamma", files=["src/alpha.py", "src/gamma.py"])
+        lab.plan(delay=1.5)
+        dry = lab.stip("run", "--dry-run").stdout
+        self.assertIn("Ready now: alpha, beta", dry)
+        self.assertIn("gamma: shares files with alpha", dry)
+        lab.stip("run")
+        builds = {c["sid"]: c for c in lab.calls() if c["role"] == "builder"}
+        self.assertLess(builds["beta"]["start"], builds["alpha"]["end"])
+        self.assertLess(builds["alpha"]["start"], builds["beta"]["end"])
+        self.assertEqual(lab.state("gamma")["status"], "approved")
+        self.assertIn("shares files with alpha", lab.stip("status").stdout)
+
+    def test_a_spec_listing_no_files_runs_alone(self):
+        lab = self.lab()
+        lab.spec("alpha", files=["src/alpha.py"])
+        lab.spec("beta", files=[])
+        self.assertIn("Ready now: alpha\n", lab.stip("run", "--dry-run").stdout)
+
+    def test_a_dependent_spec_stacks_and_merges_in_order(self):
+        lab = self.lab()
+        lab.spec("alpha", files=["src/alpha.py"])
+        lab.spec("beta", files=["src/beta.py"], depends_on=["alpha"])
+        self.assertIn("beta: waits for alpha (approved)", lab.stip("run", "--dry-run").stdout)
+        lab.stip("run")
+        self.assertEqual(lab.state("beta")["base"], "bot/alpha")
+        self.assertTrue(lab.state("beta")["proven"])
+        refused = lab.stip("accept", "beta", check=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("Merge alpha first", refused.stderr)
+        lab.stip("accept", "alpha")
+        lab.stip("accept", "beta")
+        log = lab.git("log", "--format=%s", "dev")
+        self.assertIn("merge(alpha)", log)
+        self.assertIn("merge(beta)", log)
+        self.assertEqual(lab.state("beta")["base"], "dev")
+
+    def test_a_step_timeout_stops_the_agent_and_its_children(self):
+        lab = self.lab(step_timeout_s=3)
+        lab.spec("alpha")
+        lab.plan(alpha=["hang", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["attempts"], st["proven"]), (2, True))
+        child = int(lab.plan_path.with_name("alpha.child").read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
+        meta = json.loads((lab.root / ".stip/state/alpha/steps/01-build-1/meta.json").read_text())
+        self.assertTrue(meta["timed_out"])
+
+    def test_an_agent_started_by_stip_cannot_run_human_commands(self):
+        lab = self.lab()
+        lab.spec("alpha", approve=False)
+        p = lab.stip("approve", "alpha", check=False, env={**lab.env, "STIP_AGENT": "builder"})
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("human's command", p.stderr)
+
+    def test_approval_refuses_template_open_questions_and_tests_that_already_pass(self):
+        lab = self.lab()
+        lab.stip("new", "raw", "--title", "raw")
+        self.assertIn("still holds the template", lab.stip("approve", "raw", check=False).stderr)
+        lab.spec("asked", approve=False)
+        path = lab.root / ".stip/drafts/asked/spec.json"
+        data = json.loads(path.read_text())
+        path.write_text(json.dumps({**data, "questions": ["42 or 43?"]}))
+        self.assertIn("open questions", lab.stip("approve", "asked", check=False).stderr)
+        lab.spec("done", approve=False)
+        (lab.root / ".stip/drafts/done/tests/done_test.py").write_text("print('already green')\n")
+        self.assertIn("already pass", lab.stip("approve", "done", check=False).stderr)
+
+    def test_a_draft_changed_after_approval_needs_a_new_approval(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        with (lab.root / ".stip/drafts/alpha/contract.md").open("a") as f:
+            f.write("\n- AC-2: sneaked in.\n")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["status"], "changed")
+        self.assertIn("approve it again", lab.stip("status").stdout)
+
+
+class HelpersTest(unittest.TestCase):
+    def test_overlaps(self):
+        cases = [(["src/**"], ["src/cli.js"], True), (["src/*.js"], ["src/a/b.js"], True),
+                 (["bin/short.js", "src/cli/"], ["src/app.js", "README.md"], False), (["*.md"], ["src/x.js"], True),
+                 (["./src/a.js"], ["src/a.js"], True), (["src/cli/"], ["src/client.js"], False), ([], ["a"], True)]
+        for a, b, expected in cases:
+            self.assertEqual(stip.overlaps(a, b), expected, (a, b))
+
+    def test_last_json_finds_the_closing_object(self):
+        text = 'Done.\n```json\n{"status": "done", "decisions": [{"decision": "x", "why": "y"}]}\n```'
+        self.assertEqual(stip.last_json(text, "status")["decisions"][0]["why"], "y")
+        self.assertIsNone(stip.last_json("no json {here", "status"))
+        self.assertEqual(stip.last_json('{"verdict": "ok"} then {"other": 1}', "verdict"), {"verdict": "ok"})
+
+
+if __name__ == "__main__":
+    unittest.main()
