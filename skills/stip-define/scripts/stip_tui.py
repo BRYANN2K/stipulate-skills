@@ -127,13 +127,19 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
     elif status == "error":
         detail = st.get("error", "")
     elif status == "changed":
-        detail = "draft changed since approval: approve it again"
+        detail = engine.changed_detail(st, s.base)
     elif status == "building" and live_now:
         detail = live.get("activity", "")
     elif status == "merged":
         detail = pr_label
     else:
         detail = reason
+    try:  # a citation that changed on the base after the spec started
+        warning = engine.input_warning(s, st).strip()
+    except Exception:  # noqa: BLE001 - the monitor must keep showing what it can
+        warning = ""
+    if warning:
+        detail = f"{detail}  {warning}" if detail else warning
     return {
         "id": sid, "title": st.get("title", sid), "status": status, "glyph": glyph, "label": label,
         "colour": colour, "order": order, "stage": stage, "group": st.get("group") or sid,
@@ -148,7 +154,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "findings": engine.finding_counts((st.get("review") or {}).get("findings") or []),
         "live": live if live_now else {}, "live_age": (now - (parse_time(live.get("at")) or now)) if live_now else None,
         "worktree": st.get("worktree"), "base": st.get("base"), "base_commit": st.get("base_commit"),
-        "approved_at": st.get("approved_at", ""),
+        "approved_at": st.get("approved_at", ""), "warning": warning,
     }
 
 
@@ -238,13 +244,16 @@ def detail_lines(v: dict, width: int) -> list[str]:
         out.append(f"Question: {v['question']}  → stip.py answer {v['id']} \"...\"")
     if v["error"] and v["status"] == "error":
         out.append(f"Error: {v['error']}")
+    if v.get("warning"):
+        out.append(f"Inputs: {v['warning'].lstrip('⚠ ')}: this spec started from the old text")
     if v["decisions"]:
         d = v["decisions"][-1]
         why = f" ({d['why']})" if d.get("why") else ""
         out.append(f"Decisions: {len(v['decisions'])} · last: {d.get('decision', '')}{why}")
     rv = v["review"]
     if rv:
-        fix = " · fixed in one round" if rv.get("fixed") else (" · fix undone, it broke the checks" if rv.get("note") else "")
+        undone = rv.get("undone") or ("it broke the checks" if rv.get("note") else "")
+        fix = " · fixed in one round" if rv.get("fixed") else (f" · fix undone, {undone}" if undone else "")
         out.append(f"Review: {rv.get('verdict', '')} · {v['findings']}{fix}")
     if v["pr"]:
         size = f" · {v['diff_lines']} lines" if v["diff_lines"] else ""

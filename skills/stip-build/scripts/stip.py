@@ -44,8 +44,12 @@ TEST_SUFFIXES = (".test.js", ".test.mjs", ".test.ts", "_test.py", "_test.go", ".
 CLAUDE = ["claude", "-p", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose",
           "--setting-sources", "project,local", "--strict-mcp-config"]
 
+# The tech lead's files: only the tech lead changes them, the agents read them.
+DEFAULT_INPUTS = ["PRODUCT.md", "DESIGN.md", "ARCHITECTURE.md", "AGENTS.md", "CLAUDE.md", "design/"]
+
 DEFAULT_CONFIG = {
     "base": "dev",
+    "project_inputs": DEFAULT_INPUTS,
     "acceptance": "node --test {tests}",
     "check": "",
     "max_parallel": 3,
@@ -290,6 +294,87 @@ def outside_instructions(root: Path) -> list[str]:
     return sorted({str(f) for f in found if f.is_file()})
 
 
+# ---------- project inputs -----------------------------------------------------
+# A spec cites the project inputs it relies on in spec.json "inputs": "FILE" for
+# a whole file, "FILE#anchor" for one section. The engine reads cited texts from
+# the base branch, records their hashes at approval, passes them to the agents,
+# and holds a spec whose cited text changed since.
+
+HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_BLOBS: dict[tuple[str, str], str | None] = {}  # (commit, path) -> text: a commit never changes
+
+
+def anchor(title: str) -> str:
+    """GitHub's anchor for a heading: lowercase, punctuation dropped, spaces turned into hyphens."""
+    return re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
+
+
+def split_frontmatter(text: str) -> tuple[str, str]:
+    """(frontmatter, body): the YAML frontmatter, fences included, when the file opens with one."""
+    lines = text.splitlines(keepends=True)
+    if lines and lines[0].rstrip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].rstrip() in ("---", "..."):
+                return "".join(lines[:i + 1]), "".join(lines[i + 1:])
+    return "", text
+
+
+def sections(body: str) -> list[tuple[str, str]]:
+    """(anchor, text) for each heading outside code fences. A section runs to the
+    next heading of the same or a higher level."""
+    lines = body.splitlines(keepends=True)
+    heads, fence = [], ""
+    for i, line in enumerate(lines):
+        m = FENCE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
+                    and not line.strip().strip(fence[0]):
+                fence = ""
+            continue
+        if m:
+            fence = m.group(1)
+            continue
+        h = HEADING.match(line.rstrip("\r\n"))
+        if h:
+            heads.append((len(h.group(1)), anchor(h.group(2)), i))
+    out = []
+    for k, (level, a, start) in enumerate(heads):
+        end = next((i for lv, _, i in heads[k + 1:] if lv <= level), len(lines))
+        out.append((a, "".join(lines[start:end])))
+    return out
+
+
+def blob(root: Path, commit: str, path: str) -> str | None:
+    """A file's text at a commit, or None when it is not a file there."""
+    key = (commit, path)
+    if key not in _BLOBS:
+        r = subprocess.run(["git", "cat-file", "blob", f"{commit}:{path}"], cwd=root, capture_output=True)
+        _BLOBS[key] = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+    return _BLOBS[key]
+
+
+def cited_text(text: str, frag: str) -> tuple[str | None, str]:
+    """(text, problem): the whole file, or the cited section plus the file's frontmatter."""
+    if not frag:
+        return text, ""
+    front, body = split_frontmatter(text)
+    hits = [sec for a, sec in sections(body) if a == frag]
+    if not hits:
+        return None, "no heading has this anchor"
+    if len(hits) > 1:
+        return None, f"{len(hits)} headings share this anchor"
+    return front + hits[0], ""
+
+
+def text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def changed_note(stale: list[str], base: str) -> str:
+    return f"{', '.join(stale)} changed on {base} since approval: read it, then approve the spec again"
+
+
 # ---------- project ----------------------------------------------------------
 
 class Stip:
@@ -368,6 +453,51 @@ class Stip:
             return json.loads(p.read_text())
         except (OSError, ValueError) as e:
             raise StipError(f"Cannot read {p}: {e}") from e
+
+    # Project inputs -----------------------------------------------------------
+    def project_inputs(self) -> list[str]:
+        return [str(p) for p in self.cfg.get("project_inputs", DEFAULT_INPUTS) if str(p).strip()]
+
+    @staticmethod
+    def citations(spec: dict) -> list[str]:
+        return [str(c).strip() for c in spec.get("inputs") or [] if str(c).strip()]
+
+    def read_citations(self, citations: list[str], commit: str) -> tuple[dict[str, str], dict[str, str]]:
+        """({citation: text}, {citation: problem}), read at `commit`."""
+        texts, problems = {}, {}
+        for c in citations:
+            path, _, frag = c.partition("#")
+            raw = blob(self.root, commit, path)
+            if raw is None:
+                problems[c] = f"{path} is not on {self.base}"
+                continue
+            text, why = cited_text(raw, frag)
+            if text is None:
+                problems[c] = why
+            else:
+                texts[c] = text
+        return texts, problems
+
+    def stale_inputs(self, st: dict) -> list[str]:
+        """The citations whose text on the base branch no longer matches the approval."""
+        recorded = st.get("inputs") or {}
+        if not recorded:
+            return []
+        try:
+            commit = git(self.root, "rev-parse", "--verify", "-q", self.base)
+        except StipError:
+            return []
+        texts, _ = self.read_citations(list(recorded), commit)
+        return [c for c, h in recorded.items() if c not in texts or text_hash(texts[c]) != h]
+
+    def cited_block(self, spec: dict, commit: str) -> str:
+        """The cited texts for an agent's prompt, read at the commit the spec started from."""
+        texts, _ = self.read_citations(self.citations(spec), commit)
+        if not texts:
+            return ""
+        parts = [f"===== {c} =====\n{t.rstrip()}\n" for c, t in texts.items()]
+        return ("The project inputs this spec relies on (written by the tech lead; follow them):\n\n"
+                + "\n".join(parts) + "===== end of the project inputs =====\n")
 
     def acceptance_cmd(self, spec: dict, tests_dir: Path, cwd: Path) -> str:
         """`{tests}` expands to the test files (runners such as `node --test`
@@ -509,6 +639,26 @@ def cmd_approve(s: Stip, a) -> None:
     st = s.load(a.id, must=False)
     if st.get("status") in {"building", "pr", "merged"}:
         problems.append(f"{a.id} is already {st['status']}")
+    inputs = s.project_inputs()
+    owned = [e for e in list(spec.get("files") or []) + list(spec.get("docs") or [])
+             if inputs and overlaps([e], inputs)]
+    if owned:
+        problems.append("only the tech lead changes the project inputs (" + ", ".join(inputs) + "): remove "
+                        + ", ".join(owned) + " from files and docs")
+    cites, recorded = s.citations(spec), {}
+    if cites:
+        commit = git(s.root, "rev-parse", "--verify", "-q", s.base, check=False)
+        texts, bad = s.read_citations(cites, commit) if commit else ({}, {c: f"no {s.base} branch" for c in cites})
+        for c, why in bad.items():
+            local = s.root / c.partition("#")[0]
+            hint = f": commit it to {s.base} first" if why.endswith(f"is not on {s.base}") and local.is_file() else ""
+            problems.append(f"citation {c}: {why}{hint}")
+        for path in dict.fromkeys(c.partition("#")[0] for c in cites):
+            on_base, local = blob(s.root, commit, path) if commit else None, s.root / path
+            if on_base is not None and local.is_file() and local.read_text(errors="replace") != on_base:
+                problems.append(f"{path} has changes that are not on {s.base}: commit it to {s.base} first, "
+                                "since the builders read it from there")
+        recorded = {c: text_hash(t) for c, t in texts.items()}
     if not problems:
         r, cmd = run_draft_tests(s, a.id)
         if r.code == 0:
@@ -522,10 +672,14 @@ def cmd_approve(s: Stip, a) -> None:
                "files": sorted(set(spec.get("files", [])) | set(spec.get("docs", []))) if spec.get("files") else [],
                "max_attempts": int(spec.get("max_attempts", s.cfg["max_attempts"])),
                "max_cost_usd": float(spec.get("max_cost_usd", s.cfg["max_cost_usd"])),
-               "criteria": contract_criteria(contract), "group": spec.get("group") or a.id})
+               "criteria": contract_criteria(contract), "group": spec.get("group") or a.id,
+               "inputs": recorded})
+    st.pop("changed_inputs", None)
     s.save(a.id, st, "approved")
     alone = "" if spec.get("files") else " It lists no files, so it will be built alone."
     print(f"Contract {a.id} approved. The next run builds it.{alone}")
+    if recorded:
+        print(f"Citations recorded, read on {s.base}:\n" + "\n".join(f"- {c}" for c in recorded))
 
 
 def cmd_answer(s: Stip, a) -> None:
@@ -569,7 +723,11 @@ def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[
     for st in resumed + approved:
         sid, deps = st["id"], st.get("depends_on", [])
         if st["status"] == "approved":
-            pending = [d for d in deps if not dep_ready(states.get(d, {}))]
+            stale = s.stale_inputs(st)
+            if stale:
+                waiting[sid] = changed_note(stale, s.base)
+                continue
+            pending =[d for d in deps if not dep_ready(states.get(d, {}))]
             if pending:
                 stuck = [d for d in pending if states.get(d, {}).get("status") in BAD_DEP
                          or (states.get(d, {}).get("status") == "pr" and not states[d].get("proven"))]
@@ -608,8 +766,9 @@ Acceptance command: {acceptance}
 Repository checks: {check}
 Files this spec owns: {files}
 Docs to update: {docs}
+Project inputs, locked (only the tech lead changes them; the engine undoes any change): {locked}
 
-{situation}
+{cited}{situation}
 
 What to do:
 1. Read the contract and the acceptance tests.
@@ -633,7 +792,7 @@ Worktree: {wt}
 Contract:
 {contract}
 
-Diff against {base} ({lines} changed lines outside the contract and its tests):
+{cited}Diff against {base} ({lines} changed lines outside the contract and its tests):
 ```diff
 {diff}
 ```
@@ -702,6 +861,30 @@ def restore_contract(s: Stip, sid: str, st: dict) -> bool:
     return True
 
 
+def restore_inputs(s: Stip, sid: str, st: dict) -> bool:
+    """Put the project inputs back as they were when the spec started, if an
+    agent changed, added or deleted any. Returns True when something was restored."""
+    wt, start = Path(st["worktree"]), st["spec_commit"]
+    paths = [p.rstrip("/") for p in s.project_inputs() if p.strip("/")]
+    if not paths:
+        return False
+    touched = sorted({rel for rel in git(wt, "diff", "--name-only", start, "--", *paths).splitlines()
+                      + git(wt, "ls-files", "--others", "--exclude-standard", "--", *paths).splitlines() if rel})
+    if not touched:
+        return False
+    for rel in touched:
+        if run(["git", "cat-file", "-e", f"{start}:{rel}"], wt).code == 0:
+            git(wt, "checkout", start, "--", rel)
+        else:
+            (wt / rel).unlink(missing_ok=True)
+    staged = [rel for rel in touched if (wt / rel).exists() or git(wt, "ls-files", "--", rel)]
+    if staged:
+        git(wt, "add", "-A", "--", *staged)
+        if git(wt, "status", "--porcelain", "--", *staged):
+            git(wt, "commit", "-q", "-m", f"revert({sid}): restore the project inputs")
+    return True
+
+
 def commit_leftovers(wt: Path, sid: str, label: str) -> None:
     if git(wt, "status", "--porcelain"):
         git(wt, "add", "-A")
@@ -767,7 +950,12 @@ def builder_prompt(s: Stip, sid: str, st: dict, situation: str) -> str:
         sid=sid, title=st.get("title", sid), wt=wt, branch=st["branch"],
         acceptance=s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt),
         check=s.cfg.get("check") or "(none)", files=", ".join(spec.get("files", [])) or "(not listed)",
-        docs=", ".join(spec.get("docs", [])) or "(none)", situation=situation)
+        docs=", ".join(spec.get("docs", [])) or "(none)", locked=", ".join(s.project_inputs()) or "(none)",
+        cited=with_gap(s.cited_block(spec, st["base_commit"])), situation=situation)
+
+
+def with_gap(block: str) -> str:
+    return block + "\n" if block else ""
 
 
 def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
@@ -803,6 +991,7 @@ def build_spec(s: Stip, sid: str) -> None:
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"build-{n}")
         verdict = record_agent(s, sid, st, res, f"attempt {n}")
         tampered = restore_contract(s, sid, st)
+        tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, f"attempt {n}")
         if verdict.get("status") == "park" and not tampered:
             st["status"] = "parked"
@@ -816,8 +1005,8 @@ def build_spec(s: Stip, sid: str) -> None:
         if tampered:
             ok = False
             situation = (f"This is attempt {n + 1} of {st['max_attempts']}. Your last attempt changed the locked "
-                         "contract or acceptance tests, so the engine restored them. Fix the code instead, "
-                         "or park with your question if a test looks wrong.")
+                         "contract, acceptance tests or project inputs, so the engine restored them. Fix the "
+                         "code instead, or park with your question if a test or a project input looks wrong.")
             continue
         if ok:
             break
@@ -853,14 +1042,15 @@ def finding_counts(findings: list) -> str:
 
 def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
     """A fresh reviewer reads the engine-computed diff. When the build is
-    green, its findings get one fix round; a round that breaks the tests is
-    undone."""
+    green, its findings get one fix round; a round that breaks the tests or
+    changes a locked file is undone."""
     wt = Path(st["worktree"])
     lines = diff_lines(wt, st, sid)
     st["diff_lines"] = lines
     diff = git(wt, "diff", st["base_commit"], "HEAD")
     contract = (wt / ".stip" / "specs" / sid / "contract.md").read_text()
     prompt = REVIEWER_PROMPT.format(sid=sid, title=st.get("title", sid), wt=wt, contract=contract,
+                                    cited=with_gap(s.cited_block(s.spec_json(sid, wt), st["base_commit"])),
                                     base=st["base"], lines=lines, diff=tail(diff, DIFF_LIMIT))
     say(f"{sid}: fresh review ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "review")
@@ -883,6 +1073,7 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, "fix")
         record_agent(s, sid, st, res, "review fix")
         tampered = restore_contract(s, sid, st)
+        tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, "the review fix")
         ok, _ = evaluate(s, sid, st)
         if ok and not tampered:
@@ -890,9 +1081,11 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
         else:
             git(wt, "reset", "-q", "--hard", before)
             review["fixed"] = False
-            review["note"] = "the fix round broke the checks, so the engine undid it"
+            broke = "changed locked files" if tampered else "broke the checks"
+            review["undone"] = f"it {broke}"
+            review["note"] = f"the fix round {broke}, so the engine undid it"
         st["diff_lines"] = diff_lines(wt, st, sid)
-        s.save(sid, st, "review fix kept" if review["fixed"] else "review fix undone: it broke the checks")
+        s.save(sid, st, "review fix kept" if review["fixed"] else f"review fix undone: {review['undone']}")
 
 
 def cell(text: str) -> str:
@@ -1003,6 +1196,18 @@ def take_lock(s: Stip) -> Path:
     return lock
 
 
+def hold_changed_inputs(s: Stip, only: list[str] | None = None) -> None:
+    """An approved spec whose cited text changed on the base waits for the tech lead."""
+    for st in s.all_states():
+        if st.get("status") != "approved" or (only and st["id"] not in only):
+            continue
+        stale = s.stale_inputs(st)
+        if stale:
+            st["status"], st["changed_inputs"] = "changed", stale
+            s.save(st["id"], st, "cited text changed since approval: " + ", ".join(stale))
+            say(f"{st['id']}: {changed_note(stale, s.base)}")
+
+
 def cmd_run(s: Stip, a) -> None:
     if a.dry_run:
         ready, waiting = schedule(s)
@@ -1030,6 +1235,7 @@ def cmd_run(s: Stip, a) -> None:
         threading.Thread(target=heartbeat, daemon=True).start()
         with ThreadPoolExecutor(max_workers=s.max_parallel) as pool:
             while True:
+                hold_changed_inputs(s, a.only)
                 ready, _ = schedule(s, set(running))
                 for sid in ready:
                     if a.only and sid not in a.only:
@@ -1133,6 +1339,20 @@ def cmd_tui(s: Stip, a) -> None:
     stip_tui.main(s, sys.modules[__name__], once=a.once)
 
 
+def changed_detail(st: dict, base: str) -> str:
+    if st.get("changed_inputs"):
+        return changed_note(st["changed_inputs"], base)
+    return "draft changed since approval: approve it again"
+
+
+def input_warning(s: Stip, st: dict) -> str:
+    """For a started spec: the citations that changed on the base since approval."""
+    if not st.get("started_at") or st.get("status") in {"merged", "rejected", "changed"}:
+        return ""
+    stale = s.stale_inputs(st)
+    return f"  ⚠ {', '.join(stale)} changed on {s.base} since approval" if stale else ""
+
+
 def cmd_status(s: Stip, a) -> None:
     states = s.all_states()
     if not states:
@@ -1148,9 +1368,10 @@ def cmd_status(s: Stip, a) -> None:
             "parked": f"question: {st.get('question', '')}",
             "rejected": f"sent back: {st.get('rejection', '')}",
             "error": f"error: {st.get('error', '')}",
-            "changed": "draft changed since approval: approve it again",
+            "changed": changed_detail(st, s.base),
             "resume": "answered: the next run resumes it",
         }.get(status, waiting.get(sid, ""))
+        detail += input_warning(s, st)
         print(f"{sid:<24} {status:<9} {st.get('attempts', 0)}/{st.get('max_attempts', '-'):<4} "
               f"${st.get('cost_usd', 0):>6.2f}  {detail}")
     total = sum(st.get("cost_usd", 0) for st in states)

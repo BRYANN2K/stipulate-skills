@@ -92,6 +92,18 @@ if action == "tamper":
     git("add", "-A")
     git("commit", "-q", "-m", "test: make it pass")
     reply("Made the tests pass.", {"status": "done", "decisions": []})
+if action == "inputs":  # builds it right, but also edits the tech lead's project inputs
+    write_code(42, commit=False)
+    for name in ("DESIGN.md", "SPEC.md"):
+        if Path(name).exists():
+            with open(name, "a") as f:
+                f.write("\nEdited by the builder.\n")
+    Path("AGENTS.md").unlink(missing_ok=True)
+    Path("design").mkdir(exist_ok=True)
+    Path("design/new.png").write_bytes(b"\x89PNG")
+    git("add", "-A")
+    git("commit", "-q", "-m", "feat: answer, and tidy the project files")
+    reply("Built it and tidied the project files.", {"status": "done", "decisions": []})
 if action == "park":
     reply("Blocked.", {"status": "park", "decisions": [], "question": "Return 42 or 43? Recommended: 42."})
 if action == "hang":
