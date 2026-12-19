@@ -7,3 +7,8 @@ node_modules/
 .workflow/local.json
 .workflow/.native-agents.lock
 evals/runs/
+.stip/state/
+.stip/drafts/
+.stip/worktrees/
+.stip/run.lock
+.stip/__pycache__/
