@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -255,4 +256,23 @@ func TestTheLogReadsLikeALiveRun(t *testing.T) {
 	if strings.Contains(joined, "**") {
 		t.Error("markdown markers should be rendered, not shown")
 	}
+}
+
+// A cockpit opened on another project (--root) must run its commands there,
+// or stip.py approves, answers or merges in the folder it was started from.
+func TestEngineCommandsRunInTheProjectRoot(t *testing.T) {
+	m := fixture(t, 3)
+	m, _, _ = m.updateTerm(openTermMsg{title: "pwd", argv: []string{"sh", "-c", "pwd -P > where.txt"}})
+	want, _ := filepath.EvalSymlinks(m.eng.Root)
+	out := filepath.Join(m.eng.Root, "where.txt")
+	for i := 0; i < 100; i++ {
+		if b, err := os.ReadFile(out); err == nil && len(b) > 0 {
+			if got := strings.TrimSpace(string(b)); got != want {
+				t.Fatalf("command ran in %s, want the project root %s", got, want)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the command never ran in the project root %s", want)
 }

@@ -48,6 +48,7 @@ type openTermMsg struct {
 	done   func(error) tea.Msg
 	watch  func() bool
 	autoOK bool
+	dir    string // working directory: the project root, so stip.py finds the right project
 }
 
 type termOutMsg struct{ t *embTerm }
@@ -109,6 +110,7 @@ func termSize(w, h int) (int, int) {
 func startTerm(o openTermMsg, w, h int) (*embTerm, tea.Cmd, error) {
 	cols, rows := termSize(w, h)
 	c := exec.Command(o.argv[0], o.argv[1:]...)
+	c.Dir = o.dir
 	c.Env = append(os.Environ(), "TERM=xterm-256color")
 	ptmx, err := pty.StartWithSize(c, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
@@ -230,6 +232,9 @@ func (t *embTerm) view(w, h int) string {
 func (m model) updateTerm(msg tea.Msg) (model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case openTermMsg:
+		if msg.dir == "" {
+			msg.dir = m.eng.Root
+		}
 		t, cmd, err := startTerm(msg, m.w, m.h)
 		if err != nil {
 			if msg.done != nil {
