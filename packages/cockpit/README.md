@@ -60,7 +60,7 @@ git tag cockpit-v1.2.3
 git push origin cockpit-v1.2.3
 ```
 
-The push starts `.github/workflows/cockpit-release.yml`, which builds with `scripts/build-release.sh`, signs `checksums.txt` and creates the GitHub release. To try the build locally: `bash packages/cockpit/scripts/build-release.sh 1.2.3 dist`.
+The push starts `.github/workflows/cockpit-release.yml`, which builds with `scripts/build-release.sh`, signs `checksums.txt` and creates the GitHub release. It runs `go vet` and `go test` first, and a failure stops the release. A version with a pre-release part (`cockpit-v1.2.3-rc.1`) is published as a pre-release, so it never becomes the latest release. To try the build locally: `bash packages/cockpit/scripts/build-release.sh 1.2.3 dist`.
 
 ## How it works
 

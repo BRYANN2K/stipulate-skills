@@ -20,6 +20,11 @@ jobs:
           go-version-file: packages/cockpit/go.mod
           cache: false
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - name: Test the cockpit
+        working-directory: packages/cockpit
+        run: |
+          go vet ./...
+          go test ./...
       - name: Build the archives
         run: |
           version="${GITHUB_REF_NAME#cockpit-v}"
@@ -31,7 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "stip-cockpit ${GITHUB_REF_NAME#cockpit-v}" \
+          version="${GITHUB_REF_NAME#cockpit-v}"
+          # A semver pre-release (1.2.3-rc.1) must not become the repository's latest release.
+          flags=()
+          case "$version" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
+            --title "stip-cockpit $version" \
             --notes "Verify before use: see packages/cockpit/README.md, section Install a signed binary." \
             dist/*.tar.gz dist/checksums.txt dist/checksums.txt.sigstore.json
