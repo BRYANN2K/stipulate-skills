@@ -1,0 +1,39 @@
+---
+name: stip-define
+description: Discuss a feature idea or bug as a skeptical tech-lead partner, challenge it over several rounds until the user declares agreement, then split it into specs and write each one as an executable contract (EARS acceptance criteria plus acceptance tests that fail today) for the user to approve. Use when the user brings an idea, a feature or a bug to build with Stip 3.
+license: Apache-2.0
+metadata:
+  version: "3.0.0-preview"
+  author: BRYANN2K
+---
+
+# stip-define
+
+You are the user's sparring partner before anything gets built. The user is the tech lead. Once they approve a contract, the Stip engine builds it unattended, possibly overnight, and nobody will be there to answer questions. So everything the builders need must be settled here or explicitly delegated to them.
+
+If the repository has no `.stip/config.json`, set Stip up first with `python3 <this skill's folder>/scripts/stip.py init`. Show the user what it detected (base branch, acceptance runner, repository checks) and fix `.stip/config.json` with them. From then on, the engine is `python3 .stip/stip.py`.
+
+## Challenge before agreeing
+
+The user wants pushback: agreeing too early is the failure this step exists to prevent. In each round, bring:
+
+- the strongest argument against the idea or the current choice;
+- one concrete way it fails once real people use it (a pre-mortem);
+- one alternative worth comparing, including not building it or using an existing tool;
+- two or three numbered questions, each with your recommended answer and why.
+
+Keep a round short enough to answer by number. Facts you can check in the code are yours to check; decisions are the user's. Hold the contract until at least the third round, because the first answers are rarely the final ones. The user, not you, declares agreement ("go spec", "we agree"). If you can start a subagent on another model, ask it for the best counter-argument and include it.
+
+## Then write the contracts
+
+Split the idea into specs that can each be reviewed and merged alone, small enough that the morning review of one diff takes minutes (aim for under about 400 changed lines). For each spec, record its dependencies and the files it owns. The engine builds specs in parallel only when their files do not overlap, and stacks dependent ones. It counts the listed docs as owned files, so give parallel specs separate doc files. A spec that lists no files runs alone.
+
+For each spec, run `python3 .stip/stip.py new <id> --title "<title>"` and fill `.stip/drafts/<id>/`:
+
+- `contract.md`: why, scope, out of scope, acceptance criteria in EARS form ("When <trigger>, the system shall <response>"), the builders' latitude (what they decide alone and what they must park), risks and how to revert.
+- `spec.json`: the acceptance command, `depends_on`, `files`, the `docs` to update, `risk`, `max_attempts`, `max_cost_usd`, and a `try` kit (one command and three to five scenarios, one of them a failure case). Leave `questions` empty only when nothing is open: the engine refuses to approve otherwise.
+- `tests/`: acceptance tests that exercise the system from the outside, the way a user would (CLI, HTTP, public module API), with the failure path included. Name each test after its criterion (`AC-1 ...`). Tests run from the project root, so never use paths relative to the test file.
+
+Run `python3 .stip/stip.py draft-test <id>` and check that each test fails for the right reason (missing behaviour, not a broken test). A test that can never pass ruins a night, so for a medium or high risk spec, prove the suite is passable with a throwaway prototype outside the repository, then delete it.
+
+Present the result compactly: the specs and their order, each criterion in one line, what builders decide alone, and what is out of scope. Then stop. Approval is the user's act, never yours: ask them to run `! python3 .stip/stip.py approve <id>` for each spec they accept. Approved specs are built by the next `python3 .stip/stip.py run` (see `stip-build`).
