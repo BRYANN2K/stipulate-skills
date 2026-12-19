@@ -59,12 +59,27 @@ A local engine, offline and without telemetry, enforces the order and a few hard
 
 Stip 3 makes you the tech lead of a small team of agents. You argue an idea into shape and approve an executable contract. The engine then builds it unattended, independent specs in parallel, overnight if you like. In the morning you review draft pull requests that carry their own evidence, try them, and merge.
 
+### Why Stip 3
+
+The seven skills make an agent careful, but you still drive every step. You chain the skills by hand, nothing moves while you are away, and shipping stays slow. Stip 3 splits the work differently:
+
+- **You work upstream; agents do the rest.** Your part is the idea, the product, the design system and art direction, the screens and the MVP, shaped with AI partners rather than alone. Then you approve the specs and their tests, try the result and merge the PRs. Everything in between is the agents' job.
+- **Agreement has to be earned.** Before any spec, the agent pushes back for three or four rounds, with the strongest counter-argument, a pre-mortem and an alternative. Agreeing too early is the failure this step exists to prevent.
+- **One idea, several specs, built in parallel.** The engine loops on the acceptance criteria until they pass, then checks that the docs were written. You never chain a skill by hand.
+- **Proof, not claims.** The engine runs the tests itself. A spec is green only when the engine has seen it pass.
+- **Your files are the source.** `PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md` and `AGENTS.md` tell the agents what to build. Specs cite them, and no agent may change them.
+- **A team of bots can run it.** Every action is a CLI command, and every state is versioned JSON. So a team of agents (a lead, a PM, QA, design, ops, and a fresh dev per task) can run Stip from an orchestrator, through the same commands as you.
+- **It works anywhere.** Python and Git are enough, on any machine or host. Every integration is optional.
+- **You see everything and decide fast.** In every project, the cockpit shows what waits for you, and turns each decision into a single key.
+
+### How it runs
+
 | Step | Who | What happens |
 | --- | --- | --- |
 | [stip-define](skills/stip-define/SKILL.md) | You and the agent | At least three rounds of pushback (the strongest counter-argument, a pre-mortem, an alternative), then specs with EARS criteria and acceptance tests that fail today. |
 | Approve | You | `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. |
 | [stip-build](skills/stip-build/SKILL.md) | The engine | One fresh agent per attempt, in the spec's own worktree. The engine runs the tests itself, counts attempts and cost, has a fresh reviewer read the diff, then opens a draft PR. A question outside the contract parks the spec, and the run moves on. |
-| Watch (optional) | You | `python3 .stip/stip.py tui` shows every spec live in the terminal: project progress, criteria passing, what each agent is doing, cost and events. |
+| Decide (optional) | You | `stip-cockpit` (below) puts what needs you first: a parked question, a PR to review, a draft to approve. `python3 .stip/stip.py tui` is the dependency-free monitor. |
 | Morning review | You | `status`, `try <id>`, then `accept <id>` to merge, `answer <id>` for a parked question, or `reject <id>`. |
 
 - **Green means the engine saw it.** The acceptance tests, the repository checks and the docs check all ran on the PR's commit, not just in an agent's report.
@@ -73,6 +88,26 @@ Stip 3 makes you the tech lead of a small team of agents. You argue an idea into
 - **Same night on every machine.** Night agents ignore your personal settings, hooks, MCP servers and the instruction files above the repository.
 
 The prototype ran twice on a lab project: 3 stacked specs in 16 minutes ($4.43), then 2 parallel specs with draft PRs on GitHub in 8 minutes ($3.75). With the engine driving, the last run built 2 parallel specs in 2 minutes ($1.68). Each PR stayed under 400 lines, and CI passed on both.
+
+### The cockpit
+
+A night of agents produces more than you can read. `stip-cockpit` is the tech lead's view of a project, in the terminal:
+
+- **Home** shows the project's progress and what needs you, most urgent first, beside every spec.
+- **Contract** shows the contract beside its tests, for approval.
+- **PR** shows the evidence for each criterion, the review, the decisions and the try kit, for merging or sending back.
+- **Live** follows an agent's steps and its log.
+
+It is built like the TUI of [sbx-burner](https://github.com/BRYANN2K/sbx-burner), the same author's sandbox lab: the same stack (Go, Bubble Tea, Lip Gloss, an embedded terminal), the same look, and Stip's octopus in braille. The two tools feel like one family.
+
+It adds no logic of its own. The engine stays the only source of truth: the cockpit reads `stip.py status --json`, and every key runs a `stip.py` command that you could type yourself. Two guards slow down reflex approval:
+
+- you approve only after scrolling the contract and its tests to the end;
+- you merge only after trying the PR, or after writing why you skip the try.
+
+```sh
+go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3
+```
 
 Install only the preview skills, then bring an idea:
 
@@ -87,9 +122,12 @@ npx skills add BRYANN2K/stipulate-skills --skill stip-define stip-build --agent 
 The engine needs Python 3.10+ and Git. By default its agents are Claude Code (`claude -p`), and any CLI that reads a prompt on stdin can replace them. The seven skills above are unchanged.
 
 Still to build:
+- trying a PR in a fresh sandbox from the cockpit, with sbx-burner;
+- QA recipes in sbx-burner (scenarios, personas, design conformance, accessibility), run lightly on each PR and in full at promotion;
 - CI and branch rules generated at setup;
-- promotion from `dev` to `staging` and `main`;
-- scheduled runs;
+- promotion from `dev` to `staging` and `main`, which you review at `staging`;
+- builders running in sandboxes, before bots work unattended on your machine;
+- signed cockpit binaries, and scheduled runs;
 - a migration guide from 2.x.
 
 [How Stip 3 works →](docs/stip3.md)

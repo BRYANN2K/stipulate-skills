@@ -2,6 +2,8 @@
 
 The tech lead's view of a Stip 3 project, in the terminal. Optional: Stip works without it.
 
+Why it exists: with Stip 3, agents build while you are away, and a night produces more than you can read. Your job becomes deciding: answer a parked question, approve a contract, merge or send back a PR. The cockpit puts those decisions first and gives each one a single key, without adding logic of its own. The engine stays the only source of truth, so bots and scripts can do through the CLI exactly what you do here.
+
 ```sh
 go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3
 cd your-project && stip-cockpit
