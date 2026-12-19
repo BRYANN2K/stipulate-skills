@@ -64,6 +64,7 @@ Stip 3 makes you the tech lead of a small team of agents. You argue an idea into
 | [stip-define](skills/stip-define/SKILL.md) | You and the agent | At least three rounds of pushback (the strongest counter-argument, a pre-mortem, an alternative), then specs with EARS criteria and acceptance tests that fail today. |
 | Approve | You | `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. |
 | [stip-build](skills/stip-build/SKILL.md) | The engine | One fresh agent per attempt, in the spec's own worktree. The engine runs the tests itself, counts attempts and cost, has a fresh reviewer read the diff, then opens a draft PR. A question outside the contract parks the spec, and the run moves on. |
+| Watch (optional) | You | `python3 .stip/stip.py tui` shows every spec live in the terminal: project progress, criteria passing, what each agent is doing, cost and events. |
 | Morning review | You | `status`, `try <id>`, then `accept <id>` to merge, `answer <id>` for a parked question, or `reject <id>`. |
 
 - **Green means the engine saw it.** The acceptance tests, the repository checks and the docs check all ran on the PR's commit, not just in an agent's report.

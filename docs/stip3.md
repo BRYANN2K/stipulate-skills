@@ -21,10 +21,11 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
    - writes Claude Code deny rules in `.claude/settings.json`.
 
    Commit those files.
-3. **Argue it out**, then say "go spec". The agent writes the drafts under `.stip/drafts/<id>/` and runs their tests, which must fail.
+3. **Argue it out**, then say "go spec". The agent writes the drafts under `.stip/drafts/<id>/` and runs their tests with `python3 .stip/stip.py draft-test <id>`. They must fail.
 4. **Approve** each spec you accept: `python3 .stip/stip.py approve <id>`.
 5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits.
-6. **Review in the morning**:
+6. **Watch it** if you like: `python3 .stip/stip.py tui` (see [The monitor](#the-monitor)).
+7. **Review in the morning**:
    - `python3 .stip/stip.py status`;
    - read the draft PRs;
    - `try <id> --run`;
@@ -32,16 +33,39 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
 
 The base branch should exist before the first run. Specs start from it, and their PRs target it. `init` picks `dev` when it exists, otherwise the current branch.
 
+## The monitor
+
+`python3 .stip/stip.py tui` opens a full-screen live view of the project in the terminal, using Python's own `curses`, with no dependency. `tui --once` prints a single snapshot instead, and so does any terminal without `curses` (Windows outside WSL). It only reads the engine's files, so it can run in any terminal while a run is going, or the next morning.
+
+- **Header**: the run's state from its heartbeat (active, ended, or interrupted when the heartbeat stops), its duration and the total cost.
+- **Project bar**: criteria merged (█), criteria proven and waiting for your review (▓), criteria still to build (░). Specs that share a `group` in `spec.json` (one idea split into several specs) get their own bar.
+- **Specs**: every spec with its status (build, review, PR, parked, waiting, blocked, merged, error) and attempt count. Each row also shows the criteria passing on its latest evidence, its cost and its duration. The last column holds what matters for that spec: the live activity of the agent working on it, the PR, the parked question, or why it waits.
+- **Detail** of the selected spec: its stage (approved → build → review → PR → merged), each criterion passed (✓), failed (✗) or not yet run (·), the agent's current action, the last decision, the review's findings by severity, and the PR.
+- **Events**: the latest state changes across all specs.
+
+| Key | Action |
+|---|---|
+| `↑` `↓` (or `k` `j`) | Select a spec. |
+| `d` | The spec's diff, in your pager. |
+| `l` | The log of the spec's latest step: the agent's messages and tool calls. |
+| `o` | Open the PR in the browser. |
+| `t` | The try kit. |
+| `q` | Quit. |
+
+The engine reads per-criterion results from the runner's output when tests are named after their criterion. It understands TAP (`node --test`), `pytest -v` and `go test -v`. Otherwise, a passing suite proves every criterion and a failing one proves none. The agent's live activity needs a streaming agent: the default Claude command uses `--output-format stream-json`.
+
 ## Your project's files
 
 ```text
 .stip/
   stip.py          # the engine, copied by init (commit it)
+  stip_tui.py      # the monitor, copied by init (commit it)
   config.json      # base branch, runners, budgets, agent commands (commit it)
   specs/<id>/      # the approved contract, committed on the spec's branch
   drafts/<id>/     # contracts being written (ignored by git)
   state/<id>.json  # status, attempts, cost, evidence, decisions (ignored)
-  state/<id>/      # PR.md and one record per step (ignored)
+  state/<id>/      # PR.md, live.json (the agent's current action), one record per step (ignored)
+  state/run.beat   # the running engine's heartbeat (ignored)
   worktrees/<id>/  # one worktree per spec under construction (ignored)
 tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
 ```
@@ -104,8 +128,9 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - stacking and merge order;
   - a step timeout that stops the agent's children;
   - the guard on human commands;
-  - the checks at approval.
+  - the checks at approval;
+  - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
-- One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
+- One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. Not observed in a real run yet: a red attempt followed by a green one, a parked spec, and the monitor following a live Claude agent.
 
 **Not yet built:** generating CI and branch protection at setup, `dev` → `staging` → `main` promotion, risk classes, scheduled runs, and a migration guide from 2.x.

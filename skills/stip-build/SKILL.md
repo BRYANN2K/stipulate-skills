@@ -15,7 +15,7 @@ The engine runs the build, not you. `python3 .stip/stip.py run` takes every appr
 
 1. Run `python3 .stip/stip.py run --dry-run`. It shows what starts now and why each other spec waits. If nothing is ready, say why and stop.
 2. Start `python3 .stip/stip.py run`. It can take hours, so run it in the background or in a terminal the user can watch, and do not wait in the foreground. To run it later, schedule that same command (cron, launchd, a CI job, or a cloud task).
-3. Tell the user what started, where the output goes, and that each step leaves a record under `.stip/state/<id>/steps/` (prompt, command, output, duration, cost).
+3. Tell the user what started and where the output goes. Tell them they can watch the run live in another terminal with `python3 .stip/stip.py tui`: specs, project progress, criteria passing, each agent's current action and the cost. Each step also leaves a record under `.stip/state/<id>/steps/` (prompt, command, output, duration, cost).
 
 Do not build, fix or review the specs yourself during a run. The engine owns the worktrees, and anything you change there gets mixed into its evidence.
 
