@@ -54,6 +54,13 @@ The base branch should exist before the first run. Specs start from it, and thei
 
 The engine reads per-criterion results from the runner's output when tests are named after their criterion. It understands TAP (`node --test`), `pytest -v` and `go test -v`. Otherwise, a passing suite proves every criterion and a failing one proves none. The agent's live activity needs a streaming agent: the default Claude command uses `--output-format stream-json`.
 
+## For tools and bots
+
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py log <id> [--step N]` prints a spec's latest step (or step N), readable: the agent's messages and tool calls.
+
+The cockpit and the team's bots read these two commands, and act through the same commands as you.
+
 ## Your project's files
 
 ```text

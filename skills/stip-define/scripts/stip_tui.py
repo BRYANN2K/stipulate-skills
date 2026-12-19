@@ -155,7 +155,78 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "live": live if live_now else {}, "live_age": (now - (parse_time(live.get("at")) or now)) if live_now else None,
         "worktree": st.get("worktree"), "base": st.get("base"), "base_commit": st.get("base_commit"),
         "approved_at": st.get("approved_at", ""), "warning": warning,
+        "branch": st.get("branch"), "unproven_reason": st.get("unproven_reason", ""),
+        "inputs": sorted(st.get("inputs") or {}), "changed_inputs": st.get("changed_inputs") or [],
+        "contract_path": str(contract_dir(s, sid, st) / "contract.md"), "tests_path": str(tests_dir(s, sid, st)),
+        "acceptance_tail": ((last.get("acceptance") or {}).get("tail") or "") if last else "",
+        "try": spec_try(s, sid, st), "history": (st.get("history") or [])[-20:],
     }
+
+
+def contract_dir(s, sid: str, st: dict) -> Path:
+    """Where the contract the spec is held to lives: its worktree once started, else the draft."""
+    wt = Path(st["worktree"]) if st.get("worktree") else None
+    if wt and (wt / ".stip" / "specs" / sid).exists():
+        return wt / ".stip" / "specs" / sid
+    return s.draft(sid)
+
+
+def tests_dir(s, sid: str, st: dict) -> Path:
+    wt = Path(st["worktree"]) if st.get("worktree") else None
+    if wt and (wt / "tests" / "acceptance" / sid).exists():
+        return wt / "tests" / "acceptance" / sid
+    return s.draft(sid) / "tests"
+
+
+def spec_try(s, sid: str, st: dict) -> dict:
+    t = read_json(contract_dir(s, sid, st) / "spec.json").get("try") or {}
+    return {"command": t.get("command", ""), "scenarios": list(t.get("scenarios") or [])}
+
+
+def drafts(s, engine, states: dict) -> list[dict]:
+    """Drafts written by stip-define and not approved yet: the specs that wait for the tech lead."""
+    out = []
+    root = s.dir / "drafts"
+    for d in sorted(root.iterdir()) if root.exists() else []:
+        if not (d / "spec.json").exists() or states.get(d.name, {}).get("status") not in (None, "rejected"):
+            continue
+        spec = read_json(d / "spec.json")
+        contract = (d / "contract.md").read_text() if (d / "contract.md").exists() else ""
+        out.append({"id": d.name, "title": spec.get("title", d.name), "questions": list(spec.get("questions") or []),
+                    "criteria": engine.contract_criteria(contract), "inputs": list(spec.get("inputs") or []),
+                    "contract_path": str(d / "contract.md"), "tests_path": str(d / "tests"),
+                    "rejected": states.get(d.name, {}).get("rejection", "")})
+    return out
+
+
+# What needs the tech lead, most urgent first: a parked builder waits for an
+# answer, a proven PR waits for a review, then the rest.
+NEEDS = ("question", "review", "unproven", "changed", "approve", "error", "warning")
+
+
+def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
+    items = []
+    for v in specs:
+        sid, status = v["id"], v["status"]
+        if status == "parked":
+            items.append({"kind": "question", "id": sid, "text": v["question"] or "",
+                          "commands": [f'answer {sid} "<your answer>"', f'reject {sid} "<why>"']})
+        elif status == "pr":
+            kind = "review" if v["proven"] else "unproven"
+            text = (f"{v['pr_label'] or 'PR'} · {v['passing']}/{v['total']} AC · review {v['review'].get('verdict', '-')}"
+                    if v["proven"] else f"{v['pr_label'] or 'PR'} NOT PROVEN: {v['unproven_reason']}")
+            items.append({"kind": kind, "id": sid, "text": text, "commands": [f"accept {sid}", f'reject {sid} "<why>"']})
+        elif status == "changed":
+            items.append({"kind": "changed", "id": sid, "text": v["detail"], "commands": [f"approve {sid}"]})
+        elif status == "error":
+            items.append({"kind": "error", "id": sid, "text": v["error"] or "", "commands": [f'reject {sid} "<why>"']})
+        if v.get("warning") and status not in {"changed", "merged", "rejected"}:
+            items.append({"kind": "warning", "id": sid, "text": v["warning"].lstrip("⚠ "), "commands": []})
+    for d in pending:
+        text = (f"{len(d['questions'])} open question(s): approval is refused until they are settled" if d["questions"]
+                else f"{len(d['criteria'])} AC · read the contract and its tests, then approve")
+        items.append({"kind": "approve", "id": d["id"], "text": text, "commands": [] if d["questions"] else [f"approve {d['id']}"]})
+    return sorted(items, key=lambda i: NEEDS.index(i["kind"]))
 
 
 def build_model(s, engine) -> dict:
@@ -177,8 +248,10 @@ def build_model(s, engine) -> dict:
     events = sorted(({"at": h.get("at", ""), "id": st["id"], "event": h.get("event", "")}
                      for st in states for h in st.get("history", [])
                      if not str(h.get("event", "")).endswith("agent exit 0")), key=lambda e: e["at"])[-200:]
+    pending = drafts(s, engine, {st["id"]: st for st in states})
     return {
-        "project": s.root.name, "base": s.base, "run": run_state(s), "specs": specs,
+        "project": s.root.name, "root": str(s.root), "base": s.base, "run": run_state(s), "specs": specs,
+        "drafts": pending, "needs_you": needs_you(specs, pending),
         "progress": passing / total if total else 0.0, "passing": passing, "total": total,
         "merged_progress": merged_crit / total if total else 0.0,
         "merged": sum(1 for v in counted if v["status"] == "merged"), "count": len(counted),
@@ -296,11 +369,14 @@ def pager(text: str) -> None:
         input("\n[enter] back")
 
 
-def step_log(s, v: dict) -> str:
+def step_log(s, v: dict, step: int | None = None) -> str:
     steps = s.state_dir / v["id"] / "steps"
-    if not steps.exists():
-        return "No step yet."
-    last = sorted(steps.iterdir())[-1]
+    found = sorted(steps.iterdir()) if steps.exists() else []
+    if step is not None:
+        found = [d for d in found if d.name.split("-", 1)[0].isdigit() and int(d.name.split("-", 1)[0]) == step]
+    if not found:
+        return "No step yet." if step is None else f"No step {step}."
+    last = found[-1]
     lines = [f"{v['id']} · {last.name}", (last / "command.txt").read_text() if (last / "command.txt").exists() else "", ""]
     raw = (last / "output.txt").read_text() if (last / "output.txt").exists() else ""
     for line in raw.splitlines():

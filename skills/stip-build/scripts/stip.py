@@ -1330,13 +1330,27 @@ def cmd_accept(s: Stip, a) -> None:
     print(f"{a.id} merged into {target}.")
 
 
-def cmd_tui(s: Stip, a) -> None:
+def monitor():
+    """The monitor module: it builds the model that `tui` draws and `status --json` prints."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import stip_tui
     except ImportError as e:
         raise StipError("The monitor (stip_tui.py) is missing next to stip.py. Run init again.") from e
-    stip_tui.main(s, sys.modules[__name__], once=a.once)
+    return stip_tui
+
+
+def cmd_tui(s: Stip, a) -> None:
+    monitor().main(s, sys.modules[__name__], once=a.once)
+
+
+STATUS_SCHEMA = 1  # bump when a field of `status --json` changes meaning or goes away
+
+
+def cmd_log(s: Stip, a) -> None:
+    """The readable record of a spec's latest step (or step N): the agent's messages and tool calls."""
+    s.load(a.id)
+    print(monitor().step_log(s, {"id": a.id}, step=a.step))
 
 
 def changed_detail(st: dict, base: str) -> str:
@@ -1354,6 +1368,11 @@ def input_warning(s: Stip, st: dict) -> str:
 
 
 def cmd_status(s: Stip, a) -> None:
+    if getattr(a, "json", False):
+        model = monitor().build_model(s, sys.modules[__name__])
+        print(json.dumps({"schema_version": STATUS_SCHEMA, "engine": VERSION, "at": now(), **model},
+                         ensure_ascii=False, indent=1))
+        return
     states = s.all_states()
     if not states:
         print("No approved spec yet.")
@@ -1447,7 +1466,10 @@ def main() -> None:
     x = sub.add_parser("check", help="Run a spec's acceptance tests now"); x.add_argument("id")
     x = sub.add_parser("try", help="HUMAN: show (or --run) the try kit"); x.add_argument("id"); x.add_argument("--run", action="store_true")
     x = sub.add_parser("accept", help="HUMAN: merge the PR"); x.add_argument("id")
-    sub.add_parser("status", help="State of every spec")
+    x = sub.add_parser("status", help="State of every spec")
+    x.add_argument("--json", action="store_true", help="The full model, as versioned JSON (schema_version)")
+    x = sub.add_parser("log", help="The latest step of a spec, readable: agent messages and tool calls")
+    x.add_argument("id"); x.add_argument("--step", type=int, help="Step number instead of the latest")
     x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
     x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
     a = p.parse_args()

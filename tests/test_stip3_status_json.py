@@ -1,0 +1,76 @@
+"""`stip.py status --json` and `stip.py log`: the interface the cockpit and the bots read.
+
+The JSON is versioned by `schema_version`. These tests pin the fields the
+cockpit (packages/cockpit) relies on.
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stip3_engine import Lab  # noqa: E402
+
+
+class StatusJsonTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.lab = Lab(Path(self._tmp.name))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def model(self) -> dict:
+        return json.loads(self.lab.stip("status", "--json").stdout)
+
+    def test_the_model_is_versioned_and_lists_specs_drafts_and_the_run(self):
+        self.lab.spec("alpha")
+        self.lab.spec("beta", approve=False)
+        m = self.model()
+        self.assertEqual(m["schema_version"], 1)
+        for key in ("project", "root", "base", "run", "specs", "drafts", "needs_you", "progress", "events"):
+            self.assertIn(key, m)
+        self.assertEqual(m["base"], "dev")
+        self.assertEqual([v["id"] for v in m["specs"]], ["alpha"])
+        self.assertEqual([d["id"] for d in m["drafts"]], ["beta"])
+        alpha = m["specs"][0]
+        for key in ("status", "criteria", "contract_path", "tests_path", "inputs", "try", "review", "history"):
+            self.assertIn(key, alpha)
+        self.assertTrue(Path(alpha["contract_path"]).is_file())
+
+    def test_needs_you_puts_questions_first_then_reviews_then_drafts(self):
+        lab = self.lab
+        lab.spec("alpha")
+        lab.spec("beta", files=["src/beta.py"])
+        lab.plan(alpha=["park"], beta=["right"])
+        lab.stip("run")
+        lab.spec("gamma", approve=False)
+        items = self.model()["needs_you"]
+        self.assertEqual([(i["kind"], i["id"]) for i in items],
+                         [("question", "alpha"), ("review", "beta"), ("approve", "gamma")])
+        self.assertIn("Return 42 or 43?", items[0]["text"])
+        self.assertIn("accept beta", items[1]["commands"])
+        self.assertEqual(items[2]["commands"], ["approve gamma"])
+
+    def test_a_draft_with_open_questions_offers_no_approval(self):
+        self.lab.spec("alpha", approve=False)
+        p = self.lab.root / ".stip/drafts/alpha/spec.json"
+        data = json.loads(p.read_text())
+        data["questions"] = ["CSV or JSON?"]
+        p.write_text(json.dumps(data))
+        item = self.model()["needs_you"][0]
+        self.assertEqual((item["kind"], item["commands"]), ("approve", []))
+        self.assertIn("open question", item["text"])
+
+    def test_log_prints_the_latest_step_or_a_given_one(self):
+        self.lab.spec("alpha")
+        self.lab.plan(alpha=["wrong", "right"])
+        self.lab.stip("run")
+        self.assertIn("alpha · 03-review", self.lab.stip("log", "alpha").stdout)
+        self.assertIn("alpha · 01-build-1", self.lab.stip("log", "alpha", "--step", "1").stdout)
+        self.assertNotEqual(self.lab.stip("log", "nope", check=False).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
