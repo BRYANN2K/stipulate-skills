@@ -9,7 +9,7 @@ attempts, has a fresh reviewer read the diff, and opens a draft pull request
 with the evidence. Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
 
-Human commands: init, approve, answer, reject, try, accept, status.
+Human commands: init, approve, answer, reject, try, accept, status, tui.
 Define step (an agent may run these): new, draft-test, check.
 Build: run.
 """
@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -33,12 +34,14 @@ VERSION = "3.0.0-preview"
 TAIL = 4000
 DIFF_LIMIT = 60_000
 PRINT_LOCK = threading.Lock()
+BEAT_SECONDS = 3
+BAD_DEP = {"parked", "rejected", "error", "changed"}
 HUMAN_ONLY = {"approve", "answer", "reject", "accept"}
 TEST_SUFFIXES = (".test.js", ".test.mjs", ".test.ts", "_test.py", "_test.go", ".spec.ts", ".spec.js")
 
 # Builders run isolated from the user's personal settings, hooks and MCP servers,
 # so a night run behaves the same on every machine.
-CLAUDE = ["claude", "-p", "--permission-mode", "auto", "--output-format", "json",
+CLAUDE = ["claude", "-p", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose",
           "--setting-sources", "project,local", "--strict-mcp-config"]
 
 DEFAULT_CONFIG = {
@@ -94,33 +97,55 @@ def kill_group(pid: int) -> None:
 
 
 def run(cmd, cwd: Path, timeout: float | None = None, shell: bool = False,
-        stdin_text: str | None = None, env: dict | None = None) -> Result:
+        stdin_text: str | None = None, env: dict | None = None, on_line=None) -> Result:
     """Run a command in its own process group. When it ends or times out, the
     group is stopped, so a server an agent or a test started cannot outlive
-    it, and nothing outside the group is touched."""
+    it, and nothing outside the group is touched. `on_line` receives each
+    stdout line as it arrives."""
     t0 = time.time()
     p = subprocess.Popen(cmd, cwd=str(cwd), shell=shell, text=True, env=env,
                          stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          start_new_session=os.name == "posix")
+    out_lines: list[str] = []
+    err_chunks: list[str] = []
+
+    def pump_out() -> None:
+        for line in p.stdout:
+            out_lines.append(line)
+            if on_line:
+                try:
+                    on_line(line)
+                except Exception:  # noqa: BLE001 - a display hook must never break a step
+                    pass
+
+    pumps = [threading.Thread(target=pump_out, daemon=True),
+             threading.Thread(target=lambda: err_chunks.append(p.stderr.read()), daemon=True)]
+    for th in pumps:
+        th.start()
+    if stdin_text is not None:
+        try:
+            p.stdin.write(stdin_text)
+            p.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
     timed_out = False
     try:
-        out, err = p.communicate(stdin_text, timeout=timeout)
+        p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
         if os.name == "posix":
             kill_group(p.pid)
         else:
             p.kill()
-        try:
-            out, err = p.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            out, err = "", "(output lost: a process kept the pipe open)"
+        p.wait()
     finally:
         if os.name == "posix":
             kill_group(p.pid)
+    for th in pumps:
+        th.join(timeout=10)
     code = 124 if timed_out else p.returncode
-    return Result(code, out or "", err or "", timed_out, time.time() - t0)
+    return Result(code, "".join(out_lines), "".join(err_chunks), timed_out, time.time() - t0)
 
 
 def git(cwd: Path, *args: str, check: bool = True) -> str:
@@ -191,6 +216,70 @@ def overlaps(a: list[str], b: list[str]) -> bool:
     return False
 
 
+AC_LINE = re.compile(r"^\s*[-*]\s*\**(AC-\d+)\**\s*[:.)\u2014-]?\s*(.*)$")
+TAP_AC = re.compile(r"^\s*(not ok|ok)\s+\d+\s+-\s+(AC-\d+)\b", re.M)
+PYTEST_AC = re.compile(r"(AC[-_]\d+)\S*\s+(PASSED|FAILED|ERROR)", re.I)
+GO_AC = re.compile(r"--- (PASS|FAIL): \S*?(AC_?\d+)", re.I)
+
+
+def contract_criteria(text: str) -> list[dict]:
+    """The acceptance criteria of a contract: lines such as `- AC-1: When ...`."""
+    out, seen = [], set()
+    for line in text.splitlines():
+        m = AC_LINE.match(line)
+        if m and m.group(1) not in seen:
+            seen.add(m.group(1))
+            out.append({"id": m.group(1), "text": m.group(2).strip()})
+    return out
+
+
+def criteria_results(output: str, code: int, ids: list[str]) -> dict[str, bool]:
+    """Which criteria passed, read from the test runner's output (TAP, pytest
+    -v, go test -v; tests are named after their criterion). When the runner
+    names none, an exit code of 0 proves them all and anything else proves
+    nothing."""
+    res: dict[str, bool] = {}
+
+    def mark(ac: str, ok: bool) -> None:
+        ac = ac.upper().replace("_", "-")
+        if not ac.startswith("AC-"):
+            ac = "AC-" + ac[2:]
+        res[ac] = res.get(ac, True) and ok
+
+    for verdict, ac in TAP_AC.findall(output):
+        mark(ac, verdict == "ok")
+    for ac, verdict in PYTEST_AC.findall(output):
+        mark(ac, verdict.upper() == "PASSED")
+    for verdict, ac in GO_AC.findall(output):
+        mark(ac, verdict.upper() == "PASS")
+    if not res and code == 0:
+        res = {i: True for i in ids}
+    return res
+
+
+def activity_of(event: dict, cwd: Path) -> str | None:
+    """One line saying what a streaming agent is doing, from one of its events."""
+    if event.get("type") != "assistant":
+        return None
+    for item in reversed((event.get("message") or {}).get("content") or []):
+        if item.get("type") == "tool_use":
+            inp = item.get("input") or {}
+            target = str(inp.get("file_path") or inp.get("path") or inp.get("command") or inp.get("pattern")
+                         or inp.get("description") or inp.get("url") or "")
+            if target.startswith(str(cwd) + "/"):
+                target = target[len(str(cwd)) + 1:]
+            return f"{item.get('name', 'tool')} {' '.join(target.split())}"[:160]
+        if item.get("type") == "text" and str(item.get("text", "")).strip():
+            return "says: " + str(item["text"]).strip().splitlines()[0][:150]
+    return None
+
+
+def write_json(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    os.replace(tmp, path)
+
+
 def outside_instructions(root: Path) -> list[str]:
     """Instruction files Claude Code would load from the folders above the
     repository (a home folder's .claude/CLAUDE.md, for instance). A night run
@@ -237,10 +326,16 @@ class Stip:
 
     def save(self, sid: str, st: dict, event: str) -> None:
         st.setdefault("history", []).append({"at": now(), "event": event})
-        p = self.state_path(sid)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(st, indent=2, ensure_ascii=False))
-        os.replace(tmp, p)
+        write_json(self.state_path(sid), st)
+
+    def contract_text(self, sid: str, st: dict | None = None) -> str:
+        """The contract as approved: from the spec's worktree, the base branch, or the draft."""
+        st = st or {}
+        for p in ([Path(st["worktree"]) / ".stip" / "specs" / sid / "contract.md"] if st.get("worktree") else []) + [
+                self.dir / "specs" / sid / "contract.md", self.draft(sid) / "contract.md"]:
+            if p.exists():
+                return p.read_text()
+        return ""
 
     def all_states(self) -> list[dict]:
         return [json.loads(p.read_text()) for p in sorted(self.state_dir.glob("*.json"))]
@@ -303,16 +398,37 @@ class Stip:
             raise StipError(f"Agent command not found: {cmd[0]} (agents.{role} in .stip/config.json)")
         env = {**os.environ, "STIP_AGENT": role, "STIP_SPEC": sid}
         started = now()
+        live_path = self.state_dir / sid / "live.json"
+        live = {"step": sdir.name, "role": role, "kind": kind, "started": started, "activity": "starting",
+                "at": started, "events": 0, "ended": None}
+        write_json(live_path, live)
+
+        def on_line(line: str) -> None:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                return
+            live["events"] += 1
+            what = activity_of(event, cwd) if isinstance(event, dict) else None
+            if what:
+                live.update(activity=what, at=now())
+                write_json(live_path, live)
+
         r = run(cmd, cwd, timeout=float(self.cfg["step_timeout_s"]),
-                stdin_text=None if via_file else prompt, env=env)
+                stdin_text=None if via_file else prompt, env=env, on_line=on_line)
+        live.update(ended=now(), activity="timed out" if r.timed_out else "finished")
+        write_json(live_path, live)
         (sdir / "output.txt").write_text(r.out + (f"\n--- stderr ---\n{r.err}" if r.err.strip() else ""))
         text, cost, session = r.out, 0.0, None
-        try:
-            d = json.loads(r.out)
+        candidates = [r.out] + [ln for ln in reversed(r.out.splitlines()) if '"result"' in ln]
+        for blob in candidates:
+            try:
+                d = json.loads(blob)
+            except ValueError:
+                continue
             if isinstance(d, dict) and "result" in d:
                 text, cost, session = str(d.get("result") or ""), float(d.get("total_cost_usd") or 0), d.get("session_id")
-        except ValueError:
-            pass
+                break
         meta = {"role": role, "kind": kind, "started": started, "seconds": round(r.seconds, 1),
                 "exit": r.code, "timed_out": r.timed_out, "cost_usd": cost, "session_id": session}
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
@@ -405,7 +521,8 @@ def cmd_approve(s: Stip, a) -> None:
                # docs are written too, so they are claimed like code; no files listed means "runs alone"
                "files": sorted(set(spec.get("files", [])) | set(spec.get("docs", []))) if spec.get("files") else [],
                "max_attempts": int(spec.get("max_attempts", s.cfg["max_attempts"])),
-               "max_cost_usd": float(spec.get("max_cost_usd", s.cfg["max_cost_usd"]))})
+               "max_cost_usd": float(spec.get("max_cost_usd", s.cfg["max_cost_usd"])),
+               "criteria": contract_criteria(contract), "group": spec.get("group") or a.id})
     s.save(a.id, st, "approved")
     alone = "" if spec.get("files") else " It lists no files, so it will be built alone."
     print(f"Contract {a.id} approved. The next run builds it.{alone}")
@@ -454,8 +571,12 @@ def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[
         if st["status"] == "approved":
             pending = [d for d in deps if not dep_ready(states.get(d, {}))]
             if pending:
-                waiting[sid] = "waits for " + ", ".join(
-                    f"{d} ({states.get(d, {}).get('status', 'not approved')})" for d in pending)
+                stuck = [d for d in pending if states.get(d, {}).get("status") in BAD_DEP
+                         or (states.get(d, {}).get("status") == "pr" and not states[d].get("proven"))]
+                label = "blocked by " if stuck else "waits for "
+                waiting[sid] = label + ", ".join(
+                    f"{d} ({states.get(d, {}).get('status', 'not approved')}"
+                    f"{', not proven' if states.get(d, {}).get('status') == 'pr' else ''})" for d in (stuck or pending))
                 continue
             unmerged = [d for d in deps if states[d]["status"] != "merged"]
             if len(unmerged) > 1:
@@ -609,8 +730,10 @@ def evaluate(s: Stip, sid: str, st: dict) -> tuple[bool, dict]:
         chk = {"cmd": s.cfg["check"], "code": c.code, "tail": tail(c.out + c.err)}
     changed = set(git(wt, "diff", "--name-only", st["spec_commit"], "HEAD").splitlines())
     docs_missing = [d for d in spec.get("docs", []) if d not in changed]
+    ids = [c["id"] for c in st.get("criteria") or contract_criteria(s.contract_text(sid, st))]
     ev = {"at": now(), "head": git(wt, "rev-parse", "HEAD"),
           "acceptance": {"cmd": acc_cmd, "code": acc.code, "tail": tail(acc.out + acc.err)},
+          "criteria": criteria_results(acc.out + acc.err, acc.code, ids),
           "check": chk, "docs_missing": docs_missing}
     ok = acc.code == 0 and (chk is None or chk["code"] == 0) and not docs_missing
     return ok, ev
@@ -881,6 +1004,16 @@ def cmd_run(s: Stip, a) -> None:
                 s.save(st["id"], st, "previous run interrupted")
         say(f"stip run: up to {s.max_parallel} specs in parallel")
         running: dict[str, object] = {}
+        beat_path, stop = s.state_dir / "run.beat", threading.Event()
+        beat = {"pid": os.getpid(), "started": now(), "beat": now(), "running": [], "ended": None}
+
+        def heartbeat() -> None:
+            while not stop.is_set():
+                beat.update(beat=now(), running=sorted(running))
+                write_json(beat_path, beat)
+                stop.wait(BEAT_SECONDS)
+
+        threading.Thread(target=heartbeat, daemon=True).start()
         with ThreadPoolExecutor(max_workers=s.max_parallel) as pool:
             while True:
                 ready, _ = schedule(s, set(running))
@@ -899,6 +1032,9 @@ def cmd_run(s: Stip, a) -> None:
                 done, _ = wait(list(running.values()), return_when=FIRST_COMPLETED)
                 for sid in [k for k, f in running.items() if f in done]:
                     running.pop(sid)
+        stop.set()
+        beat.update(beat=now(), running=[], ended=now())
+        write_json(beat_path, beat)
     finally:
         lock.unlink(missing_ok=True)
     print()
@@ -974,6 +1110,15 @@ def cmd_accept(s: Stip, a) -> None:
     print(f"{a.id} merged into {target}.")
 
 
+def cmd_tui(s: Stip, a) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import stip_tui
+    except ImportError as e:
+        raise StipError("The monitor (stip_tui.py) is missing next to stip.py. Run init again.") from e
+    stip_tui.main(s, sys.modules[__name__], once=a.once)
+
+
 def cmd_status(s: Stip, a) -> None:
     states = s.all_states()
     if not states:
@@ -1017,6 +1162,8 @@ def cmd_init(a) -> None:
     here = Path(__file__).resolve()
     if here != (d / "stip.py").resolve():
         shutil.copy2(here, d / "stip.py")
+        if (here.parent / "stip_tui.py").exists():
+            shutil.copy2(here.parent / "stip_tui.py", d / "stip_tui.py")
     cfg_path = d / "config.json"
     if not cfg_path.exists():
         branches = git(root, "branch", "--list", "--format=%(refname:short)").splitlines()
@@ -1043,7 +1190,8 @@ def cmd_init(a) -> None:
     print(f"Stip {VERSION} ready in {root}.")
     print(f"- Base branch: {cfg['base']}. Acceptance: {cfg['acceptance']}. Checks: {cfg['check'] or '(none)'}.")
     print("- Edit .stip/config.json to change them, or the agent commands.")
-    print("- Commit .stip/stip.py, .stip/config.json, .gitignore and .claude/settings.json.")
+    print("- Commit .stip/stip.py, .stip/stip_tui.py, .stip/config.json, .gitignore and .claude/settings.json.")
+    print("- Watch a run with: python3 .stip/stip.py tui")
 
 
 # ---------- cli ----------------------------------------------------------------------
@@ -1065,6 +1213,8 @@ def main() -> None:
     x = sub.add_parser("try", help="HUMAN: show (or --run) the try kit"); x.add_argument("id"); x.add_argument("--run", action="store_true")
     x = sub.add_parser("accept", help="HUMAN: merge the PR"); x.add_argument("id")
     sub.add_parser("status", help="State of every spec")
+    x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
+    x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
     a = p.parse_args()
     try:
         if a.cmd in HUMAN_ONLY and os.environ.get("STIP_AGENT"):

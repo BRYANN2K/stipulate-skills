@@ -15,6 +15,7 @@ def generated_files():
     for p in sorted((ROOT/'skills').glob('stip-*/SKILL.md')):
         if p.parent.name in STIP3:
             result[p.parent/'scripts/stip.py'] = ROOT/'scripts/stip.py'
+            result[p.parent/'scripts/stip_tui.py'] = ROOT/'scripts/stip_tui.py'
             continue
         result[p.parent/'scripts/workflow.py'] = ROOT/'scripts/workflow.py'
         result[p.parent/'scripts/configure_agents.py'] = ROOT/'scripts/configure_agents.py'

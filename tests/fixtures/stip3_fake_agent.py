@@ -31,8 +31,14 @@ def reply(text, verdict):
     with log.open("a") as f:
         f.write(json.dumps({"sid": sid, "role": role, "start": started, "end": time.time(),
                             "prompt_has_answer": "answered the question" in prompt}) + "\n")
-    print(json.dumps({"result": f"{text}\n\n{json.dumps(verdict)}" if verdict else text,
-                      "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}))
+    result = f"{text}\n\n{json.dumps(verdict)}" if verdict else text
+    if "--stream" in sys.argv:  # like claude -p --output-format stream-json --verbose
+        print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": f"{os.getcwd()}/src/{mod}.py"}}]}}), flush=True)
+        print(json.dumps({"type": "result", "result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}))
+    else:
+        print(json.dumps({"result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}))
     sys.exit(0)
 
 

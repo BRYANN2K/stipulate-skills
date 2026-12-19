@@ -305,7 +305,116 @@ class EngineTest(unittest.TestCase):
         self.assertIn("approve it again", lab.stip("status").stdout)
 
 
+class MonitorTest(unittest.TestCase):
+    """What the engine records for the monitor, and what the monitor shows."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_a_streaming_agent_leaves_its_live_activity_and_its_cost(self):
+        lab = Lab(self.tmp)
+        config = json.loads((lab.root / ".stip/config.json").read_text())
+        config["agents"]["builder"] = [sys.executable, str(FAKE), "builder", "--stream"]
+        (lab.root / ".stip/config.json").write_text(json.dumps(config))
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"]), ("pr", True))
+        self.assertEqual(st["decisions"][0]["decision"], "answer() returns 42")
+        self.assertAlmostEqual(st["cost_usd"], 0.02)
+        live = json.loads((lab.root / ".stip/state/alpha/live.json").read_text())
+        self.assertIsNotNone(live["ended"])
+        build = json.loads((lab.root / ".stip/state/alpha/steps/01-build-1/meta.json").read_text())
+        self.assertEqual(build["cost_usd"], 0.01)
+        beat = json.loads((lab.root / ".stip/state/run.beat").read_text())
+        self.assertIsNotNone(beat["ended"])
+        self.assertEqual(st["evidence"][-1]["criteria"], {"AC-1": True})
+        self.assertEqual(st["criteria"][0]["id"], "AC-1")
+
+    def test_the_snapshot_shows_progress_specs_and_events(self):
+        lab = Lab(self.tmp)
+        lab.spec("alpha")
+        lab.spec("beta", files=["src/beta.py"])
+        lab.spec("gamma", files=["src/gamma.py"], depends_on=["beta"])
+        lab.plan(beta=["park"])
+        lab.stip("run")
+        out = lab.stip("tui", "--once", env={**lab.env, "COLUMNS": "160"}).stdout
+        self.assertIn("33 % proven", out)
+        self.assertIn("criteria 1/3", out)
+        for text in ("alpha", "PR", "beta", "parked", "Return 42 or 43?", "gamma", "blocked", "blocked by beta (parked)",
+                     "draft pr", "last run ended"):
+            self.assertIn(text, out)
+
+    @unittest.skipUnless(os.name == "posix", "needs a pseudo-terminal")
+    def test_the_full_screen_monitor_starts_draws_and_quits(self):
+        import pty
+        import select
+        lab = Lab(self.tmp)
+        lab.spec("alpha")
+        lab.stip("run")
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(lab.root)
+            os.environ.update(TERM="xterm-256color", LC_ALL="en_US.UTF-8", LANG="en_US.UTF-8")
+            os.execv(sys.executable, [sys.executable, ".stip/stip.py", "tui"])
+        import fcntl
+        import struct
+        import termios
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 110, 0, 0))
+        seen, end = b"", time.time() + 3
+        while time.time() < end and b"step log" not in seen:
+            if select.select([fd], [], [], 0.2)[0]:
+                seen += os.read(fd, 65536)
+        os.write(fd, b"jq")
+        end = time.time() + 5
+        while time.time() < end:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    seen += os.read(fd, 65536)
+                except OSError:
+                    break
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+        text = seen.decode("utf-8", "replace")
+        for fragment in ("Project", "alpha", "Events", "step log"):
+            self.assertIn(fragment, text)
+
+
+class DocsTest(unittest.TestCase):
+    def test_every_command_is_documented(self):
+        doc = (ROOT / "docs" / "stip3.md").read_text()
+        source = ENGINE.read_text()
+        import re
+        commands = re.findall(r'sub\.add_parser\("([a-z-]+)"', source)
+        self.assertGreater(len(commands), 8)
+        missing = [c for c in commands if not re.search(rf"`[^`]*\b{re.escape(c)}\b[^`]*`", doc)]
+        self.assertEqual(missing, [], f"commands missing from docs/stip3.md: {missing}")
+
+
 class HelpersTest(unittest.TestCase):
+    def test_criteria_are_read_from_the_contract_and_the_runner(self):
+        text = "## Acceptance criteria\n- AC-1: When x, y.\n- **AC-2** : Si z, alors w.\n- not a criterion\n"
+        self.assertEqual([c["id"] for c in stip.contract_criteria(text)], ["AC-1", "AC-2"])
+        tap = "ok 1 - AC-1 prints\n    not ok 1 - sub\nnot ok 2 - AC-2 fails\n"
+        self.assertEqual(stip.criteria_results(tap, 1, ["AC-1", "AC-2"]), {"AC-1": True, "AC-2": False})
+        pytest_out = "tests/a_test.py::test_AC_1_x PASSED\ntests/a_test.py::test_ac_2_y FAILED\n"
+        self.assertEqual(stip.criteria_results(pytest_out, 1, []), {"AC-1": True, "AC-2": False})
+        self.assertEqual(stip.criteria_results("--- PASS: TestAC3Thing (0.00s)", 0, []), {"AC-3": True})
+        self.assertEqual(stip.criteria_results("all good", 0, ["AC-1", "AC-2"]), {"AC-1": True, "AC-2": True})
+        self.assertEqual(stip.criteria_results("boom", 1, ["AC-1"]), {})
+
+    def test_activity_names_the_tool_and_its_target(self):
+        event = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": "/w/src/a.js"}}]}}
+        self.assertEqual(stip.activity_of(event, Path("/w")), "Edit src/a.js")
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Running the tests now.\nmore"}]}}
+        self.assertEqual(stip.activity_of(said, Path("/w")), "says: Running the tests now.")
+        self.assertIsNone(stip.activity_of({"type": "user"}, Path("/w")))
+
     def test_outside_instructions_lists_only_files_above_the_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             top = Path(tmp).resolve()
