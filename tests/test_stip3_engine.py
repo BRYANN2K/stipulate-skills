@@ -142,6 +142,8 @@ class EngineTest(unittest.TestCase):
         self.assertFalse((wt / "tests/acceptance/alpha/extra_test.py").exists())
         log = subprocess.run(["git", "log", "--format=%s"], cwd=wt, capture_output=True, text=True).stdout
         self.assertIn("revert(alpha): restore the approved contract and acceptance tests", log)
+        # every commit the engine makes uses a Conventional Commits type, so commitlint passes on the PR
+        self.assertIn("chore(alpha): approved contract and acceptance tests", log)
         second_prompt = (lab.root / ".stip/state/alpha/steps/02-build-2/prompt.md").read_text()
         self.assertIn("changed the locked contract", second_prompt)
 

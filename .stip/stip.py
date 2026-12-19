@@ -831,7 +831,7 @@ def start_spec(s: Stip, sid: str) -> dict:
     shutil.copytree(s.draft(sid) / "tests", wt / "tests" / "acceptance" / sid, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__"))
     git(wt, "add", "-A")
-    git(wt, "commit", "-q", "-m", f"spec({sid}): approved contract and acceptance tests")
+    git(wt, "commit", "-q", "-m", f"chore({sid}): approved contract and acceptance tests")
     st.update({"status": "building", "branch": branch, "base": base, "worktree": str(wt),
                "base_commit": git(wt, "rev-parse", base), "spec_commit": git(wt, "rev-parse", "HEAD"),
                "started_at": now()})
