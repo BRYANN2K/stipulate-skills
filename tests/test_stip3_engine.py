@@ -412,7 +412,36 @@ class EngineTest(unittest.TestCase):
     def test_a_claude_agent_is_denied_the_human_commands_without_isolation(self):
         self.claude_agent_settings(isolate=False)
 
-    def claude_agent_settings(self, isolate: bool) -> None:
+    OWN_SETTINGS = {"model": "opus", "permissions": {"allow": ["Bash(ls*)"], "deny": ["Bash(rm*)"]}}
+
+    def test_a_claude_agent_with_its_own_settings_is_still_denied_the_human_commands(self):
+        self.own_agent_settings(["--settings", json.dumps(self.OWN_SETTINGS)])
+
+    def test_a_claude_agent_with_settings_after_an_equals_sign_is_still_denied(self):
+        self.own_agent_settings(["--settings=" + json.dumps(self.OWN_SETTINGS)])
+
+    def test_a_claude_agent_with_a_settings_file_is_still_denied(self):
+        self.own_agent_settings(["--settings", "own-settings.json"])
+
+    def own_agent_settings(self, args: list[str]) -> None:
+        settings = self.claude_agent_settings(isolate=True, extra=args, own=self.OWN_SETTINGS)
+        self.assertEqual((settings["model"], settings["permissions"]["allow"]), ("opus", ["Bash(ls*)"]))
+        self.assertIn("Bash(rm*)", settings["permissions"]["deny"])
+
+    def test_a_claude_agent_whose_settings_cannot_be_read_stops_before_it_starts(self):
+        lab = self.lab()
+        cfg_path = lab.root / ".stip" / "config.json"
+        cfg = json.loads(cfg_path.read_text())
+        cfg.update(agents={r: ["claude", "-p", "--settings", "missing.json"] for r in ("builder", "reviewer")})
+        cfg_path.write_text(json.dumps(cfg, indent=2))
+        lab.git("add", "-A")
+        lab.git("commit", "-q", "-m", "chore: agents with unreadable settings")
+        lab.spec("alpha", max_attempts=1)
+        p = lab.stip("run", check=False)
+        self.assertIn("missing.json", p.stdout + p.stderr)
+        self.assertIn("deny rules", p.stdout + p.stderr)
+
+    def claude_agent_settings(self, isolate: bool, extra: list[str] | None = None, own: dict | None = None) -> dict:
         lab = self.lab()
         bin_dir = lab.root.parent / f"bin-{isolate}"
         bin_dir.mkdir()
@@ -425,18 +454,23 @@ class EngineTest(unittest.TestCase):
         lab.env.update(PATH=f"{bin_dir}{os.pathsep}{lab.env['PATH']}", FAKE_CLAUDE_LOG=str(log))
         cfg_path = lab.root / ".stip" / "config.json"
         cfg = json.loads(cfg_path.read_text())
-        cfg.update(agents={"builder": ["claude", "-p"], "reviewer": ["claude", "-p"]}, isolate=isolate)
+        command = ["claude", "-p", *(extra or [])]
+        cfg.update(agents={"builder": command, "reviewer": command}, isolate=isolate)
         cfg_path.write_text(json.dumps(cfg, indent=2))
+        if own is not None:
+            (lab.root / "own-settings.json").write_text(json.dumps(own))
         lab.git("add", "-A")
         lab.git("commit", "-q", "-m", "chore: fake claude agents")
         lab.spec("alpha", max_attempts=1)
         lab.stip("run", check=False)
         argv = json.loads(log.read_text().splitlines()[0])
+        self.assertEqual(len([a for a in argv if a.startswith("--settings")]), 1, argv)
         settings = json.loads(argv[argv.index("--settings") + 1])
-        self.assertEqual("claudeMdExcludes" in settings, isolate)
+        self.assertEqual("claudeMdExcludes" in settings, isolate and own is None)
         deny = settings["permissions"]["deny"]
         for word in ("stip.py approve", "stip.py answer", "stip.py reject", "stip.py accept", "gh pr merge"):
             self.assertTrue([r for r in deny if word in r], f"{word}: {deny}")
+        return settings
 
     def test_approval_refuses_template_open_questions_and_tests_that_already_pass(self):
         lab = self.lab()

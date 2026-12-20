@@ -623,12 +623,10 @@ class Stip:
         sdir = steps / f"{len(list(steps.iterdir())) + 1:02d}-{kind}"
         sdir.mkdir()
         (sdir / "prompt.md").write_text(prompt)
-        if Path(cmd[0]).name == "claude" and "--settings" not in cmd:
+        if Path(cmd[0]).name == "claude":
             # an agent never decides for the human: denied here, and refused again under STIP_AGENT
-            settings: dict = {"permissions": {"deny": AGENT_DENY}}
-            if self.cfg.get("isolate", True):
-                settings["claudeMdExcludes"] = outside_instructions(self.root)
-            cmd += ["--settings", json.dumps(settings)]
+            cmd = with_agent_deny(cmd, cwd, role,
+                                  outside_instructions(self.root) if self.cfg.get("isolate", True) else None)
         via_file = any("{prompt_file}" in c for c in cmd)
         cmd = [c.replace("{prompt_file}", str(sdir / "prompt.md")) for c in cmd]
         (sdir / "command.txt").write_text(shlex.join(cmd) + ("" if via_file else " < prompt.md") + "\n")
@@ -672,6 +670,32 @@ class Stip:
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
         return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost,
                 "seconds": r.seconds, "err": r.err, "step": sdir.name}
+
+
+def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | None) -> list[str]:
+    """The claude command with the deny rules for the human's commands in its
+    `--settings`. Settings the command already carries (JSON or a file, as
+    `--settings X` or `--settings=X`) are kept and the rules are added to
+    them, so an agent with its own settings is no less blocked. `excludes`
+    is only set when the engine writes the settings itself."""
+    at = next((i for i, c in enumerate(cmd) if c == "--settings" or c.startswith("--settings=")), None)
+    if at is None:
+        settings: dict = {"permissions": {"deny": list(AGENT_DENY)}}
+        if excludes is not None:
+            settings["claudeMdExcludes"] = excludes
+        return cmd + ["--settings", json.dumps(settings)]
+    split = cmd[at] == "--settings"
+    value = (cmd[at + 1] if at + 1 < len(cmd) else "") if split else cmd[at].split("=", 1)[1]
+    why = f"agents.{role} in .stip/config.json: cannot add the deny rules for the human's commands to --settings"
+    try:
+        settings = json.loads(value if value.lstrip().startswith("{") else (cwd / value).read_text())
+    except (OSError, ValueError) as e:
+        raise StipError(f"{why} {value!r} ({e}). Give it as JSON or as a readable JSON file.")
+    perms = settings.setdefault("permissions", {}) if isinstance(settings, dict) else None
+    if not isinstance(perms, dict) or not isinstance(perms.setdefault("deny", []), list):
+        raise StipError(f"{why} {value!r}: it must be a JSON object whose permissions.deny is a list.")
+    perms["deny"] += [r for r in AGENT_DENY if r not in perms["deny"]]
+    return cmd[:at] + ["--settings", json.dumps(settings)] + cmd[at + (2 if split else 1):]
 
 
 # ---------- define ------------------------------------------------------------
