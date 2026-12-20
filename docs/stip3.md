@@ -96,6 +96,26 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
   | `cache` | What the model read back from the cache, billed far below fresh input: the larger it is next to `in`, the more the cache saves. | `cache_read_input_tokens` |
 
   A spec's `tokens` is the sum of its steps (builds, reviews, fixes, CI fixes), and the top-level `tokens` is the sum of every spec's. Each step's own numbers are in its `meta.json`. An agent whose result has no `usage`, a number that is missing or unreadable, and a spec built before the engine recorded tokens all count as zero. The budget stays in dollars (`max_cost_usd`). The text `status` ends with the total: `Total cost: $8.94 · tokens 2.41M in · 186k out · 1.1M cache` (the plain number under 1,000, rounded thousands as `186k` under a million, then millions with up to two decimals).
+- `status --json` says how each criterion is tested, on every spec and on every draft. Each item of `criteria` carries, next to `id` and `text`:
+
+  | Key | Holds | From |
+  |---|---|---|
+  | `title` | A short title of the criterion, `""` when unwritten. | The text after `AC-n:` in the contract's `## How it is tested` section. |
+  | `steps` | The steps of its test, in order, in plain words; `[]` when unwritten. | The numbered lines of the entry, without their numbers. |
+  | `expect` | The results the test expects, in order; `[]` when unwritten. | The `→` lines of the entry, without the arrow. |
+  | `tests` | The names of the acceptance tests of the criterion; `[]` when none is named after it. | The spec's tests folder: `test_ac13_...`, `TestAC13...`, or a test whose name starts with `AC-13`. |
+
+  The section is written by `stip-define`, one entry per criterion (`stip.py new` puts an example in the template):
+
+  ```
+  ## How it is tested
+  - AC-1: The answer is 42
+    1. Import the module.
+    2. Call answer() with no argument.
+    → It returns 42.
+  ```
+
+  A step or a result that goes on over indented lines is one string. A criterion without an entry, a contract without the section and a section the engine cannot read give empty fields, never an error; an entry never adds a criterion that the acceptance criteria do not list. `draft-test <id>` prints one line for each criterion without an entry (`AC-2 has no entry in How it is tested`); approval does not require the entries. Nothing checks that the steps match the code of the tests: `tests` only goes by the names.
 - `python3 .stip/stip.py log <id> [--step N]` prints a spec's latest step (or step N), readable: the agent's messages and tool calls.
 - `.stip/state/events.ndjson` is the engine's event stream: one JSON line per state change, appended by the engine, so a tool follows a run without polling `status --json` and comparing. `python3 .stip/stip.py events` prints it, oldest first.
 
