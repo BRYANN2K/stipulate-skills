@@ -923,13 +923,76 @@ CONTRACT_TEMPLATE = """# {sid}: {title}
 """
 
 
+# ---------- the PR's title and its public description ---------------------------------
+PR_TYPES = ("feat", "fix", "perf", "refactor", "docs", "test", "build", "ci", "chore", "revert")
+PR_SCOPE = re.compile(r"[a-z0-9-]*\Z")
+PR_TITLE_MAX = 72
+
+
+def pr_title(spec: dict, sid: str, fallback: str = "") -> str:
+    """The Conventional Commits title of a spec's PR, and of its merge: `type(scope)!: title`.
+    A spec without a type is a `feat`, one without a scope takes its id."""
+    kind = str(spec.get("type") or "").strip() or "feat"
+    scope = str(spec.get("scope") or "").strip() or sid
+    bang = "!" if str(spec.get("breaking") or "").strip() else ""
+    title = " ".join(str(spec.get("title") or fallback or sid).split())
+    return f"{kind}({scope}){bang}: {title}"
+
+
+def pr_title_problems(spec: dict, sid: str) -> list[str]:
+    """What stops `approve`: an unknown type, a bad scope, a title that is too long."""
+    problems = []
+    kind, scope = spec.get("type", "feat"), spec.get("scope", "")
+    if kind not in PR_TYPES:
+        problems.append(f"unknown type {kind!r} in spec.json: use one of {', '.join(PR_TYPES)}")
+    if not isinstance(scope, str) or not PR_SCOPE.match(scope):
+        problems.append(f"bad scope {scope!r} in spec.json: only lowercase letters, digits and dashes")
+    if not isinstance(spec.get("breaking", ""), str):
+        problems.append("breaking in spec.json is not a text: say what breaks, or leave it empty")
+    title = pr_title(spec, sid)
+    if len(title) > PR_TITLE_MAX:
+        problems.append(f"the PR title is {len(title)} characters, over {PR_TITLE_MAX}: shorten the title "
+                        f"in spec.json ({title})")
+    return problems
+
+
+def contract_section(text: str, name: str) -> str:
+    """The text under the contract's `## <name>` heading, or "" when it has none. A heading
+    inside a fenced code block is an example, not a heading."""
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    out, inside = [], False
+    for i, line in enumerate(lines):
+        if i not in fenced and line.startswith("## "):
+            if inside:
+                break
+            inside = line[3:].strip().lower() == name.lower()
+            continue
+        if inside:
+            out.append(line)
+    return "\n".join(out).strip()
+
+
+def code_block(cmd: str) -> list[str]:
+    fence = "```"
+    while fence in cmd:
+        fence += "`"
+    return [f"{fence}sh", cmd, fence]
+
+
+def pr_number(url: object) -> str:
+    """The number of a PR from its URL, or "" for a local PR."""
+    m = re.search(r"/pull/(\d+)/?$", str(url or ""))
+    return m.group(1) if m else ""
+
+
 def cmd_new(s: Stip, a) -> None:
     d = s.draft(a.id)
     if d.exists():
         raise StipError(f"Draft already exists: {d.relative_to(s.root)}")
     (d / "tests").mkdir(parents=True)
     (d / "contract.md").write_text(CONTRACT_TEMPLATE.format(sid=a.id, title=a.title))
-    spec = {"id": a.id, "title": a.title, "acceptance": s.cfg["acceptance"], "depends_on": [],
+    spec = {"id": a.id, "title": a.title, "type": "feat", "scope": "", "breaking": "", "acceptance": s.cfg["acceptance"], "depends_on": [],
             "files": [], "docs": ["README.md"], "risk": "low", "max_attempts": s.cfg["max_attempts"],
             "max_cost_usd": s.cfg["max_cost_usd"], "questions": [], "try": {"command": "", "scenarios": []}}
     (d / "spec.json").write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n")
@@ -973,6 +1036,7 @@ def cmd_approve(s: Stip, a) -> None:
     for dep in spec.get("depends_on", []):
         if not s.state_path(dep).exists() and not s.draft(dep).exists():
             problems.append(f"unknown dependency: {dep}")
+    problems += pr_title_problems(spec, a.id)
     st = s.load(a.id, must=False)
     if st.get("status") in {"building", "pr", "merged"}:
         problems.append(f"{a.id} is already {st['status']}")
@@ -1746,7 +1810,8 @@ def evaluate(s: Stip, sid: str, st: dict) -> tuple[bool, dict]:
     ev = {"at": now(), "head": git(wt, "rev-parse", "HEAD"),
           "acceptance": {"cmd": acc_cmd, "code": acc.code, "tail": tail(acc.out + acc.err)},
           "criteria": criteria_results(acc.out + acc.err, acc.code, ids),
-          "check": chk, "docs_missing": docs_missing}
+          "check": chk, "docs_missing": docs_missing,
+          "docs": [{"path": d, "ok": d not in docs_missing} for d in spec.get("docs", [])]}
     ok = acc.code == 0 and (chk is None or chk["code"] == 0) and not docs_missing
     return ok, ev
 
@@ -1926,11 +1991,13 @@ def cell(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
-def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
+def pr_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
+    """The engine's own notes on a spec: its evidence, the decisions made without the human,
+    the fresh review, the try kit, the cost and the contract. They stay in the state."""
     wt = Path(st["worktree"])
     spec = s.spec_json(sid, wt)
     contract = (wt / ".stip" / "specs" / sid / "contract.md").read_text()
-    out = [f"# {sid}: {st.get('title', sid)}", ""]
+    out = [f"# {sid}: {st.get('title', sid)}", "", f"PR: {st.get('pr_title') or pr_title(spec, sid, st.get('title', ''))}", ""]
     if not proven:
         out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}. The evidence below shows what fails.", ""]
     limit = int(s.cfg["max_diff_lines"])
@@ -1973,6 +2040,68 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
     return "\n".join(out)
 
 
+def notes_path(s: Stip, sid: str) -> Path:
+    return s.state_dir / sid / "notes.md"
+
+
+def write_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
+    """Keep the engine's notes next to the spec's state. They are a record, never a gate:
+    notes that cannot be written are reported and the spec goes on."""
+    try:
+        path = notes_path(s, sid)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(pr_notes(s, sid, st, ev, proven))
+    except (OSError, StipError, KeyError, ValueError) as e:
+        print(f"stip: notes of {sid} not written: {e}", file=sys.stderr)
+
+
+def stacked_on(s: Stip, st: dict) -> str:
+    """What the PR is stacked on: `#<n>` of the PR of the spec below, its branch when that
+    PR is local, or "" when the PR is based on the base branch."""
+    base = str(st.get("base") or "")
+    if not base.startswith("bot/"):
+        return ""
+    n = pr_number(s.load(base[len("bot/"):], must=False).get("pr"))
+    return f"#{n}" if n else f"`{base}`"
+
+
+def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
+    """The PR's public description, for a reviewer who does not use Stip: why, what changes,
+    how to test and the risk, in the contract's and the spec's own words."""
+    wt = Path(st["worktree"])
+    spec = s.spec_json(sid, wt)
+    contract = (wt / ".stip" / "specs" / sid / "contract.md").read_text()
+    out = []
+    if not proven:
+        out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}.", ""]
+    limit = int(s.cfg["max_diff_lines"])
+    if st.get("diff_lines", 0) > limit:
+        out += [f"> **Large diff**: {st['diff_lines']} changed lines outside the contract, over the {limit} target.", ""]
+    for heading, text in (("Why", contract_section(contract, "Why")),
+                          ("What changes", contract_section(contract, "Scope")),
+                          ("Breaking change", str(spec.get("breaking") or "").strip())):
+        if text:
+            out += [f"## {heading}", "", text, ""]
+    out += ["## How to test", ""]
+    t = spec.get("try") if isinstance(spec.get("try"), dict) else {}
+    command = str(t.get("command") or "").strip()
+    scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
+    if command:
+        out += ["Run:", "", *code_block(command), ""]
+    if scenarios:
+        out += ["Check each scenario:", "", *[f"{i}. {sc}" for i, sc in enumerate(scenarios, 1)], ""]
+    acc_cmd = (ev or {}).get("acceptance", {}).get("cmd") or s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt)
+    out += ["Acceptance tests:", "", *code_block(acc_cmd), ""]
+    risk, risks = str(spec.get("risk") or "").strip(), contract_section(contract, "Risks and rollback")
+    if risk or risks:
+        out += ["## Risk", ""] + ([f"Risk: {risk}.", ""] if risk else []) + ([risks, ""] if risks else [])
+    out += ["---", f"Spec: .stip/specs/{sid}/contract.md"]
+    below = stacked_on(s, st)
+    if below:
+        out.append(f"Stacked on {below}")
+    return "\n".join(out) + "\n"
+
+
 def on_github(s: Stip) -> bool:
     return bool(shutil.which("gh")) and run(["gh", "repo", "view", "--json", "name"], s.root).code == 0
 
@@ -1994,15 +2123,16 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
         st["base"] = s.base  # the spec below was merged while this one built: its branch is gone
     wt = Path(st["worktree"])
     commit_leftovers(wt, sid, "the end of the build")
+    st["pr_title"] = title = pr_title(s.spec_json(sid, wt), sid, st.get("title", ""))
     body = pr_body(s, sid, st, ev, proven)
     out_dir = s.state_dir / sid
     out_dir.mkdir(exist_ok=True)
     (out_dir / "PR.md").write_text(body)
+    write_notes(s, sid, st, ev, proven)
     url = None
     if on_github(s):
         p = run(["git", "push", "-q", "-u", "origin", st["branch"]], wt)
         if p.code == 0:
-            title = f"{'' if proven else '[NOT PROVEN] '}{sid}: {st.get('title', sid)}"
             q = run(["gh", "pr", "create", "--draft", "--base", st["base"], "--head", st["branch"],
                      "--title", title, "--body-file", str(out_dir / "PR.md")], wt)
             if q.code == 0:
@@ -2385,6 +2515,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
     ci["last_fix"] = {"at": now(), "attempt": n, "kept": True, "head": ev["head"], "review": review,
                       "undone_outside": outside}
     st["status"] = "pr"
+    write_notes(s, sid, st, ev, bool(st.get("proven")))
     s.save(sid, st, f"ci fix pushed, attempt {n}")
     say(f"{sid}: CI fix pushed to {st['branch']}")
     return "pushed", ""
@@ -2740,6 +2871,20 @@ def pr_is_draft(s: Stip, pr: str) -> bool:
         return True
 
 
+def merge_message(s: Stip, sid: str, st: dict) -> tuple[str, str]:
+    """The subject and the body of a spec's merge: its PR title and the contract's Why.
+    A PR opened before titles were kept in the state gets its title from its spec.json."""
+    title = st.get("pr_title")
+    if not title:
+        wt = Path(st["worktree"]) if st.get("worktree") else None
+        try:
+            spec = s.spec_json(sid, wt if wt and (wt / ".stip" / "specs" / sid / "spec.json").exists() else None)
+        except StipError:
+            spec = {}
+        title = pr_title(spec if isinstance(spec, dict) else {}, sid, st.get("title", ""))
+    return title, contract_section(s.contract_text(sid, st), "Why")
+
+
 def cmd_accept(s: Stip, a) -> None:
     st = s.load(a.id)
     if st["status"] != "pr":
@@ -2771,14 +2916,18 @@ def cmd_accept(s: Stip, a) -> None:
     if not st.get("proven"):
         print(f"Warning: {a.id} is NOT PROVEN. You are merging it on your own judgement.", file=sys.stderr)
     pr = st.get("pr", "")
+    title, why = merge_message(s, a.id, st)
     if pr.startswith("http"):
         # the branch must not be checked out in a worktree when gh deletes it
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
+        method, n = merge_method(s), pr_number(pr)
+        # a rebase keeps the branch's own commits: there is no merge message to write
+        subject = ["--subject", f"{title} (#{n})" if n else title, "--body", why] if method != "rebase" else []
         steps = ([["gh", "pr", "edit", pr, "--base", target]] if stacked else []) + (
             [["gh", "pr", "ready", pr]] if pr_is_draft(s, pr) else []) + [
             # GitHub closes an open PR whose base branch is deleted: move the PRs stacked on this one first
             ["gh", "pr", "edit", url, "--base", target] for url in prs_based_on(s, st["branch"])] + [
-            ["gh", "pr", "merge", pr, f"--{merge_method(s)}", "--delete-branch"]]
+            ["gh", "pr", "merge", pr, f"--{method}", "--delete-branch", *subject]]
         for args in steps:
             p = run(args, s.root)
             if p.code != 0:
@@ -2792,7 +2941,7 @@ def cmd_accept(s: Stip, a) -> None:
             raise StipError(f"Switch {s.root} to {target} before accepting.")
         if git(s.root, "status", "--porcelain", "--untracked-files=no"):
             raise StipError("The main checkout has uncommitted changes.")
-        git(s.root, "merge", "--no-ff", "-q", st["branch"], "-m", f"merge({a.id}): {st.get('title', a.id)}")
+        git(s.root, "merge", "--no-ff", "-q", st["branch"], "-m", title, *(["-m", why] if why else []))
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
     git(s.root, "branch", "-D", st["branch"], check=False)
     st["status"] = "merged"
