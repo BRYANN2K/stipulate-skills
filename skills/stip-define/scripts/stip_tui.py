@@ -167,6 +167,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "contract_path": str(contract_dir(s, sid, st) / "contract.md"), "tests_path": str(tests_dir(s, sid, st)),
         "acceptance_tail": ((last.get("acceptance") or {}).get("tail") or "") if last else "",
         "try": spec_try(s, engine, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
+        **engine.review_view(s, sid, status),
     }
 
 
@@ -218,7 +219,8 @@ def drafts(s, engine, states: dict) -> list[dict]:
                     "criteria": engine.planned_criteria(engine.contract_criteria(contract), contract, d / "tests"),
                     "inputs": list(spec.get("inputs") or []),
                     "contract_path": str(d / "contract.md"), "tests_path": str(d / "tests"),
-                    "rejected": states.get(d.name, {}).get("rejection", "")})
+                    "rejected": states.get(d.name, {}).get("rejection", ""),
+                    **engine.review_view(s, d.name, states.get(d.name, {}).get("status"))})
     return out
 
 
@@ -255,7 +257,8 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
             items.append({"kind": "warning", "id": sid, "text": v["warning"].lstrip("⚠ "), "commands": []})
     for d in pending:
         text = (f"{len(d['questions'])} open question(s): approval is refused until they are settled" if d["questions"]
-                else f"{len(d['criteria'])} AC · read the contract and its tests, then approve")
+                else f"revised by the LLM · {d['revision']['changes']} change(s) · read the diff, then approve"
+                if d.get("revision") else f"{len(d['criteria'])} AC · read the contract and its tests, then approve")
         items.append({"kind": "approve", "id": d["id"], "text": text, "commands": [] if d["questions"] else [f"approve {d['id']}"]})
     return sorted(items, key=lambda i: NEEDS.index(i["kind"]))
 
