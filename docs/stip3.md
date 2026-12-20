@@ -316,6 +316,7 @@ python3 .stip/stip.py promote staging --dry-run   # print the title and the body
 python3 .stip/stip.py promote staging             # open the PR base → staging, or update the open one
 python3 .stip/stip.py promote main                # the same, staging → main
 python3 .stip/stip.py promote staging --json      # the result, for a tool
+python3 .stip/stip.py promote staging --qa        # run the promotion QA first, and report it in the body
 ```
 
 - **The target picks the source.** `<target>` is one of the `promotion` branches; the source is the branch just below it in the chain: the base for the first one, the previous promotion branch otherwise. Any other target is refused, with the valid ones named.
@@ -332,10 +333,54 @@ python3 .stip/stip.py promote staging --json      # the result, for a tool
 - **`--dry-run`** prints the title, `promote: <source> → <target>`, and the body. It calls no `gh`, writes no event and needs no remote.
 - **Without `--dry-run`**, `promote` needs an `origin` remote and `gh`, logged in. It looks for an open pull request from the source to the target. If there is one it rewrites its body, so run `promote` again after more specs land; otherwise it creates one. It prints the PR's URL and appends a `promotion` line to [the event stream](#the-event-stream). The source must be pushed: the PR is made of what is on GitHub.
 - **Nothing to promote.** When the target already has every commit of the source, `promote` says so, exits 0 and calls no `gh`.
-- **`--json`** prints `{"schema_version": 1, "source", "target", "commits", "specs": [{"id", "title", "criteria", "try"}], "pr": url or null}`. It combines with `--dry-run`, where `pr` is `null`; with nothing to promote, `commits` is 0, `specs` is empty and the message goes to stderr.
-- **Errors** exit 1 and call no `gh` write: a target that is not a promotion branch, a source or target branch that does not exist, no `origin` remote without `--dry-run`, a failed fetch, or a failed `gh` command.
+- **`--json`** prints `{"schema_version": 1, "source", "target", "commits", "specs": [{"id", "title", "criteria", "try"}], "pr": url or null, "qa": [...], "qa_commit": sha or null}`. It combines with `--dry-run`, where `pr` is `null`; with nothing to promote, `commits` is 0, `specs` is empty and the message goes to stderr. `qa` and `qa_commit` are `[]` and `null` without `--qa` (see [QA at promotion](#qa-at-promotion)).
+- **Errors** exit 1 and call no `gh` write: a target that is not a promotion branch, a source or target branch that does not exist, no `origin` remote without `--dry-run`, a failed fetch, a failed `gh` command, or `--qa` without a usable `qa_promote`.
 
 **Merging is the human's.** `promote` never merges, never pushes and never creates a branch. It opens and updates a pull request; merging it on GitHub is your act, once the `stip-verify` check is green. Unlike `accept`, `promote` is not refused to an agent or a bot: preparing the PR decides nothing.
+
+### QA at promotion
+
+Promoting to staging is the moment for the costly QA: personas walking the journeys, conformance to `DESIGN.md`, accessibility. sbx-burner has recipes for these (`ux/persona-walkthrough`, `ux/design-conformance`, `qa/a11y`). `promote <target> --qa` runs the ones you list on the exact commit being promoted and puts the results in the promotion pull request, where you decide.
+
+**Setting it up.** `.stip/config.json` carries `qa_promote`:
+
+```json
+"qa_promote": {"recipes": ["qa/a11y", "ux/design-conformance", "ux/persona-walkthrough"],
+               "command": "npm run dev -- --port 3000", "port": 3000, "health": "/"}
+```
+
+`recipes` are burner recipe ids, by the rule of a spec's `qa` (`<category>/<name>`, in lowercase letters, digits and dashes); a recipe listed twice runs once. `command` starts the app in the foreground on `port`. `health` is optional: the HTTP path burner probes to know the app is up. The personas are the `### Persona: <name>` entries under `## Users` of `PRODUCT.md` (the template of `stip-define` has one to copy).
+
+**Running it.**
+
+```sh
+python3 .stip/stip.py promote staging --qa --dry-run   # run the QA and print the body, call no gh
+python3 .stip/stip.py promote staging --qa             # run the QA, then open or update the pull request
+```
+
+- **The frozen commit.** The QA runs on the source branch's commit, the one `promote` compares (`origin/<source>` after the fetch, or the local branch without a remote), not on your checkout. The engine checks it out in a detached worktree, `.stip/worktrees/promote-<target>`, and removes that worktree when the QA ends, also when it fails. A worktree left there by a stopped promotion is replaced.
+- **What runs.** For each recipe, in order, the same QA run as [QA in burner](#qa-in-burner): a failure counts only when it reproduces on a second run, a missing `burner` gives `unavailable`, a run without a readable report gives `error`, and each run is limited by `qa_timeout_minutes`:
+
+  ```sh
+  burner run <recipe> --target-app .stip/worktrees/promote-<target> --app-cmd <command> --app-port <port> [--app-health <health>] [--prompt-file <worktree>/PRODUCT.md] [--prompt-file <worktree>/DESIGN.md] --runs-dir .stip/state/promotions/<target>/runs --events -
+  ```
+
+  `PRODUCT.md` and `DESIGN.md` are each given when they exist at that commit, as that commit has them. The reports stay under `.stip/state/promotions/<target>/runs` after the worktree is gone. The progress is printed on stderr.
+- **In the body.** The pull request gains a `## QA at promotion` section before the checklist: the short commit, the rule, and one row per recipe:
+
+  ```
+  | Recipe | Result | Counts | Effect |
+  |---|---|---|---|
+  | qa/a11y | failed | 12 passed, 2 failed, 0 blocked | can block |
+  | ux/persona-walkthrough | passed | 0 passed, 0 failed, 0 blocked | informs |
+  ```
+
+  Under the table, one line per recipe gives its reason (why it is `unavailable` or in `error`, for instance) and its report. The checklist gains `No QA recipe that can block has failed, or you know why it may.`
+- **What informs and what can block.** A recipe of the `ux` category `informs`: a persona's frictions and a conformance review are a model's opinion, to read, and they never fail a promotion. Any other recipe `can block`: a `failed` there is a reason not to merge. Stip only labels the rows. It blocks nothing, writes the pull request whatever the results, and leaves the merge to you.
+- **`--json`** gives `qa`, one item per recipe with the fields of a spec's `qa` (`recipe`, `state`, `passed`, `failed`, `blocked`, `runs`, `report`, `reason`) plus `effect` (`informs` or `can block`), and `qa_commit`, the full commit the QA ran on.
+- **Refused.** `--qa` without `qa_promote`, or with one that has no recipe, no `command` or no `port` (or a malformed recipe id, port or `health`), exits 1 with the reason before anything is fetched, run or opened.
+- **Nothing to promote** runs no QA. Without `--qa`, `promote` calls no burner and its body is the one described above.
+- **Cost.** Each recipe is one or two sandboxed agent runs, so the promotion QA is long. It runs only when you ask with `--qa`, never by itself or on a schedule. The pull request shows the QA of the commit it had when `--qa` last ran: after more specs land, run `promote <target> --qa` again, since a `promote` without `--qa` rewrites the body without the section.
 
 ## Your project's files
 
@@ -559,6 +604,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `ci_poll_s` | 60 | Seconds between two readings of a PR's checks. See [CI on the PR](#ci-on-the-pr). |
 | `ci_wait_s` | 1800 | The longest a run waits for one PR's CI before it leaves it `pending` for the next run. |
 | `qa_timeout_minutes` | 60 | The longest one burner run of a QA recipe may take before it is stopped and recorded as an `error`. See [QA in burner](#qa-in-burner). |
+| `qa_promote` | none | The promotion QA that `promote <target> --qa` runs: `{"recipes", "command", "port", "health"}`. See [QA at promotion](#qa-at-promotion). |
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
 | `agents.define` | `agents.builder` | The command of the agent that revises a draft from your comments. See [Revising a draft](#revising-a-draft). |
@@ -588,6 +634,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - the try checklist (`tests/test_stip3_try.py`, `tests/acceptance/try-checklist/`): `--ok`, `--failed` with its note, the refused marks, an agent, `try.checks`, a mark untried again when its scenario changes, `accept` refused or merged with a reason, the rejection that carries the failed scenarios. Observed on GitHub since: PRs #21, #22 and #24 merged with a reason; the cockpit shows the checklist on its PR screen;
   - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
   - QA in burner (`tests/test_stip3_qa.py`, `tests/acceptance/qa-run/`): `burner run` called through a fake `burner`, the counts, a failure that reproduces and one that does not, burner absent, no report, an unreadable report, a timeout, an unproven build, `qa <id>`, `accept` refused or merged with a reason, the notes and `status --json`. Not observed yet: a QA run through the real sbx-burner and its `qa/scenarios` recipe;
+  - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
@@ -595,4 +642,4 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
-**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, QA at promotion (personas, design conformance, accessibility), risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
+**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, the promotion QA in the cockpit, risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).

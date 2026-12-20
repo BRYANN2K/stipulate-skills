@@ -15,7 +15,7 @@ If the repository has no `.stip/config.json`, set Stip up first with `python3 <t
 
 ## Start from the project inputs
 
-The tech lead's own files say what to build: `PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md` and `AGENTS.md`. Read them before the first round. When one is missing, offer to write it with the user from the matching template in this skill's `assets/` folder (`PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md`), and never write one alone: that work is the tech lead's. The engine locks every project input during a build, so a spec never lists one in `files` or `docs` (approval refuses it).
+The tech lead's own files say what to build: `PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md` and `AGENTS.md`. Read them before the first round. When one is missing, offer to write it with the user from the matching template in this skill's `assets/` folder (`PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md`), and never write one alone: that work is the tech lead's. Personas live in `PRODUCT.md`, under `## Users`, one `### Persona: <name>` each (goal, digital ease, device, accessibility needs, patience, language): they feed the promotion QA, where `python3 .stip/stip.py promote <target> --qa` has an agent walk the journeys as each persona on the commit being promoted (`qa_promote` in `.stip/config.json`, see "QA at promotion" in `docs/stip3.md` of the Stip repository), so when a journey has no persona who would take it, say so. The engine locks every project input during a build, so a spec never lists one in `files` or `docs` (approval refuses it).
 
 ## Challenge before agreeing
 
