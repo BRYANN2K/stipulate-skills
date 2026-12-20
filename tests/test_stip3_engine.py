@@ -594,6 +594,20 @@ class ReviseTest(unittest.TestCase):
             self.assertIn(name, p.stdout + p.stderr)
         self.assertEqual(self.view()["revision"]["n"], 1)
 
+    def test_undoing_the_revision_of_an_approved_spec_brings_its_approval_back(self):
+        lab = self.lab
+        lab.stip("approve", "alpha")
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        self.assertIn("approve alpha again", lab.stip("revise", "alpha").stdout)
+        self.assertEqual(self.view()["status"], "changed")
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual(self.view()["status"], "approved")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["status"], "pr")
+        p = lab.stip("revise", "alpha", "--undo", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("locked", p.stderr)
+
     def test_revise_waits_for_a_run_to_end(self):
         self.lab.stip("comment", "alpha", "--line", "7", "one")
         (self.lab.root / ".stip/run.lock").write_text(str(os.getpid()))
