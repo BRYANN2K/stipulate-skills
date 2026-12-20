@@ -35,7 +35,8 @@ Split the idea into specs that can each be reviewed and merged alone, small enou
 
 For each spec, run `python3 .stip/stip.py new <id> --title "<title>"` and fill `.stip/drafts/<id>/`:
 
-- `contract.md`: why, scope, out of scope, acceptance criteria in EARS form ("When <trigger>, the system shall <response>"), the builders' latitude (what they decide alone and what they must park), risks and how to revert.
+- `spec.json`, the PR's title: the engine opens the PR as `<type>(<scope>): <title>` (Conventional Commits) and merges it under that subject. Set `type` to one of `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`; set `scope` to the part of the project the spec changes, in lowercase letters, digits and dashes (left empty, it is the spec id); and make `title` short and imperative ("return 42 from answer", not "the answer is now 42"), so the whole PR title fits in 72 characters. When callers must change something, say what breaks and how to migrate in `breaking`: it adds `!` to the title and a `## Breaking change` section to the PR. Approval refuses an unknown type, a bad scope and a title that is too long.
+- `contract.md`: why, scope, out of scope, acceptance criteria in EARS form ("When <trigger>, the system shall <response>"), the builders' latitude (what they decide alone and what they must park), risks and how to revert. The PR's description is taken from it for reviewers who do not use Stip: `## Why` becomes Why, `## Scope` becomes What changes, `## Risks and rollback` goes under Risk. Write those three so they read well alone.
 - `## How it is tested` in `contract.md`: one entry per criterion, so the tech lead approves the tests without reading their code. Each entry is a short title, the steps of the test in plain words, then each result it expects after `→`:
 
   ```
