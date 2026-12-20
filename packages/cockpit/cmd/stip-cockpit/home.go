@@ -221,7 +221,7 @@ func (m model) headLines() []string {
 	infoW := m.w - 2 - 2*padX - logoW - gap
 	line := func(k, v string) string { return ellipsis(sDim.Render(fmt.Sprintf("%-11s", k))+v, infoW) }
 	run := []string{line("run", m.runLine())}
-	if lipgloss.Width(m.runLine()) > infoW-11 { // too narrow for one line: the tokens get their own
+	if m.m.Tokens != nil && lipgloss.Width(m.runLine()) > infoW-11 { // too narrow for one line: the tokens get their own
 		run = []string{line("run", m.runLabel()), line("tokens", tokenLine(*m.m.Tokens, " "))}
 	}
 	info := []string{name, ellipsis(folder, infoW), "",
