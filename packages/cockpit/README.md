@@ -118,9 +118,13 @@ The comments, the test plan and the diff come from the engine (`comments`, `revi
 
 **Left, what the engine and the agents did.** `PROVEN BY THE ENGINE` lists each acceptance criterion with its sign (`✓` proven, `✗` failed, `·` not run yet), its id and its title. `EVIDENCE` says what the engine ran to prove them, `on <commit>` (the first 10 characters of the commit it tested): one line per command with its exit code, as `✓ <command> → exit 0` or `✗ <command> → exit 2`, `· no check` when the project has no check command, then each doc the spec had to update, as `✓ <path>` or `✗ <path> missing`. Below: `CI`, `REVIEW` with the reviewer's findings and then the reviewer's note, `WHAT THE BUILDER DECIDED` with each decision and its why under it, then the PR's link, the project inputs the spec cites and its history. `pgup`/`pgdn` scroll this column.
 
+A review that ended without a verdict but left a note (a reviewer that timed out, say) shows `· no verdict` and the note under it; `· not reviewed yet` means there is no review at all.
+
 The PR on GitHub holds only its public description, so these notes are read here; the engine also writes them to `.stip/state/<id>/notes.md`. The evidence comes from the spec's `evidence` in `status --json`: an engine older than it shows no `EVIDENCE` block.
 
 **Right, `TRY IT`: the checklist.** One item per try scenario of the spec, and the count in the title: `1/5 ok · 1 failed`. `✓` is a scenario you marked ok, `·` one you have not tried, `✗` one you marked failed, with your note under it as `you: <note>`. The selected scenario shows the try command as `$ <command>`. A spec without try scenarios shows `No try scenario to check.`
+
+**Under 100 columns, one column.** A terminal narrower than 100 columns has no room for two readable columns, so the PR screen shows one: `TRY IT` and `DECIDE` first, then the left column's sections (`PROVEN BY THE ENGINE`, `EVIDENCE`, `CI`, `REVIEW`, …), each at the full width. `pgup`/`pgdn` (or the mouse wheel) scroll the whole column, so `pgdn` reaches the engine's sections under a long checklist. `↑` `↓` still move between the scenarios and bring the selected one back into view; `enter`, `space`, `x`, `m`, `r` and the other keys work as on the wide screen. From 100 columns up, the two columns stay side by side.
 
 | Key | What it does |
 |---|---|
