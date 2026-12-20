@@ -1,0 +1,34 @@
+{
+  "id": "qa-run",
+  "title": "run the spec's QA recipes in burner and keep their report",
+  "type": "feat",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    "skills/stip-build/**",
+    "skills/stip-define/**",
+    "tests/**",
+    "docs/stip3.md"
+  ],
+  "docs": [
+    "docs/stip3.md",
+    "skills/stip-define/SKILL.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "python3 -m unittest discover -s tests/acceptance/qa-run -p '*_test.py' -v",
+    "scenarios": [
+      "In a spec with a web try, add \"qa\": [\"qa/scenarios\"] and run it: status --json shows qa with qa/scenarios and its state (unavailable until sbx login is done).",
+      "After sbx login: python3 .stip/stip.py qa <id> prints qa/scenarios: passed, N passed, 0 failed, 0 blocked, exit 0.",
+      "notes.md of that spec has a ## QA section; the PR body does not mention QA.",
+      "Failure path: approve a spec with \"qa\": [\"qa/scenarios\"] but no try.port: refused, exit 1, the reason names port."
+    ]
+  }
+}

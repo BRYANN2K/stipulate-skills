@@ -78,6 +78,7 @@ DEFAULT_CONFIG = {
     "test_timeout_s": 600,
     "ci_poll_s": 60,
     "ci_wait_s": 1800,
+    "qa_timeout_minutes": 60,
     "agents": {"builder": CLAUDE, "reviewer": CLAUDE + ["--model", "sonnet"]},
 }
 
@@ -1083,6 +1084,7 @@ def cmd_approve(s: Stip, a) -> None:
         if not s.state_path(dep).exists() and not s.draft(dep).exists():
             problems.append(f"unknown dependency: {dep}")
     problems += pr_title_problems(spec, a.id)
+    problems += qa_problems(spec)
     st = s.load(a.id, must=False)
     if st.get("status") in {"building", "pr", "merged"}:
         problems.append(f"{a.id} is already {st['status']}")
@@ -1123,6 +1125,7 @@ def cmd_approve(s: Stip, a) -> None:
                "inputs": recorded})
     st.pop("changed_inputs", None)
     st.pop("ci", None)  # a spec approved again starts over: the CI of its old PR is not its CI
+    st.pop("qa", None)  # nor is the QA of its old build
     s.save(a.id, st, "approved", a.said)
     alone = "" if spec.get("files") else " It lists no files, so it will be built alone."
     print(f"Contract {a.id} approved. The next run builds it.{alone}")
@@ -1148,6 +1151,7 @@ def cmd_reject(s: Stip, a) -> None:
         st["rejection"] += "\nFailed try scenarios:\n" + "\n".join(
             f"- {c['n']}. {c['scenario']}: {c['note']}" for c in failed)
     st.pop("try_checks", None)  # the next build is other code: its scenarios are untried again
+    st.pop("qa", None)  # and its QA has not run
     s.save(a.id, st, "rejected", a.said)
     print(f"{a.id} sent back to the contract: {st['rejection']}")
 
@@ -1967,6 +1971,9 @@ def build_spec(s: Stip, sid: str) -> None:
         st.setdefault("evidence", []).append(ev)
         if not ok:
             st["unproven_reason"] = "the final commit failed the checks"
+    st.pop("qa", None)  # the QA of an earlier build is not this build's
+    if ok:
+        qa_spec(s, sid, st)
     open_pr(s, sid, st, ev, proven=ok)
     if str(st.get("pr", "")).startswith("http"):
         follow_ci_safely(s, sid, st)
@@ -2082,6 +2089,8 @@ def pr_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
             out.append(f"Review of the fix: **{frv.get('verdict', 'none')}**.")
         out += [f"- [{f.get('severity', '?')}] `{f.get('where', '?')}`: {cell(f.get('problem', ''))}"
                 for f in frv.get("findings", [])]
+    if st.get("qa"):
+        out += ["", "## QA", ""] + [f"- {qa_note(q)}" for q in st["qa"] if isinstance(q, dict)]
     t = spec.get("try", {})
     out += ["", "## Try it", "", f"`python3 .stip/stip.py try {sid}`"]
     if t.get("command"):
@@ -2903,6 +2912,195 @@ def try_in_sandbox(s: Stip, sid: str, st: dict, wt: Path, t: dict, burner: str) 
     return 0
 
 
+# ---------- QA in burner --------------------------------------------------------------
+# A spec may list burner recipes in `qa` (spec.json). Once its build is proven, and before
+# its PR opens, the engine plays each one with `burner run` on the spec's worktree and keeps
+# the verdict in the spec's state. Only `type` and `report` are read from burner's events,
+# and `metrics` and `counts` from its report.json: anything else is recorded as an error,
+# never as a failed build.
+
+QA_RECIPE = re.compile(r"[a-z0-9-]+/[a-z0-9-]+\Z")
+QA_ONCE = "failed once, passed on the second run"
+QA_NO_BURNER = "burner not found"
+
+
+def qa_recipes(spec: dict) -> list[str]:
+    """The QA recipes of a spec, or nothing when `qa` is absent or not shaped as a list of ids."""
+    qa = spec.get("qa") if isinstance(spec, dict) else None
+    return [r for r in qa if isinstance(r, str) and QA_RECIPE.match(r)] if isinstance(qa, list) else []
+
+
+def qa_problems(spec: dict) -> list[str]:
+    """Why `approve` refuses the `qa` of a spec.json; nothing when it is absent, empty or sound."""
+    qa = spec.get("qa")
+    if qa is None:
+        return []
+    if not isinstance(qa, list):
+        return ['qa must be a list of burner recipe ids, such as ["qa/scenarios"]']
+    bad = [r for r in qa if not (isinstance(r, str) and QA_RECIPE.match(r))]
+    if bad:
+        return ["qa holds " + ", ".join(json.dumps(r) for r in bad) + ": a recipe id is <category>/<name>, "
+                "in lowercase letters, digits and dashes"]
+    t = spec.get("try") if isinstance(spec.get("try"), dict) else {}
+    missing = [k for k in ("command", "port") if not t.get(k)]
+    if qa and missing:
+        return ["qa needs a web app to run: set " + " and ".join(f"try.{k}" for k in missing) + " in spec.json"]
+    return []
+
+
+def qa_item(recipe: str, state: str, reason: str = "", runs: int = 0, counts: dict | None = None,
+            report: str | None = None) -> dict:
+    c = counts or {}
+    return {"recipe": recipe, "state": state, "passed": c.get("passed", 0), "failed": c.get("failed", 0),
+            "blocked": c.get("blocked", 0), "runs": runs, "report": report, "reason": reason}
+
+
+def qa_count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def qa_counts(report: dict) -> dict:
+    """The counts of a burner report.json. Raises ValueError when it gives no failed count."""
+    if not isinstance(report, dict):
+        raise ValueError("it is not a JSON object")
+    metrics = report.get("metrics") if isinstance(report.get("metrics"), dict) else {}
+    counts = report.get("counts") if isinstance(report.get("counts"), dict) else {}
+    failed = metrics["scenarios_failed"] if "scenarios_failed" in metrics else counts.get("findings")
+    if qa_count(failed) is None:
+        raise ValueError("it has no metrics.scenarios_failed and no counts.findings")
+    return {"failed": failed, "passed": qa_count(metrics.get("scenarios_passed")) or 0,
+            "blocked": qa_count(metrics.get("scenarios_blocked")) or 0}
+
+
+def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, qa_dir: Path) -> tuple[dict | None, str | None, str]:
+    """One `burner run`: its counts, the path of its report.md, and why there are no counts."""
+    cmd = [burner, "run", recipe, "--target-app", str(wt), "--app-cmd", str(t["command"]), "--app-port", str(t["port"])]
+    if t.get("health"):
+        cmd += ["--app-health", str(t["health"])]
+    cmd += ["--prompt-file", str(qa_dir / "try.json"), "--runs-dir", str(qa_dir / "runs"), "--events", "-"]
+    minutes = float(s.cfg["qa_timeout_minutes"])
+    r = run(cmd, s.root, timeout=minutes * 60)
+    last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
+    detail = (": " + tail("\n".join(last), 500)) if last else ""
+    if r.timed_out:
+        return None, None, f"burner ran longer than {minutes:g} minutes{detail}"
+    done = None
+    for line in r.out.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "done":
+            done = event
+    if done is None:
+        return None, None, f"burner gave no done event (exit {r.code}){detail}"
+    report = done.get("report")
+    if not (isinstance(report, str) and report):
+        return None, None, f"burner ended without a report (exit {r.code}){detail}"
+    path = Path(report) if Path(report).is_absolute() else s.root / report
+    try:
+        return qa_counts(json.loads(path.with_name("report.json").read_text())), report, ""
+    except (OSError, ValueError) as e:
+        return None, report, f"unreadable {path.with_name('report.json')}: {tail(str(e), 200)}{detail}"
+
+
+def qa_recipe(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
+    """Run one recipe, and once more when it fails: a failure counts only when it reproduces."""
+    burner = shutil.which("burner")
+    if not burner:
+        return qa_item(recipe, "unavailable", QA_NO_BURNER)
+    if not (t.get("command") and t.get("port")):
+        return qa_item(recipe, "error", "the try has no command or no port")
+    qa_dir = s.state_dir / sid / "qa"
+    (qa_dir / "runs").mkdir(parents=True, exist_ok=True)
+    scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
+    (qa_dir / "try.json").write_text(json.dumps({"command": t["command"], "scenarios": scenarios},
+                                                ensure_ascii=False, indent=1) + "\n")
+    first = None
+    for n in (1, 2):
+        say(f"{sid}: QA {recipe}, run {n}")
+        counts, report, why = qa_once(s, burner, recipe, wt, t, qa_dir)
+        if counts is None:
+            if first:  # the failure neither reproduced nor went away: keep what the first run saw
+                return qa_item(recipe, "error", f"the first run failed, the second gave no verdict: {why}", n,
+                               first[0], report or first[1])
+            return qa_item(recipe, "error", why, n, None, report)
+        if not counts["failed"]:
+            return qa_item(recipe, "passed", QA_ONCE if first else "", n, counts, report)
+        first = first or (counts, report)
+    return qa_item(recipe, "failed", "the failure reproduced on the second run", 2, counts, report)
+
+
+def qa_safely(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
+    try:
+        return qa_recipe(s, sid, recipe, wt, t)
+    except Exception as e:  # noqa: BLE001 - QA informs the PR, it never breaks the build
+        return qa_item(recipe, "error", tail(f"{type(e).__name__}: {e}", 500))
+
+
+def qa_line(q: dict) -> str:
+    return f"{q['recipe']}: {q['state']}, {q['passed']} passed, {q['failed']} failed, {q['blocked']} blocked"
+
+
+def qa_note(q: dict) -> str:
+    """One recipe in the engine's notes: its state, the counts, the runs and the report."""
+    runs = q.get("runs", 0)
+    return (f"`{q.get('recipe', '?')}`: **{q.get('state', '?')}**, {q.get('passed', 0)} passed, {q.get('failed', 0)} failed, "
+            f"{q.get('blocked', 0)} blocked, {runs} run{'' if runs == 1 else 's'}, "
+            + (f"report `{q['report']}`" if q.get("report") else "no report")
+            + (f" ({cell(q['reason'])})" if q.get("reason") else ""))
+
+
+def qa_failed(st: dict) -> list[dict]:
+    return [q for q in st.get("qa") or [] if isinstance(q, dict) and q.get("state") == "failed"]
+
+
+def qa_spec(s: Stip, sid: str, st: dict) -> None:
+    """The QA of a proven build, before its PR opens: each recipe of the spec, in order.
+    The results go into `st["qa"]`; whatever they are, the build goes on."""
+    try:
+        wt, t = try_kit(s, sid, st)
+        recipes = qa_recipes(s.spec_json(sid, wt))
+    except (StipError, OSError) as e:
+        print(f"stip: QA of {sid} skipped: {e}", file=sys.stderr)
+        return
+    if not recipes:
+        return
+    st["qa"] = []
+    for recipe in recipes:
+        q = qa_safely(s, sid, recipe, wt, t)
+        st["qa"].append(q)
+        s.save(sid, st, f"qa {recipe}: {q['state']}")
+        say(f"{sid}: QA {qa_line(q)}" + (f" ({q['reason']})" if q["reason"] else ""))
+
+
+def cmd_qa(s: Stip, a) -> None:
+    """`qa <id>`: run the spec's QA again now, on its worktree, and replace its results."""
+    if os.environ.get("STIP_AGENT"):
+        raise StipError("Running a spec's QA again starts a sandbox and replaces its results; "
+                        "an agent started by Stip cannot do it.")
+    st = s.load(a.id)
+    if not (st.get("worktree") and Path(st["worktree"]).exists()):
+        raise StipError(f"{a.id} has no worktree to run its QA on (status {st.get('status')}).")
+    wt, t = try_kit(s, a.id, st)
+    recipes = qa_recipes(s.spec_json(a.id, wt))
+    if not recipes:
+        raise StipError(f'{a.id} has no QA: its spec.json lists no recipe in "qa".')
+    results = []
+    for recipe in recipes:
+        q = qa_safely(s, a.id, recipe, wt, t)
+        results.append(q)
+        st = s.load(a.id)  # the run took minutes: keep what was written meanwhile
+        # the recipes not run again yet keep their place, so a stopped command loses no result
+        st["qa"] = results + [x for x in st.get("qa") or [] if isinstance(x, dict) and x.get("recipe") in recipes[len(results):]]
+        if st.get("status") == "pr":
+            write_notes(s, a.id, st, (st.get("evidence") or [None])[-1], bool(st.get("proven")))
+        s.save(a.id, st, f"qa {recipe}: {q['state']}")
+        print(qa_line(q) + (f" ({q['reason']})" if q["reason"] else ""), flush=True)
+    if any(q["state"] != "passed" for q in results):
+        sys.exit(1)
+
+
 MERGE_METHODS = ("merge", "squash", "rebase")
 
 
@@ -2960,12 +3158,20 @@ def cmd_accept(s: Stip, a) -> None:
             f"{a.id} is not merged: its try kit cannot be read, so its try scenarios cannot be checked.\n  {unreadable}"
             + f'\nRepair its spec.json, or merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
     not_ok = [c for c in checks if c["state"] != "ok"]
+    failed_qa = qa_failed(st)
+    qa_lines = [f"QA {qa_line(q)} in {q.get('runs', 2)} runs. Report: {q.get('report') or 'none'}" for q in failed_qa]
     if not_ok and not reason:
         lines = [check_line(c) + (" (untried)" if c["state"] == "untried" else " (failed)") for c in not_ok]
         raise StipError(
             f"{a.id} is not merged: {len(not_ok)} of its {len(checks)} try scenarios are not ok.\n  "
             + "\n  ".join(lines)
+            + ("\nIts QA failed too:\n  " + "\n  ".join(qa_lines) if qa_lines else "")
             + f"\nTick each one with: try {a.id} --ok <n>"
+            + f'\nOr merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
+    if failed_qa and not reason:
+        raise StipError(
+            f"{a.id} is not merged: its QA failed, and the failure reproduced.\n  " + "\n  ".join(qa_lines)
+            + f"\nRead the report, then run it again with: qa {a.id}"
             + f'\nOr merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
     target = st["base"]
     stacked = target.startswith("bot/")
@@ -2976,6 +3182,10 @@ def cmd_accept(s: Stip, a) -> None:
         target = st["base"] = s.base
     if not st.get("proven"):
         print(f"Warning: {a.id} is NOT PROVEN. You are merging it on your own judgement.", file=sys.stderr)
+    for q in st.get("qa") or []:
+        if isinstance(q, dict) and q.get("state") in ("unavailable", "error"):
+            print(f"Warning: QA {q.get('recipe')} gave no verdict on {a.id} ({q['state']}: "
+                  f"{' '.join(str(q.get('reason') or 'no reason kept').split())}).", file=sys.stderr)
     pr = st.get("pr", "")
     title, why = merge_message(s, a.id, st)
     if pr.startswith("http"):
@@ -3006,6 +3216,8 @@ def cmd_accept(s: Stip, a) -> None:
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
     git(s.root, "branch", "-D", st["branch"], check=False)
     st["status"] = "merged"
+    if failed_qa:  # only with a reason
+        s.save(a.id, st, f"merged with a failed QA ({', '.join(q['recipe'] for q in failed_qa)}): {reason}")
     if unreadable:
         s.save(a.id, st, f"{NO_KIT}{reason}")
     elif checks and reason:  # with every scenario ok too: the checklist was used, so "without a try" would be false
@@ -3110,7 +3322,8 @@ def cmd_status(s: Stip, a) -> None:
         detail = {
             "pr": f"{'PR' if st.get('proven') else 'PR NOT PROVEN'}: {st.get('pr', '')}"
                   + (f" ({st['diff_lines']} lines)" if st.get("diff_lines") else "")
-                  + (f" · {ci_label(st)}" if ci_state(st) != "none" else ""),
+                  + (f" · {ci_label(st)}" if ci_state(st) != "none" else "")
+                  + (f" · QA failed: {', '.join(q['recipe'] for q in qa_failed(st))}" if qa_failed(st) else ""),
             "parked": f"question: {st.get('question', '')}",
             "rejected": f"sent back: {st.get('rejection', '')}",
             "error": f"error: {st.get('error', '')}",
@@ -3514,9 +3727,10 @@ def main() -> None:
     g = x.add_mutually_exclusive_group()
     g.add_argument("--local", action="store_true", help="run the command on this machine, never in a sandbox")
     g.add_argument("--sandbox", action="store_true", help="require the burner sandbox, or exit 1")
+    x = sub.add_parser("qa", help="Run a spec's QA recipes again in burner, on its worktree, and replace its results"); x.add_argument("id")
     x = sub.add_parser("accept", help="HUMAN: merge the PR"); x.add_argument("id")
     x.add_argument("--reason", "--untried", dest="reason", metavar="REASON",
-                   help="Merge although a try scenario is not ok, or without a try, and keep the reason in the history")
+                   help="Merge although a try scenario is not ok, a QA recipe failed, or without a try, and keep the reason in the history")
     x = sub.add_parser("status", help="State of every spec")
     x.add_argument("--json", action="store_true", help="The full model, as versioned JSON (schema_version)")
     x = sub.add_parser("log", help="The latest step of a spec, readable: agent messages and tool calls")

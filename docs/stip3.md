@@ -28,9 +28,10 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
 7. **Review in the morning**:
    - `python3 .stip/stip.py status`;
    - read the draft PRs;
+   - the QA lines of the engine's notes, for a web app whose spec lists `qa` (see [QA in burner](#qa-in-burner));
    - `try <id> --run` (in a sandbox when the spec is a web app and sbx-burner is installed: see [Trying a PR](#trying-a-pr));
    - tick each scenario you checked: `try <id> --ok <n>`, or `try <id> --failed <n> --note "..."`;
-   - then `accept <id>` (every scenario ok, or `--reason "..."`), `answer <id> "..."` or `reject <id> "..."`.
+   - then `accept <id>` (every scenario ok and no failed QA, or `--reason "..."`), `answer <id> "..."` or `reject <id> "..."`.
 
 The base branch should exist before the first run. Specs start from it, and their PRs target it. `init` picks `dev` when it exists, otherwise the current branch.
 
@@ -87,7 +88,7 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
 
 ## For tools and bots
 
-- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)). A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)). A field only changes meaning or goes away with a new `schema_version`.
 - `status --json` gives `tokens` next to `cost`, on every spec and at the top level: what the agent steps used, as three integers. The engine reads them from the `usage` of each agent's result (Claude Code's `--output-format json` or `stream-json`):
 
   | Key | Counts | From `usage` |
@@ -370,7 +371,7 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
    - opens a draft PR with a conventional title and a public description, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub, and keeps its own notes in `.stip/state/<id>/notes.md` (see [The PR](#the-pr));
    - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
-4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok, or `--reason "<why>"`), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
+4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
 
 ## Revising a draft
 
@@ -465,6 +466,63 @@ The marks live in the spec's state (`try_checks`), and each one adds a history e
 
 `reject <id> "<why>"` adds each failed scenario and its note to the rejection it records, under your reason, then clears the marks: the next build is other code, so its scenarios are untried again.
 
+## QA in burner
+
+Most try scenarios of a web app are mechanical. sbx-burner has a recipe, `qa/scenarios`, that plays them in a real browser inside a sandbox and gives one verdict per scenario. A spec that asks for it gets this first pass before its PR opens, so you try by hand only what it could not settle.
+
+**Asking for it.** `spec.json` may carry `"qa"`, a list of burner recipe ids:
+
+```json
+{"try": {"command": "npm start", "port": 3000, "scenarios": ["Open / and read hi.", "Failure path: an empty name is refused."]},
+ "qa": ["qa/scenarios"]}
+```
+
+A recipe id is `<category>/<name>`, in lowercase letters, digits and dashes. `"qa"` absent or empty means no QA, and the spec behaves as before. `approve` exits 1, with the reason, when `qa` is not such a list, or when it is not empty and the try has no `command` or no `port`: QA needs a web app to start.
+
+**What the engine runs.** When a build is proven (green, reviewed, and green again on its final commit), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try's `command` and `scenarios` to `.stip/state/<id>/qa/try.json`, then runs:
+
+```sh
+burner run <recipe> --target-app <worktree> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --prompt-file .stip/state/<id>/qa/try.json --runs-dir .stip/state/<id>/qa/runs --events -
+```
+
+It reads burner's events on stdout, one JSON object per line, and takes the last one whose `type` is `done`: its `report` is the path of `report.md`, and `report.json` sits next to it. From `report.json`, the failed count is `metrics.scenarios_failed`, or `counts.findings` when burner gives no such metric; `passed` and `blocked` are `metrics.scenarios_passed` and `metrics.scenarios_blocked`, 0 when absent. Nothing else of burner's output is relied on.
+
+**A failure must reproduce.** A browser agent can misread a scenario. So when a run has a failed count above 0, the engine runs the recipe once more. Each recipe ends in one state:
+
+| State | When | At the merge |
+|---|---|---|
+| `passed` | The first run has no failure, or the second has none. In the second case the reason says `failed once, passed on the second run`. | Nothing. |
+| `failed` | Both runs have a failure. | **Blocks**: `accept` refuses without `--reason`. |
+| `unavailable` | `burner` is not on `PATH`. The reason is `burner not found`. | Informs: one warning line. |
+| `error` | burner gave no `done` event, a `done` event without a report, a `report.json` that cannot be read, or ran longer than `qa_timeout_minutes` (60 by default). The reason says which, with the last lines of burner's stderr. A second run that gives no verdict after a failed first one is an `error` too, with the first run's counts. | Informs: one warning line. |
+
+No state stops the build: the PR opens as usual, with the same public description. Only a failure that reproduces blocks the merge, the way an untried scenario does. burner being absent, not logged in or broken never does.
+
+**Where the results are.** The spec's state keeps `qa`, one item per recipe, and `status --json` gives it on every spec (`[]` without QA):
+
+| Field | Meaning |
+|---|---|
+| `recipe` | The recipe id. |
+| `state` | `passed`, `failed`, `unavailable` or `error`. |
+| `passed`, `failed`, `blocked` | The scenario counts of the last run that gave a report. |
+| `runs` | How many times burner ran: 0, 1 or 2. |
+| `report` | The path of the last `report.md`, or `null`. Read it to see each scenario's verdict. |
+| `reason` | Why, when the state needs one; `""` otherwise. |
+
+Each recipe adds `qa <recipe>: <state>` to the spec's history, before `draft pr`. The engine's notes (`.stip/state/<id>/notes.md`) gain a `## QA` section with one line per recipe: its state, the counts, the number of runs and the report. The text `status` adds `QA failed: <recipe>` to the line of such a PR.
+
+**Running it again.** After reading a report, or once burner is installed:
+
+```sh
+python3 .stip/stip.py qa <id>
+```
+
+`stip.py qa <id>` runs the spec's QA again now, on its worktree, by the same rule (a failure must reproduce), and replaces the spec's `qa` results and the `## QA` section of its notes. It prints one line per recipe, `qa/scenarios: passed, 2 passed, 0 failed, 1 blocked`, and exits 0 when every recipe passed, 1 otherwise. It exits 1 with the reason for a spec without `qa`, for a spec without a worktree (a merged one), and for an agent started by Stip.
+
+**QA and the merge.** `accept <id>` refuses, exit 1, a spec with a recipe in state `failed`: it names the recipe, its counts and its report. Fix the code and build again, run `qa <id>` again if the report shows a misread, or merge anyway with `accept <id> --reason "<why>"`, which keeps `merged with a failed QA (<recipe>): <why>` in the history. For a recipe in state `unavailable` or `error`, `accept` prints one warning line on stderr and merges. The try checklist still applies: QA is a first pass, and the ticks are yours.
+
+**A real run needs sbx-burner.** Install it so that `burner` is on `PATH`, and run `sbx login` once: without the login burner cannot start a sandbox, and the recipe ends in `error` with burner's own words. QA adds one or two burner runs to each build that lists `qa`, each within `qa_timeout_minutes`.
+
 ## Project inputs
 
 The tech lead's own files tell the team what to build: `PRODUCT.md` (the users and their journeys), `DESIGN.md` (tokens, screens, voice), `ARCHITECTURE.md` (the technical decisions) and `AGENTS.md` (how the team works). `stip-define` reads them before its first round and offers the templates in `skills/stip-define/assets/` for a missing one, which it fills with you, never alone.
@@ -500,6 +558,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `step_timeout_s`, `test_timeout_s` | 1800, 600 | Time limits for one agent step and for one test run. |
 | `ci_poll_s` | 60 | Seconds between two readings of a PR's checks. See [CI on the PR](#ci-on-the-pr). |
 | `ci_wait_s` | 1800 | The longest a run waits for one PR's CI before it leaves it `pending` for the next run. |
+| `qa_timeout_minutes` | 60 | The longest one burner run of a QA recipe may take before it is stopped and recorded as an `error`. See [QA in burner](#qa-in-burner). |
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
 | `agents.define` | `agents.builder` | The command of the agent that revises a draft from your comments. See [Revising a draft](#revising-a-draft). |
@@ -528,6 +587,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - promotion (`tests/test_stip3_promote.py`, `tests/acceptance/promote/`): the carried specs and their try records, the chain, origin refs after a fetch, a PR created or updated through a fake `gh`, the `promotion` event, the refusals, `promote --json`. Not observed yet: a promotion PR opened on GitHub;
   - the try checklist (`tests/test_stip3_try.py`, `tests/acceptance/try-checklist/`): `--ok`, `--failed` with its note, the refused marks, an agent, `try.checks`, a mark untried again when its scenario changes, `accept` refused or merged with a reason, the rejection that carries the failed scenarios. Observed on GitHub since: PRs #21, #22 and #24 merged with a reason; the cockpit shows the checklist on its PR screen;
   - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
+  - QA in burner (`tests/test_stip3_qa.py`, `tests/acceptance/qa-run/`): `burner run` called through a fake `burner`, the counts, a failure that reproduces and one that does not, burner absent, no report, an unreadable report, a timeout, an unproven build, `qa <id>`, `accept` refused or merged with a reason, the notes and `status --json`. Not observed yet: a QA run through the real sbx-burner and its `qa/scenarios` recipe;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
@@ -535,4 +595,4 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
-**Not yet built:** QA at promotion (personas, design conformance, accessibility), risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
+**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, QA at promotion (personas, design conformance, accessibility), risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
