@@ -1,0 +1,37 @@
+{
+  "id": "promote-qa",
+  "title": "run the promotion QA in burner and report it in the PR",
+  "type": "feat",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "qa-run"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    "skills/stip-build/**",
+    "skills/stip-define/**",
+    "tests/**",
+    "docs/stip3.md"
+  ],
+  "docs": [
+    "docs/stip3.md",
+    "skills/stip-define/SKILL.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "python3 .stip/stip.py promote staging --qa --dry-run",
+    "scenarios": [
+      "With qa_promote set in .stip/config.json, the dry run prints the body with ## QA at promotion before ## Before you merge.",
+      "Each row reads its state; ux/ recipes say informs, qa/ recipes say can block.",
+      "git worktree list shows no promote-staging worktree afterwards.",
+      "Failure path: remove qa_promote; promote staging --qa --dry-run exits 1 and names qa_promote.",
+      "promote staging --dry-run (without --qa) prints the body as before, without a QA section."
+    ]
+  }
+}
