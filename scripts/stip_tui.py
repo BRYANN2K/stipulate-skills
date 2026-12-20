@@ -183,6 +183,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "acceptance_tail": ((last.get("acceptance") or {}).get("tail") or "") if last else "",
         "notes_path": str(notes) if notes.is_file() else None, "evidence": evidence_view(last),
         "try": spec_try(s, engine, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
+        "qa": [q for q in st.get("qa") or [] if isinstance(q, dict)],  # the QA recipes' results, [] without QA
         **engine.review_view(s, sid, status),
     }
 
