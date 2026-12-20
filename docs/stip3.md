@@ -298,7 +298,7 @@ A fix that is green with no high or medium finding is pushed to the PR's branch,
 | `counted` | `required` when the base branch requires checks, `all` when every check counts. |
 | `failed` | The names of the counted checks that are red. |
 | `reruns`, `fixes` | The runs rerun and the fixes pushed so far. |
-| `at` | When the checks were last read. |
+| `at` | When the checks were last read. Once the CI passed, it stays the time the engine first saw it pass, even when a later run reads it again. |
 | `budget_left` | Whether the spec still has attempts and cost for a fix. |
 | `error` | What gh said when the checks could not be read, or why a fix was not pushed. |
 

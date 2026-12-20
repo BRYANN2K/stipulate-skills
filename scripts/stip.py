@@ -2347,9 +2347,12 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
         else:
             answered = True
             ci.pop("error", None)
+            passed_at = ci.get("at") if ci.get("state") == "pass" else None
             ci.update(got, at=now())
             # a PR just opened or pushed shows no check for a moment; one that still shows none has no CI
             ci["state"] = checks_state(ci) if ci["checks"] else ("pending" if waited < grace else "none")
+            if passed_at and ci["state"] == "pass":
+                ci["at"] = passed_at  # still green: `at` stays the time it was first seen passing (time.total)
         if json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True) != before:
             s.save(sid, st, ci_label(st) if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
         else:
