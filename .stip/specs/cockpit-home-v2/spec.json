@@ -1,0 +1,32 @@
+{
+  "id": "cockpit-home-v2",
+  "title": "The cockpit home shows tokens, criteria titles, the try state and a help overlay",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [
+    "packages/cockpit/README.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 5,
+  "max_cost_usd": 8.0,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go build -o /tmp/stip-cockpit ./cmd/stip-cockpit && cd ../.. && /tmp/stip-cockpit",
+    "scenarios": [
+      "During a run, the header's run line shows the cost, then the tokens in, out and cache.",
+      "Select a PR: the detail shows COST, TOKENS, the try row and ACCEPTANCE CRITERIA with titles.",
+      "Press h: the help box opens over the home; h or esc closes it; ← and → still move.",
+      "stip-cockpit --once --keys right,down prints the home with the second spec selected.",
+      "Failure case: with an engine older than the tokens spec, no token figure shows and nothing breaks."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#home",
+    "DESIGN.md#help",
+    "DESIGN.md#typography",
+    "DESIGN.md#components"
+  ]
+}
