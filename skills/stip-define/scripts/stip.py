@@ -1396,6 +1396,35 @@ def cmd_try(s: Stip, a) -> None:
         sys.exit(subprocess.call(t["command"], cwd=str(wt), shell=True))
 
 
+MERGE_METHODS = ("merge", "squash", "rebase")
+
+
+def merge_method(s: Stip) -> str:
+    """The merge method for gh: `merge_method` in the config, else the first one the repository allows
+    (a merge commit keeps stacked branches simplest, then squash, then rebase)."""
+    chosen = s.cfg.get("merge_method")
+    if chosen in MERGE_METHODS:
+        return chosen
+    p = run(["gh", "repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"], s.root)
+    try:
+        allowed = json.loads(p.out) if p.code == 0 else {}
+    except ValueError:
+        allowed = {}
+    for method, key in zip(MERGE_METHODS, ("mergeCommitAllowed", "squashMergeAllowed", "rebaseMergeAllowed")):
+        if allowed.get(key):
+            return method
+    return "merge"
+
+
+def pr_is_draft(s: Stip, pr: str) -> bool:
+    """True unless GitHub says the PR is already ready for review (a retried accept)."""
+    p = run(["gh", "pr", "view", pr, "--json", "isDraft"], s.root)
+    try:
+        return p.code != 0 or bool(json.loads(p.out).get("isDraft", True))
+    except ValueError:
+        return True
+
+
 def cmd_accept(s: Stip, a) -> None:
     st = s.load(a.id)
     if st["status"] != "pr":
@@ -1413,8 +1442,9 @@ def cmd_accept(s: Stip, a) -> None:
     if pr.startswith("http"):
         # the branch must not be checked out in a worktree when gh deletes it
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
-        steps = ([["gh", "pr", "edit", pr, "--base", target]] if stacked else []) + [
-            ["gh", "pr", "ready", pr], ["gh", "pr", "merge", pr, "--merge", "--delete-branch"]]
+        steps = ([["gh", "pr", "edit", pr, "--base", target]] if stacked else []) + (
+            [["gh", "pr", "ready", pr]] if pr_is_draft(s, pr) else []) + [
+            ["gh", "pr", "merge", pr, f"--{merge_method(s)}", "--delete-branch"]]
         for args in steps:
             p = run(args, s.root)
             if p.code != 0:

@@ -116,7 +116,7 @@ func (m model) viewWait() string {
 		}
 		body = append(body, "", "  "+sDim.Render("Nothing changed. Fix the draft, then approve it again."))
 		if w.verb() != "approve" {
-			body[len(body)-1] = "  " + sDim.Render("Nothing changed.")
+			body[len(body)-1] = "  " + sDim.Render("The engine stopped at the step above. Fix the cause, then try again.")
 		}
 	}
 	bodyH := max(6, m.h-3)

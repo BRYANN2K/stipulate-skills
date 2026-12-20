@@ -269,6 +269,33 @@ class EngineTest(unittest.TestCase):
         self.assertIn("merge(beta)", log)
         self.assertEqual(lab.state("beta")["base"], "dev")
 
+    def test_accept_on_github_uses_the_merge_method_the_repository_allows(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        st["pr"] = "https://github.com/o/lab/pull/1"
+        (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        log = self.tmp / "gh.jsonl"
+        gh = bin_dir / "gh"
+        gh.write_text(  # a repository like sbx-burner: no merge commits, and a PR already ready for review
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "open(os.environ['GH_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "if sys.argv[1:3] == ['repo', 'view']:\n"
+            "    print(json.dumps({'mergeCommitAllowed': False, 'squashMergeAllowed': True, 'rebaseMergeAllowed': True}))\n"
+            "if sys.argv[1:3] == ['pr', 'view']:\n"
+            "    print(json.dumps({'isDraft': False}))\n")
+        gh.chmod(0o755)
+        lab.stip("accept", "alpha", env={**lab.env, "PATH": f"{bin_dir}{os.pathsep}{lab.env['PATH']}", "GH_LOG": str(log)})
+        calls = [json.loads(x) for x in log.read_text().splitlines()]
+        merge = next(c for c in calls if c[:2] == ["pr", "merge"])
+        self.assertIn("--squash", merge)
+        self.assertNotIn("--merge", merge)
+        self.assertEqual([c for c in calls if c[:2] == ["pr", "ready"]], [], "a PR already ready was marked again")
+        self.assertEqual(lab.state("alpha")["status"], "merged")
+
     def test_a_step_timeout_stops_the_agent_and_its_children(self):
         lab = self.lab(step_timeout_s=3)
         lab.spec("alpha")
