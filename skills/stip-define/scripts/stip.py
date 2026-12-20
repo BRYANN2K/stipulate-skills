@@ -3317,7 +3317,13 @@ def main() -> None:
     x.add_argument("--follow", action="store_true", help="Keep printing new lines until interrupted")
     x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
     x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
-    a = p.parse_args()
+    # Before Python 3.15 argparse gives an optional positional its (empty) value as soon
+    # as it meets it, so `comment <id> --line N <text>` leaves the text over: take it here.
+    a, extra = p.parse_known_args()
+    if a.cmd == "comment" and a.text is None and len(extra) == 1 and not extra[0].startswith("-"):
+        a.text, extra = extra[0], []
+    if extra:
+        p.error("unrecognized arguments: " + " ".join(extra))
     try:
         if a.cmd in HUMAN_ONLY and os.environ.get("STIP_AGENT"):
             raise StipError(f"'{a.cmd}' is the human's command; an agent started by Stip cannot run it.")
