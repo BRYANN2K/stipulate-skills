@@ -207,3 +207,19 @@ func TestTheSelectionBackgroundRunsThroughTheColoursOfARow(t *testing.T) {
 		t.Fatalf("got %q", row)
 	}
 }
+
+// A comment is free text: one that starts with a dash must reach the engine
+// as text, not as an option, so it goes after the end-of-options marker.
+func TestACommentStartingWithADashIsSentAsTextNotAsAnOption(t *testing.T) {
+	for text, want := range map[string]string{
+		"-1 is wrong":    "comment alpha --line 1 -- -1 is wrong",
+		"--undo":         "comment alpha --line 1 -- --undo",
+		"fine - as said": "comment alpha --line 1 fine - as said",
+	} {
+		m, dir := contractFixture(t, numbered(3), nil)
+		m.replay(parseKeys("c," + text + ",enter"))
+		if got := calls(dir); got != want {
+			t.Errorf("comment %q ran %q, want %q", text, got, want)
+		}
+	}
+}

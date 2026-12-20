@@ -461,9 +461,15 @@ func (m model) updateAsk(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "untried":
 			return m, m.engineCmd("accept", a.id, "--untried", text)
 		case "comment":
+			// A comment is free text: one that starts with a dash goes after the
+			// end-of-options marker, or the engine would read it as an option.
+			args := []string{"comment", a.id, "--line", itoa(a.line)}
+			if strings.HasPrefix(text, "-") {
+				args = append(args, "--")
+			}
 			return m, m.engineRun(bgRunMsg{back: scrSpec, quiet: true,
 				busy: "saving your comment on line " + itoa(a.line) + " of " + a.id},
-				"comment", a.id, "--line", itoa(a.line), text)
+				append(args, text)...)
 		}
 		return m, nil
 	}
