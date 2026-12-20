@@ -4,6 +4,7 @@ The JSON is versioned by `schema_version`. These tests pin the fields the
 cockpit (packages/cockpit) relies on.
 """
 import json
+import time
 import sys
 import tempfile
 import unittest
@@ -147,6 +148,51 @@ class StatusJsonTest(unittest.TestCase):
         self.assertNotIn("scan", text, "a check that does not count was reported as the red CI")
         self.assertIn("CI fail: commitlint", lab.stip("status").stdout)
         self.assertIn("CI !", lab.stip("tui", "--once").stdout)
+
+
+class TimeTest(unittest.TestCase):
+    """`time` on a started spec: the agents' own seconds and the seconds until it was ready."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.lab = Lab(Path(self._tmp.name))
+        self.lab.spec("alpha")
+        self.lab.stip("run")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def time_of(self, **fields) -> dict:
+        p = self.lab.root / ".stip/state/alpha.json"
+        st = json.loads(p.read_text())
+        st.update(fields)
+        p.write_text(json.dumps(st))
+        model = json.loads(self.lab.stip("status", "--json").stdout)
+        return next(v for v in model["specs"] if v["id"] == "alpha")["time"]
+
+    def test_a_revision_and_a_step_without_seconds_count_as_zero(self):
+        steps = self.lab.root / ".stip/state/alpha/steps"
+        before = self.time_of()["agents"]
+        for name, meta in (("90-revise", '{"kind": "revise", "seconds": 500}'), ("91-fix", '{"kind": "fix"}'),
+                           ("92-fix", "not json"), ("93-fix", '{"kind": "fix", "seconds": "long"}')):
+            (steps / name).mkdir()
+            (steps / name / "meta.json").write_text(meta)
+        (steps / "94-fix").mkdir()  # a step that never wrote its meta
+        self.assertEqual(self.time_of()["agents"], before)
+        (steps / "95-ci-fix-1").mkdir()
+        (steps / "95-ci-fix-1" / "meta.json").write_text('{"kind": "ci-fix-1", "seconds": 600}')
+        self.assertAlmostEqual(self.time_of()["agents"], before + 600, delta=0.2)
+
+    def test_the_total_runs_until_now_while_the_ci_is_red_and_stops_when_it_passes(self):
+        ago = lambda s: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - s))
+        red = self.time_of(started_at=ago(7200), finished_at=ago(6000), ci={"state": "fail", "checks": [], "at": ago(5000)})
+        self.assertAlmostEqual(red["total"], 7200, delta=120)
+        green = self.time_of(ci={"state": "pass", "checks": [], "at": ago(3600)})
+        self.assertAlmostEqual(green["total"], 3600, delta=5)
+        merged = self.time_of(status="merged")
+        self.assertAlmostEqual(merged["total"], 3600, delta=5)
+        self.assertAlmostEqual(self.time_of(ci={"state": "pass", "checks": []})["total"], 1200, delta=5)  # no `at`: the PR's time
+        self.assertEqual(self.time_of(started_at="yesterday"), None)
 
 
 class TokensTest(unittest.TestCase):
