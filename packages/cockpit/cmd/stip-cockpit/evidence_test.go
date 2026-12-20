@@ -24,7 +24,7 @@ func plainLines(lines []string) string {
 func TestTheEvidenceBlockShowsTheCommitTheCommandsAndTheDocs(t *testing.T) {
 	e := evidenceOf(t, `{"head": "1a2b3c4d5e6f7a8b9c0d", "acceptance": {"cmd": "python3 -m unittest", "code": 0},
  "check": {"cmd": "make check", "code": 2}, "docs": [{"path": "docs/stip3.md", "ok": true}, {"path": "README.md", "ok": false}]}`)
-	got := plainLines(evidenceLines(e, 80))
+	got := plainLines(evidenceLines(e, nil, 80))
 	want := "EVIDENCE  on 1a2b3c4d5e\n✓ python3 -m unittest → exit 0\n✗ make check → exit 2\n✓ docs/stip3.md\n✗ README.md missing"
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
@@ -33,7 +33,7 @@ func TestTheEvidenceBlockShowsTheCommitTheCommandsAndTheDocs(t *testing.T) {
 
 func TestTheEvidenceBlockSaysWhenThereIsNoCheck(t *testing.T) {
 	e := evidenceOf(t, `{"head": "1a2b", "acceptance": {"cmd": "t", "code": 1}, "check": null, "docs": []}`)
-	got := plainLines(evidenceLines(e, 80))
+	got := plainLines(evidenceLines(e, nil, 80))
 	if want := "EVIDENCE  on 1a2b\n✗ t → exit 1\n· no check"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -42,7 +42,7 @@ func TestTheEvidenceBlockSaysWhenThereIsNoCheck(t *testing.T) {
 func TestALongEvidenceCommandWrapsInsideTheColumn(t *testing.T) {
 	cmd := strings.Repeat("python3 -m unittest ", 6) + "end"
 	e := &Evidence{Head: "1a2b3c4d5e6f", Acceptance: &EvidenceRun{Cmd: cmd, Code: 0}}
-	lines := evidenceLines(e, 40)
+	lines := evidenceLines(e, nil, 40)
 	for _, l := range lines {
 		if lipgloss.Width(l) > 40 {
 			t.Errorf("line wider than the column: %q", l)
@@ -55,7 +55,7 @@ func TestALongEvidenceCommandWrapsInsideTheColumn(t *testing.T) {
 }
 
 func TestNoEvidenceGivesNoBlockAndThePRScreenKeepsItsSections(t *testing.T) {
-	if l := evidenceLines(nil, 80); l != nil {
+	if l := evidenceLines(nil, nil, 80); l != nil {
 		t.Errorf("a block without evidence: %q", l)
 	}
 	m, _ := press(t, prModelOn(t), "p")

@@ -395,15 +395,23 @@ func (m model) openPR(s *Spec) tea.Cmd {
 	return m.say("No PR yet for "+s.ID+".", false)
 }
 
-// merge accepts a PR: at once when every try scenario is ok or the spec has
-// none, with a reason otherwise. The engine keeps the reason and enforces the rule.
+// merge accepts a PR: at once when every try scenario is ok (or the spec has
+// none) and no QA recipe failed, with a reason otherwise. One prompt names
+// both. The engine keeps the reason and enforces the rule.
 func (m model) merge(s *Spec) (model, tea.Cmd) {
 	if s.Status != "pr" {
 		return m, m.say(s.ID+" has no PR to merge (status "+s.Status+").", false)
 	}
+	var why []string
+	if failed := qaFailed(s.QA); len(failed) > 0 {
+		why = append(why, "QA failed: "+strings.Join(failed, ", ")+".")
+	}
 	n := len(s.Try.list())
 	if ok, _ := s.Try.tally(); ok < n {
-		m.ask = newAsk("reason", s.ID, fmt.Sprintf("%d of %d try scenarios are ok. Why merge %s anyway? It stays in its history.", ok, n, s.ID))
+		why = append(why, fmt.Sprintf("%d of %d try scenarios are ok.", ok, n))
+	}
+	if len(why) > 0 {
+		m.ask = newAsk("reason", s.ID, strings.Join(why, " ")+" Why merge "+s.ID+" anyway? It stays in its history.")
 		return m, nil
 	}
 	return m, m.engineCmd("accept", s.ID)

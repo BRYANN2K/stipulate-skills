@@ -1,0 +1,31 @@
+{
+  "id": "cockpit-qa",
+  "title": "show each spec's QA results in the cockpit",
+  "type": "feat",
+  "scope": "cockpit",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "qa-run"
+  ],
+  "files": [
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [],
+  "risk": "low",
+  "max_attempts": 6,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go build -o /tmp/stip-cockpit ./cmd/stip-cockpit && /tmp/stip-cockpit",
+    "scenarios": [
+      "Open the PR screen (p) of a spec with QA: EVIDENCE ends with a QA line per recipe, its sign and counts.",
+      "A recipe unavailable (no burner) shows · and its reason.",
+      "Press m on a spec whose QA failed: the cockpit asks why, naming the recipe; esc cancels.",
+      "Failure path: a spec without qa: the EVIDENCE block is as before."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#pr-checklist"
+  ]
+}

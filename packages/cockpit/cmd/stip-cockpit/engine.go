@@ -127,6 +127,19 @@ type Evidence struct {
 	Docs       []EvidenceDoc `json:"docs"`
 }
 
+// QAResult is one QA recipe of a spec, as the engine left it: passed, failed,
+// unavailable or error, with its counts and the reason when there is one.
+type QAResult struct {
+	Recipe  string `json:"recipe"`
+	State   string `json:"state"`
+	Passed  int    `json:"passed"`
+	Failed  int    `json:"failed"`
+	Blocked int    `json:"blocked"`
+	Runs    int    `json:"runs"`
+	Report  string `json:"report"`
+	Reason  string `json:"reason"`
+}
+
 // EvidenceRun is one command the engine ran, with its exit code.
 type EvidenceRun struct {
 	Cmd  string `json:"cmd"`
@@ -218,6 +231,7 @@ type Spec struct {
 	Decisions      []Decision  `json:"decisions"`
 	Review         Review      `json:"review"`
 	Evidence       *Evidence   `json:"evidence"`
+	QA             []QAResult  `json:"qa"` // absent or empty: no QA
 	Findings       string      `json:"findings"`
 	Live           Live        `json:"live"`
 	Worktree       string      `json:"worktree"`
