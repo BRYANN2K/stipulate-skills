@@ -70,6 +70,18 @@ It has no logic of its own. It reads `status --json` again whenever a file under
 - `a` approves only once the contract and its tests have been scrolled to the end.
 - `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`.
 
+The home's detail shows the CI of the selected spec's PR in a `CI` row, under the `PR` row, as the engine follows it (`ci` in `status --json`):
+
+| CI | The `CI` row | Reads as |
+|---|---|---|
+| green | `✓ 2/2` | Two required checks out of two pass. A failing optional check is named and marked: `failed: GitGuardian Security Checks (optional)` |
+| pending | `pending 1/2` | One required check out of two is done |
+| red | `✗ commitlint  ·  rerun 1  ·  fix 1` | The required checks that failed, and the reruns and fixes the engine spent so far |
+
+When the base branch requires no check, every check counts. A long list keeps its first four names, then `+N more`. A green or pending row adds `rerun N` and `fix N` when the engine spent some. A PR without CI, or an engine that prints no `ci`, gets no row.
+
+A red CI the engine could not fix waits for you: the header's "needs you" line counts it (`1 red CI ✗`, `2 red CIs ✗`), and the "needs you" view lists the spec with `✗` and `CI red`. The cockpit has no key for it. Fix it on the PR's branch or send the spec back with `r`; while the spec has budget left, the next run reruns or fixes it.
+
 The curses monitor (`tui`) stays, with no dependency, for machines without the cockpit.
 
 ## For tools and bots
