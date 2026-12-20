@@ -36,10 +36,21 @@ Split the idea into specs that can each be reviewed and merged alone, small enou
 For each spec, run `python3 .stip/stip.py new <id> --title "<title>"` and fill `.stip/drafts/<id>/`:
 
 - `contract.md`: why, scope, out of scope, acceptance criteria in EARS form ("When <trigger>, the system shall <response>"), the builders' latitude (what they decide alone and what they must park), risks and how to revert.
+- `## How it is tested` in `contract.md`: one entry per criterion, so the tech lead approves the tests without reading their code. Each entry is a short title, the steps of the test in plain words, then each result it expects after `→`:
+
+  ```
+  ## How it is tested
+  - AC-1: The answer is 42
+    1. Import the module.
+    2. Call answer() with no argument.
+    → It returns 42.
+  ```
+
+  Write what the tests really do, and update the entry when a test changes. The cockpit shows the entry beside the contract, and `no steps written` for a criterion without one.
 - `spec.json`: the acceptance command, `depends_on`, `files`, the `docs` to update, the `inputs` it relies on, `risk`, `max_attempts`, `max_cost_usd`, and a `try` kit (one command and three to five scenarios, one of them a failure case). For a web app, also set `try.port` (the port the app listens on) and, when `/` is not the right page to probe, `try.health` (an HTTP path): with a port, the tech lead's `try <id> --run` starts the app in a disposable sandbox through `burner preview` instead of on their machine, so `try.command` must start the server in the foreground on that port. Leave `try.port` out for a CLI or a library. Leave `questions` empty only when nothing is open: the engine refuses to approve otherwise.
 - `inputs` in `spec.json`: each project input the spec relies on, as a whole file (`PRODUCT.md`) or one section (`DESIGN.md#answer-screen`, the heading's anchor). Commit those files to the base branch first. Approval records each cited text, the builders and the reviewer receive it, and a spec whose cited text changes before its build waits for a new approval.
-- `tests/`: acceptance tests that exercise the system from the outside, the way a user would (CLI, HTTP, public module API), with the failure path included. Name each test after its criterion (`AC-1 ...`). Tests run from the project root, so never use paths relative to the test file.
+- `tests/`: acceptance tests that exercise the system from the outside, the way a user would (CLI, HTTP, public module API), with the failure path included. Name each test after its criterion (`AC-1 ...`, `test_ac1_...` or `TestAC1...`): the engine lists the tests under their criterion from these names. Tests run from the project root, so never use paths relative to the test file.
 
-Run `python3 .stip/stip.py draft-test <id>` and check that each test fails for the right reason (missing behaviour, not a broken test). A test that can never pass ruins a night, so for a medium or high risk spec, prove the suite is passable with a throwaway prototype outside the repository, then delete it.
+Run `python3 .stip/stip.py draft-test <id>` and check that each test fails for the right reason (missing behaviour, not a broken test). It also prints a line for each criterion without an entry (`AC-2 has no entry in How it is tested`, also for the template's unedited `<...>` example) or with a title only (`AC-2 has no steps or results in How it is tested`): write the entry. A test that can never pass ruins a night, so for a medium or high risk spec, prove the suite is passable with a throwaway prototype outside the repository, then delete it.
 
 Present the result compactly: the specs and their order, each criterion in one line, what builders decide alone, and what is out of scope. Then stop. The decision to approve is the user's. When the user says in the chat that they approve specs they name ("I approve events-log", "je valide events-log"), run `python3 .stip/stip.py approve <id> --said "<their words>"` for exactly those specs, quoting their message as written. Do not approve on inference, on silence, on a vague "looks good" that names no spec, or on your own judgment: ask which specs they approve instead. The user can also approve from the cockpit or type `! python3 .stip/stip.py approve <id>` themselves. Approved specs are built by the next `python3 .stip/stip.py run` (see `stip-build`).

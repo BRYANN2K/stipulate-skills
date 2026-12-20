@@ -1,0 +1,41 @@
+{
+  "id": "test-plan",
+  "title": "Contracts say how each criterion is tested, and status --json shows it",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "tokens"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "skills/stip-build/scripts/stip.py",
+    "skills/stip-build/scripts/stip_tui.py",
+    "skills/stip-define/scripts/stip.py",
+    "skills/stip-define/scripts/stip_tui.py",
+    "tests/test_stip3_engine.py",
+    "tests/test_stip3_status_json.py",
+    "tests/fixtures/stip3_fake_agent.py",
+    "skills/stip-define/SKILL.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "low",
+  "max_attempts": 5,
+  "max_cost_usd": 6.0,
+  "questions": [],
+  "try": {
+    "command": "python3 .stip/stip.py status --json | python3 -c \"import json,sys; d=json.load(sys.stdin); [print(x['id'], c['id'], repr(c.get('title')), len(c.get('steps', [])), 'steps', c.get('tests')) for x in d['drafts'] + d['specs'] for c in x['criteria']]\"",
+    "scenarios": [
+      "The drafts of this wave (tokens, revise, the cockpit specs) show a title, steps and tests on each criterion.",
+      "An older merged spec, written before the section existed, shows empty titles and no crash.",
+      "stip.py new on a scratch id writes a contract with the How it is tested section.",
+      "Failure case: remove one entry from a draft, run draft-test: it names that criterion."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#contract-comment"
+  ]
+}

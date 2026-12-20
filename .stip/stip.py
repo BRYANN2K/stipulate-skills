@@ -255,15 +255,141 @@ PYTEST_AC = re.compile(r"(AC[-_]\d+)\S*\s+(PASSED|FAILED|ERROR)", re.I)
 GO_AC = re.compile(r"--- (PASS|FAIL): \S*?(AC_?\d+)", re.I)
 
 
+PLAN_HEADING = re.compile(r"^##\s+how it is tested\s*$", re.I)
+PLAN_STEP = re.compile(r"^\s*\d+[.)]\s+(.*)$")
+PLAN_EXPECT = re.compile(r"^\s*(?:→|->)\s*(.*)$")
+PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # an item of the template nobody has written yet
+CONTRACT_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+# A test is named by its definition (a function, a method, a class), never by a call, a comment or a string.
+TEST_NAME_AC = re.compile(
+    r"(?:\b(?:def|class|func|function|fun|fn|void|sub)\s+(?:\([^)\n]*\)\s*)?(test_?ac[-_]?(\d+)(?!\d)\w*)"
+    r"|^[ \t]*(test_?ac[-_]?(\d+)(?!\d)\w*)[ \t]*\([ \t]*\)[ \t]*\{)", re.I | re.M)
+TEST_TITLE_AC = re.compile(r"""\b(?:test|it|describe|Run)\s*\(\s*(["'`])(AC-(\d+)\b.*?)\1""")
+TEST_DIRS_SKIPPED = {"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__"}
+TEST_FILE_MAX = 512_000  # bytes: a bigger file is data or a bundle, not a test someone reads
+NO_PLAN = {"title": "", "steps": [], "expect": []}
+
+
+def fenced_lines(lines: list[str]) -> set[int]:
+    """The indexes of the lines of fenced code blocks, fences included. A block ends at a fence
+    of the same character, at least as long, with nothing after it. A fence that never closes
+    is plain text: it hides nothing."""
+    out: set[int] = set()
+    start = mark = None
+    for i, line in enumerate(lines):
+        m = CONTRACT_FENCE.match(line)
+        if not m:
+            continue
+        if mark is None:
+            if m.group(1)[0] == "~" or "`" not in m.group(2):
+                start, mark = i, m.group(1)
+        elif m.group(1)[0] == mark[0] and len(m.group(1)) >= len(mark) and not m.group(2).strip():
+            out.update(range(start, i + 1))
+            mark = None
+    return out
+
+
+def contract_lines(text: str):
+    """Each line of a contract with whether it belongs to its `## How it is tested` section.
+    The lines of a fenced code block are an example: they are left out, so they are never a
+    heading, a criterion or an entry."""
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    plan = False
+    for i, line in enumerate(lines):
+        if i in fenced:
+            continue
+        if line.startswith("## "):
+            plan = bool(PLAN_HEADING.match(line))
+            continue
+        yield line, plan
+
+
 def contract_criteria(text: str) -> list[dict]:
-    """The acceptance criteria of a contract: lines such as `- AC-1: When ...`."""
+    """The acceptance criteria of a contract: lines such as `- AC-1: When ...`.
+    The entries of `## How it is tested` say how a criterion is tested: they never add one."""
     out, seen = [], set()
-    for line in text.splitlines():
-        m = AC_LINE.match(line)
+    for line, plan in contract_lines(text):
+        m = None if plan else AC_LINE.match(line)
         if m and m.group(1) not in seen:
             seen.add(m.group(1))
             out.append({"id": m.group(1), "text": m.group(2).strip()})
     return out
+
+
+def test_plan(text: str) -> dict[str, dict]:
+    """The `## How it is tested` section of a contract, by criterion: a title, the numbered
+    steps and the expected results (`→` lines). A step or a result that goes on over indented
+    lines is one string. What cannot be read is left out: a bad section never fails."""
+    plan: dict[str, dict] = {}
+    entry = parts = None  # the entry being read, and the words of its item still open
+    for line, inside in contract_lines(text):
+        if not inside:
+            continue
+        ac, step, expect = AC_LINE.match(line), PLAN_STEP.match(line), PLAN_EXPECT.match(line)
+        if ac:
+            entry, parts = {"title": [ac.group(2)], "steps": [], "expect": []}, None
+            plan.setdefault(ac.group(1), entry)  # the first entry of a criterion wins
+            parts = entry["title"]
+        elif entry is not None and (step or expect):
+            parts = [(step or expect).group(1)]
+            entry["steps" if step else "expect"].append(parts)
+        elif parts is not None and line.strip() and line[:1].isspace():
+            parts.append(line)
+        else:
+            parts = None
+    join = lambda words: " ".join(" ".join(words).split())
+    return {k: {"title": join(v["title"]), "steps": [join(x) for x in v["steps"]],
+                "expect": [join(x) for x in v["expect"]]} for k, v in plan.items()}
+
+
+def plan_gap(entry: dict | None) -> str:
+    """What an entry of `## How it is tested` lacks, in the words `draft-test` prints, or `""`.
+    The template's `<...>` items are not written."""
+    entry = entry or NO_PLAN
+    written = lambda x: bool(x) and not PLACEHOLDER.match(x)
+    if any(written(x) for x in entry["steps"] + entry["expect"]):
+        return ""
+    return "no steps or results" if written(entry["title"]) else "no entry"
+
+
+def test_files(tests_dir: Path):
+    """The files of a tests folder worth reading for test names: not the vendored, built or
+    hidden trees, not the files too big to be a test."""
+    for folder, dirs, names in os.walk(tests_dir):
+        dirs[:] = sorted(d for d in dirs if d not in TEST_DIRS_SKIPPED and not d.startswith("."))
+        for name in sorted(names):
+            p = Path(folder, name)
+            try:
+                if p.is_file() and p.stat().st_size <= TEST_FILE_MAX:
+                    yield p
+            except OSError:
+                continue
+
+
+def criterion_tests(tests_dir: Path) -> dict[str, list[str]]:
+    """The tests of a folder named after a criterion, by criterion: a function, a method or a
+    class defined as `test_ac13_...` or `TestAC13...`, or a test whose name starts with `AC-13`."""
+    found: dict[str, list[str]] = {}
+    for p in sorted(test_files(tests_dir)):
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        hits = [(m.start(m.lastindex), m.group(m.lastindex + 1), m.group(m.lastindex))
+                for m in TEST_NAME_AC.finditer(text)]
+        hits += [(m.start(2), m.group(3), m.group(2)) for m in TEST_TITLE_AC.finditer(text)]
+        for _, n, name in sorted(hits):
+            names = found.setdefault(f"AC-{int(n)}", [])
+            if name not in names:
+                names.append(name)
+    return found
+
+
+def planned_criteria(criteria: list[dict], contract: str, tests_dir: Path) -> list[dict]:
+    """Criteria with how each is tested: `title`, `steps`, `expect` and `tests`, empty when unwritten."""
+    plan, tests = test_plan(contract), criterion_tests(tests_dir)
+    return [{**c, **plan.get(c["id"], NO_PLAN), "tests": tests.get(c["id"], [])} for c in criteria]
 
 
 def criteria_results(output: str, code: int, ids: list[str]) -> dict[str, bool]:
@@ -774,6 +900,15 @@ CONTRACT_TEMPLATE = """# {sid}: {title}
 - AC-1: When <trigger>, the system shall <observable response>.
 - AC-2: If <failure condition>, then the system shall <response>.
 
+## How it is tested
+- AC-1: <a short title>
+  1. <a step of the test, in plain words>
+  2. <the next step>
+  → <a result the test expects>
+- AC-2: <a short title>
+  1. <a step>
+  → <an expected result>
+
 ## Builders' latitude
 - Decide alone: <naming, internal structure, reversible choices inside the owned files>
 - Park: <scope, public API, data migration, new dependency, security>
@@ -806,6 +941,13 @@ def cmd_draft_test(s: Stip, a) -> None:
     r, cmd = run_draft_tests(s, a.id)
     print(tail(r.out + r.err))
     print(f"\n[draft-test] {cmd} -> exit {r.code}")
+    contract = s.draft(a.id) / "contract.md"
+    text = contract.read_text() if contract.exists() else ""
+    plan = test_plan(text)
+    for c in contract_criteria(text):
+        gap = plan_gap(plan.get(c["id"]))
+        if gap:
+            print(f"{c['id']} has {gap} in How it is tested")
     sys.exit(r.code)
 
 

@@ -94,7 +94,9 @@ def run_state(s) -> dict:
 
 def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
     sid, status = st["id"], st["status"]
-    criteria = st.get("criteria") or engine.contract_criteria(s.contract_text(sid, st))
+    contract = s.contract_text(sid, st)
+    criteria = engine.planned_criteria(st.get("criteria") or engine.contract_criteria(contract), contract,
+                                       tests_dir(s, sid, st))
     evidence = st.get("evidence") or []
     last = evidence[-1] if evidence else {}
     results = last.get("criteria") or {}
@@ -210,7 +212,8 @@ def drafts(s, engine, states: dict) -> list[dict]:
         spec = read_json(d / "spec.json")
         contract = (d / "contract.md").read_text() if (d / "contract.md").exists() else ""
         out.append({"id": d.name, "title": spec.get("title", d.name), "questions": list(spec.get("questions") or []),
-                    "criteria": engine.contract_criteria(contract), "inputs": list(spec.get("inputs") or []),
+                    "criteria": engine.planned_criteria(engine.contract_criteria(contract), contract, d / "tests"),
+                    "inputs": list(spec.get("inputs") or []),
                     "contract_path": str(d / "contract.md"), "tests_path": str(d / "tests"),
                     "rejected": states.get(d.name, {}).get("rejection", "")})
     return out
