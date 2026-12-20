@@ -88,7 +88,7 @@ The cockpit is the tech lead's terminal view of a Stip 3 project. These screens 
 
 - Purpose: see what waits for you, and open it.
 - Header: the logo, then `stip · <project> › <base>`; `N need you` with its split (`2 PRs to review · 1 red CI`); `N building` with their ids; the proven bar (`41 %` proven, `0 % merged`, `9 specs`); the run line `run active · 01:12 · $8.94 · tokens 2.41M in 186k out 1.92M cache`, which totals the cost and tokens of every spec.
-- List, left: `NEEDS YOU`, `BUILDING` (spinner and step), `WAITING` (what it waits for), `MERGED`.
+- List, left, one column in groups: `NEEDS YOU` (each item with its reason and PR number), `BUILDING` (spinner and step; a PR whose CI still runs shows `CI k/n`), `WAITING` (what it waits for, in the engine's words), `DRAFTS` (drafts not in `NEEDS YOU`, hidden when there is none), `MERGED` (latest first). An empty `NEEDS YOU` says `nothing waits for you`, another empty group `none`. `↑↓` move through every group and skip the group titles; there is no VIEW column.
 - Detail, right, for the selected spec: title, PR number and size, one-line summary; then four state rows: criteria (`✓ 8/8 criteria proven by the engine on the last commit`), CI, review (`◆ review ok · 1 medium left for you · 4 low · 3 nit`), try (`· not tried 0/5 checks · p opens the checklist`, or `✓ tried 5/5 ok`, or `✗ 1 failed`); then `COST` (`$2.56 · try 1/6 · agents 21 min · total 38 min`: the agents' own time, CI fixes included, then the time from the start until the PR was ready, its CI green; an older engine shows `28 min` alone) and `TOKENS` (`612k in 41k out 498k cache`); then `ACCEPTANCE CRITERIA`, one line per criterion: sign, id, title.
 - Keys: `enter` open · `c` contract · `p` PR · `l` live · `↑↓` move · `h` help · `q` quit.
 - Empty: `No spec yet: write one with stip-define, then approve it.`
@@ -134,6 +134,7 @@ The cockpit is the tech lead's terminal view of a Stip 3 project. These screens 
 - Then `DECIDE`: `m` merge into `<base>`, `when all N are ok, or with a reason` (with an item not ok, `m` asks for the reason); `r` send it back, with the failed items and their notes; `d` the diff; `o` open on GitHub.
 - Keys: `↑↓` check · `enter` run · `space` ok · `x` failed · `m` merge · `r` send back · `d` diff · `esc` back · `h` help.
 - Empty: a spec without try scenarios shows `No try scenario to check.`; `m` merges it at once.
+- Narrow: under 100 columns, one column: `TRY IT` and `DECIDE` first, then the left column's sections; `pgup`/`pgdn` scroll it, `↑↓` still move the checklist.
 - Error: a merge the engine refuses stays on the wait screen with its reasons.
 
 ### Live
