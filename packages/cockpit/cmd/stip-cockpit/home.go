@@ -267,14 +267,22 @@ func (m model) needsLabel() string {
 	}
 	var parts []string
 	for _, k := range order {
-		parts = append(parts, fmt.Sprintf("%d %s", count[k], needNoun(k, count[k])))
+		part := sDim.Render(fmt.Sprintf("%d %s", count[k], needNoun(k, count[k])))
+		if k == "ci" { // the engine could not fix it: red, with the mark of its row in the SPEC column
+			part = sRed.Render(fmt.Sprintf("%d %s ✗", count[k], needNoun(k, count[k])))
+		}
+		parts = append(parts, part)
 	}
-	return sAmber.Render(fmt.Sprintf("%d", n)) + sDim.Render("  ·  "+strings.Join(parts, "  ·  "))
+	sep := sDim.Render("  ·  ")
+	return sAmber.Render(fmt.Sprintf("%d", n)) + sep + strings.Join(parts, sep)
 }
 
 func needNoun(kind string, n int) string {
 	noun := map[string]string{"question": "question", "review": "PR to review", "unproven": "PR not proven",
-		"changed": "changed spec", "approve": "draft to approve", "error": "error", "warning": "warning"}[kind]
+		"changed": "changed spec", "approve": "draft to approve", "error": "error", "warning": "warning", "ci": "red CI"}[kind]
+	if noun == "" {
+		noun = kind
+	}
 	if n > 1 {
 		noun = strings.Replace(noun+"s", "PR to reviews", "PRs to review", 1)
 		noun = strings.Replace(noun, "PR not provens", "PRs not proven", 1)
@@ -397,6 +405,8 @@ func (m model) rowMark(it item) (string, string) {
 			return sBlue.Render("○"), sBlue.Render("approve")
 		case "error":
 			return sRed.Render("✗"), sRed.Render("error")
+		case "ci":
+			return sRed.Render("✗"), sRed.Render("CI red")
 		case "warning":
 			return sAmber.Render("!"), sAmber.Render("input")
 		}
@@ -521,11 +531,76 @@ func (m model) detail(w int) string {
 	if s.PR != "" {
 		add(kv("PR", s.PR, w, sBlue)...)
 	}
+	if v, style := ciRow(s.CI); v != "" {
+		add(kv("CI", v, w, style)...)
+	}
 	add("", sDim.Render(fmt.Sprintf("criteria  %d/%d  ", s.Passing, s.Total))+dots(s.Passing, s.Total, 20))
 	for _, c := range s.Criteria {
 		add(kvMark(critMark(c), c.ID+" "+c.Text, w)...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// ciRow is the value of the detail's CI row and its colour; "" when the PR
+// has no CI to show. The engine decides the state; the row only says which
+// checks stand behind it.
+func ciRow(ci CI) (string, lipgloss.Style) {
+	var counted, done, passing int
+	var failed, optional []string
+	for _, c := range ci.Checks {
+		if !ci.counts(c) {
+			if c.red() {
+				optional = append(optional, checkName(c.Name)+" (optional)")
+			}
+			continue
+		}
+		counted++
+		if c.Bucket != "pending" {
+			done++
+		}
+		switch {
+		case c.red():
+			failed = append(failed, checkName(c.Name))
+		case c.Bucket != "pending":
+			passing++
+		}
+	}
+	var parts []string
+	style := sSoft
+	switch ci.State {
+	case "pass":
+		parts = append(parts, fmt.Sprintf("✓ %d/%d", passing, counted))
+		if len(optional) > 0 {
+			parts = append(parts, "failed: "+shortList(optional))
+		}
+	case "pending":
+		style = sAmber
+		parts = append(parts, fmt.Sprintf("pending %d/%d", done, counted))
+	case "fail":
+		style = sRed
+		parts = append(parts, strings.TrimSpace("✗ "+shortList(failed)))
+	default:
+		return "", style
+	}
+	if ci.State == "fail" || ci.Reruns > 0 {
+		parts = append(parts, fmt.Sprintf("rerun %d", ci.Reruns))
+	}
+	if ci.State == "fail" || ci.Fixes > 0 {
+		parts = append(parts, fmt.Sprintf("fix %d", ci.Fixes))
+	}
+	return strings.Join(parts, "  ·  "), style
+}
+
+// checkName keeps a check's name readable in a list: its first 32 cells.
+func checkName(name string) string { return truncate(strings.Join(strings.Fields(name), " "), 32) }
+
+// shortList joins the first four names and counts the rest.
+func shortList(names []string) string {
+	const keep = 4
+	if len(names) <= keep {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:keep], ", ") + fmt.Sprintf(", +%d more", len(names)-keep)
 }
 
 // kvMark is a criterion or a question: a mark, then the text wrapped under itself.
