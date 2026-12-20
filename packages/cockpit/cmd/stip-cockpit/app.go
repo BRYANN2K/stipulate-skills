@@ -45,7 +45,8 @@ type model struct {
 	pr   *prModel
 	live *liveModel
 
-	ask *askModel // a one-line answer, while one is asked
+	ask  *askModel // a one-line answer, while one is asked
+	help bool      // the help box is drawn over the screen
 
 	note   string // the status line: the last command and how it ended
 	noteOK bool
@@ -170,6 +171,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.ask != nil {
 			return m.updateAsk(msg)
 		}
+		if m.help { // the help is over the screen: only closing it, or leaving, does something
+			switch msg.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "h", "esc", "q":
+				m.help = false
+			}
+			return m, nil
+		}
 		switch msg.String() {
 		case "ctrl+c":
 			return m, tea.Quit
@@ -229,7 +239,7 @@ func (m model) View() string {
 			v = m.viewWait()
 		}
 	}
-	return paintBG(fit(v, m.w, m.h), m.w)
+	return paintBG(m.withHelp(fit(v, m.w, m.h)), m.w)
 }
 
 // ---------- commands run for you ------------------------------------------------

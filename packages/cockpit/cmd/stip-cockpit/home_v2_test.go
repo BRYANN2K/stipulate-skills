@@ -80,3 +80,60 @@ func TestTheTryRowFollowsTheChecklist(t *testing.T) {
 		t.Errorf("a spec without checks has no try row:\n%s", view)
 	}
 }
+
+func TestHOpensTheHelpOverTheHomeAndHOrEscClosesIt(t *testing.T) {
+	m := v2(t, "", "untried")
+	if !strings.Contains(plain(m), "h help") {
+		t.Fatal("the key bar should end with h help")
+	}
+	m, _ = press(t, m, "h")
+	view := plain(m)
+	for _, want := range []string{"The list", "The signs", "The header", "Keys", "read again from the cache", "stip cockpit"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the help lacks %q:\n%s", want, view)
+		}
+	}
+	for _, l := range strings.Split(view, "\n") {
+		if n := len([]rune(l)); n > 150 {
+			t.Fatalf("the help widens the screen to %d cells: %q", n, l)
+		}
+	}
+	if got := len(strings.Split(view, "\n")); got != 44 {
+		t.Fatalf("the help changes the screen's height to %d", got)
+	}
+	m, _ = press(t, m, "down") // a key of the home does nothing behind the help
+	if m.home.view != 0 || !m.help {
+		t.Fatal("the help should swallow the home's keys")
+	}
+	for _, k := range []string{"h", "esc"} {
+		closed, _ := press(t, m, k)
+		if view := plain(closed); strings.Contains(view, "The signs") || !strings.Contains(view, "ACCEPTANCE CRITERIA") {
+			t.Errorf("%s should close the help:\n%s", k, view)
+		}
+	}
+}
+
+func TestTheArrowsStillMoveBetweenTheColumns(t *testing.T) {
+	m, _ := press(t, v2(t, ""), "right")
+	if m.home.col != 1 {
+		t.Fatal("right should go to the SPEC column")
+	}
+	if m, _ = press(t, m, "left"); m.home.col != 0 {
+		t.Fatal("left should go back to the VIEW column")
+	}
+}
+
+func TestTheHelpFitsTheSmallestTerminal(t *testing.T) {
+	m := v2(t, "", "untried")
+	m.w, m.h = 80, 24
+	m, _ = press(t, m, "h")
+	lines := strings.Split(plain(m), "\n")
+	if len(lines) != 24 {
+		t.Fatalf("%d lines in a terminal of 24", len(lines))
+	}
+	for _, l := range lines {
+		if n := len([]rune(l)); n > 80 {
+			t.Fatalf("a line of %d cells in a terminal of 80: %q", n, l)
+		}
+	}
+}

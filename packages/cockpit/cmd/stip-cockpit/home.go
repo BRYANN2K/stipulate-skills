@@ -113,8 +113,11 @@ func (m model) updateHome(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.row = min(max(0, len(h.items(m.m))-1), h.row+1)
 		}
 		return m, nil
-	case "left", "h":
+	case "left":
 		h.col = 0
+		return m, nil
+	case "h":
+		m.help = true
 		return m, nil
 	case "right", "tab":
 		h.col = 1
@@ -368,7 +371,7 @@ func (m model) viewHome() string {
 		b.WriteString(m.askBox() + "\n")
 	} else {
 		b.WriteString(keyBar(w, "quit", "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
-			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓ ←→", "move") + "\n")
+			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓ ←→", "move", "h", "help") + "\n")
 	}
 	b.WriteString(m.statusLine())
 	return b.String()
