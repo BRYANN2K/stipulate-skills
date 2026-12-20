@@ -23,10 +23,10 @@ func helpLines(scr screen) []string {
 		title("Help") + sDim.Render(" · the home: what waits for you, and how to open it"),
 		"",
 		title("The list"),
-		row("VIEW", "groups the specs: needs you, in progress, PR, merged,"),
-		row("", "drafts, all. needs you is in the engine's order."),
-		row("SPEC", "the specs of the view; the right column details the"),
-		row("", "selected one: cost, tokens, CI, review, try, criteria."),
+		row("NEEDS YOU", "what waits for you, in the engine's order: its reason,"),
+		row("", "its PR. Then BUILDING (a build's step, a PR's running"),
+		row("", "CI), WAITING (what it waits for), DRAFTS and MERGED."),
+		row("", "The right column details the selected spec."),
 		"",
 		title("The signs"),
 		sign(sGreen, "✓", "proven, ok: a criterion, the CI, a try with every check ok"),
@@ -48,7 +48,7 @@ func helpLines(scr screen) []string {
 		row("c p l", "its contract · its PR · its live log"),
 		row("a d t", "answer its question · show its diff · run its try"),
 		row("m r", "merge its PR · send it back to its contract"),
-		row("↑↓ ←→", "move in a column · change column (tab too; h is the help)"),
+		row("↑↓", "move through every group (h is the help)"),
 		row("h esc", "close this help") + sDim.Render("  ·  ") + sSoft.Render("ctrl+r") + sDim.Render(" read again  ·  ") + sSoft.Render("q") + sDim.Render(" quit"),
 	}
 }
