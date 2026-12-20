@@ -125,7 +125,30 @@ type Spec struct {
 	AcceptanceTail string      `json:"acceptance_tail"`
 	Try            TryKit      `json:"try"`
 	History        []Event     `json:"history"`
+	CI             CI          `json:"ci"`
 }
+
+// CI is the CI of the spec's PR, as the engine follows it. State is pass,
+// pending, fail or none; an older engine prints no `ci`, which reads as none.
+type CI struct {
+	State   string  `json:"state"`
+	Checks  []Check `json:"checks"`
+	Reruns  int     `json:"reruns"`
+	Fixes   int     `json:"fixes"`
+	Counted string  `json:"counted"` // "all" when the base branch requires no check: every check counts
+}
+
+type Check struct {
+	Name     string `json:"name"`
+	Bucket   string `json:"bucket"` // pass, fail, cancel, pending, skipping
+	Required bool   `json:"required"`
+	Link     string `json:"link"`
+}
+
+func (c Check) red() bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
+
+// counts reports whether a check decides the CI's state.
+func (ci CI) counts(c Check) bool { return c.Required || ci.Counted == "all" }
 
 type Draft struct {
 	ID           string      `json:"id"`

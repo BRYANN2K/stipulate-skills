@@ -1,0 +1,27 @@
+{
+  "id": "cockpit-ci",
+  "title": "The cockpit shows each PR's CI and the red ones that need you",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "ci-fix"
+  ],
+  "files": [
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "low",
+  "max_attempts": 5,
+  "max_cost_usd": 8.0,
+  "questions": [],
+  "try": {
+    "command": "stip-cockpit",
+    "scenarios": [
+      "Open the home on a project with a PR whose CI is green: the detail shows CI with a tick and the count of required checks.",
+      "Open it while a PR's CI runs: the CI row says pending.",
+      "Make a required check fail with the budget spent: the header counts 1 red CI, the SPEC column says CI red, the detail names the check.",
+      "Open a project that is not on GitHub: no CI row, no mention of CI."
+    ]
+  }
+}
