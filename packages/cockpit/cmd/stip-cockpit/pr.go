@@ -10,12 +10,17 @@ import (
 
 // ---------- PR: the engine's evidence on the left, your try checklist on the right ----------
 
+// prNarrow is the width under which the PR screen shows one column.
+const prNarrow = 100
+
 // prModel is the PR screen of one spec: the left column scrolls, the right
-// one holds a cursor on a try scenario.
+// one holds a cursor on a try scenario. Under prNarrow columns the two are
+// one scrolling column, the checklist first.
 type prModel struct {
 	id     string
 	scroll scroller
-	cur    int // the selected scenario, from 0
+	cur    int  // the selected scenario, from 0
+	reveal bool // one column: bring the selected scenario back into view
 }
 
 func (p *prModel) load(id string) {
@@ -59,10 +64,10 @@ func (m model) updatePR(msg tea.Msg) (tea.Model, tea.Cmd) {
 		checks := s.Try.list()
 		switch k {
 		case "up", "k":
-			p.cur = max(0, p.cur-1)
+			p.cur, p.reveal = max(0, p.cur-1), true
 			return m, nil
 		case "down", "j":
-			p.cur = max(0, min(len(checks)-1, p.cur+1))
+			p.cur, p.reveal = max(0, min(len(checks)-1, p.cur+1)), true
 			return m, nil
 		case "enter":
 			return m, m.try(s)
@@ -154,13 +159,18 @@ func (m model) viewPR() string {
 		bodyH -= 4
 	}
 	bodyH = max(6, bodyH)
-	sideW := max(38, min(72, w*42/100))
-	mainW := w - sideW
-	body := p.scroll.view(m.prMain(s, mainW-6), mainW-5, bodyH-2)
-	side := p.side(s, m.m.Base, sideW-4, bodyH-2)
-	b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top,
-		col(mainW, bodyH, strings.Join(body, "\n"), "left"),
-		col(sideW, bodyH, strings.Join(side, "\n"), "right")) + "\n")
+	if w < prNarrow {
+		b.WriteString(col(w, bodyH, strings.Join(p.oneColumn(m, s, w-4, bodyH-2), "\n"), "") + "\n")
+	} else {
+		p.reveal = false
+		sideW := max(38, min(72, w*42/100))
+		mainW := w - sideW
+		body := p.scroll.view(m.prMain(s, mainW-6), mainW-5, bodyH-2)
+		side := p.side(s, m.m.Base, sideW-4, bodyH-2)
+		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top,
+			col(mainW, bodyH, strings.Join(body, "\n"), "left"),
+			col(sideW, bodyH, strings.Join(side, "\n"), "right")) + "\n")
+	}
 	if m.ask != nil {
 		b.WriteString(m.askBox() + "\n")
 	} else {
@@ -173,6 +183,41 @@ func (m model) viewPR() string {
 	}
 	b.WriteString(m.statusLine())
 	return b.String()
+}
+
+// oneColumn is the narrow PR screen, w cells by h lines: TRY IT and DECIDE,
+// then the engine's sections, in one scroller. After an arrow the selected
+// scenario is brought back into view; pgup and pgdn scroll freely.
+func (p *prModel) oneColumn(m model, s *Spec, w, h int) []string {
+	title, list, from, to := p.sideLines(s, m.m.Base, w)
+	lines := append([]string{title, ""}, list...)
+	lines = append(lines, "")
+	lines = append(lines, m.prMain(s, w)...)
+	if p.reveal {
+		p.reveal = false
+		from, to = from+2, to+2 // after the title and its blank line
+		if to > from {
+			inner := h
+			if len(lines) > h {
+				inner = max(1, h-2) // the scroller's two indicator lines
+			}
+			off := p.scroll.offset
+			if p.scroll.follow {
+				off = max(0, len(lines)-inner)
+			}
+			if to > off+inner {
+				off = to - inner
+			}
+			if from < off {
+				off = from
+			}
+			if from == 2 { // the first scenario: its title comes with it
+				off = 0
+			}
+			p.scroll.offset, p.scroll.follow = off, false
+		}
+	}
+	return p.scroll.view(lines, w, h)
 }
 
 func section(name, note string) string {
@@ -238,7 +283,12 @@ func (m model) prMain(s *Spec, w int) []string {
 		add(sFaint.Render("· ") + sDim.Render("no CI on this PR"))
 	}
 	add("", section("REVIEW", "a fresh reviewer, on another model"))
-	if s.Review.Verdict == "" {
+	if note := strings.TrimSpace(s.Review.Note); s.Review.Verdict == "" && note != "" {
+		add(sFaint.Render("· ") + sDim.Render("no verdict"))
+		for _, l := range wrap(note, w) {
+			add(sDim.Render(l))
+		}
+	} else if s.Review.Verdict == "" {
 		add(sFaint.Render("· ") + sDim.Render("not reviewed yet"))
 	} else {
 		add(sText.Render(s.Review.Verdict) + sDim.Render("  ·  "+s.Findings+fixNote(s.Review)))
@@ -375,10 +425,27 @@ func checkSign(c TryCheck) string {
 // its cursor, then DECIDE. The title stays; the rest follows the cursor when
 // the column is too short for it.
 func (p *prModel) side(s *Spec, base string, w, h int) []string {
+	title, out, from, to := p.sideLines(s, base, w)
+	// The title and a blank line stay; the rest shows the selected scenario.
+	room := max(1, h-2)
+	if len(out) > room {
+		off := max(0, min(to-room, len(out)-room))
+		off = min(off, from)
+		if to > off+room { // a scenario taller than the column: its first lines
+			off = from
+		}
+		out = out[off:min(len(out), off+room)]
+	}
+	return append([]string{title, ""}, out...)
+}
+
+// sideLines is the checklist, w cells wide and uncut: its title, then the
+// scenarios and DECIDE, with the lines [from, to) of the selected scenario.
+func (p *prModel) sideLines(s *Spec, base string, w int) (title string, out []string, from, to int) {
 	checks := s.Try.list()
 	ok, failed := s.Try.tally()
 	n := len(checks)
-	title := sDim.Render("TRY IT")
+	title = sDim.Render("TRY IT")
 	if n > 0 {
 		count := sText.Render(itoa(ok)) + sDim.Render(fmt.Sprintf("/%d ok · ", n))
 		if failed > 0 {
@@ -388,9 +455,7 @@ func (p *prModel) side(s *Spec, base string, w, h int) []string {
 		}
 		title += strings.Repeat(" ", max(2, w-lipgloss.Width(title)-lipgloss.Width(count))) + count
 	}
-	var out []string
 	add := func(l ...string) { out = append(out, l...) }
-	from, to := 0, 0 // the lines of the selected scenario
 	if n == 0 {
 		add(sDim.Render("No try scenario to check."))
 	}
@@ -443,18 +508,7 @@ func (p *prModel) side(s *Spec, base string, w, h int) []string {
 		add("   " + sDim.Render(l))
 	}
 	add("", sSoft.Render("d")+"  "+sDim.Render("read the diff")+"   "+sSoft.Render("o")+"  "+sDim.Render("open on GitHub"))
-	// The title and a blank line stay; the rest shows the selected scenario.
-	room := max(1, h-2)
-	off := 0
-	if len(out) > room {
-		off = max(0, min(to-room, len(out)-room))
-		off = min(off, from)
-		if to > off+room { // a scenario taller than the column: its first lines
-			off = from
-		}
-		out = out[off:min(len(out), off+room)]
-	}
-	return append([]string{title, ""}, out...)
+	return title, out, from, to
 }
 
 // ---------- the help --------------------------------------------------------------------
@@ -497,6 +551,8 @@ func prHelp() []string {
 		row("d  o", "read the diff · open the PR on GitHub"),
 		row("c  l  a", "the contract · the live log · answer a parked question"),
 		row("pgup pgdn", "scroll the left column"),
+		row("", "Under 100 columns the screen is one column, the"),
+		row("", "checklist first: pgup and pgdn scroll all of it."),
 		row("h esc", "close this help") + sDim.Render("  ·  ") + sSoft.Render("q") + sDim.Render(" back to the home"),
 	}
 }
