@@ -1,0 +1,25 @@
+{
+  "id": "engine-sync",
+  "title": "The repository check fails when the installed engine drifts from scripts/",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "scripts/build_skills.py"
+  ],
+  "docs": [
+    "CONTRIBUTING.md"
+  ],
+  "risk": "low",
+  "max_attempts": 4,
+  "max_cost_usd": 4.0,
+  "questions": [],
+  "try": {
+    "command": "python3 scripts/build_skills.py --check && echo '# drift' >> .stip/stip_tui.py && python3 scripts/build_skills.py --check; git checkout .stip/stip_tui.py",
+    "scenarios": [
+      "On a clean tree, build_skills.py --check passes.",
+      "Append a line to .stip/stip_tui.py: --check fails and names it.",
+      "Run build_skills.py: .stip/ matches scripts/ again.",
+      "Failure case: bash scripts/check.sh fails while .stip/stip.py differs from scripts/stip.py."
+    ]
+  }
+}
