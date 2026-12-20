@@ -66,6 +66,18 @@ The push starts `.github/workflows/cockpit-release.yml`, which builds with `scri
 
 The header's run line ends with the run's cost, then the tokens of every spec: `$8.94 · tokens 2.41M in 186k out 1.92M cache`. `in` is what the agents read, `out` what they wrote, `cache` what they read again from the cache. A count is written plain under 1,000, in thousands under a million (`186k`), then in millions (`2.41M`, `1.1M`).
 
+The left column is one list of every spec, in groups, so the whole project shows at a glance:
+
+| Group | What it lists | What a row says |
+|---|---|---|
+| `NEEDS YOU` | Everything that waits for you, in the engine's order | The reason (`review`, `question`, `CI red`, `approve`…) and the PR number |
+| `BUILDING` | Specs that build or resume, and PRs that do not need you yet | The build's step, or `CI 5/11` while a PR's CI still runs |
+| `WAITING` | Approved specs that have not started | What it waits for, in the engine's words (`waits for beta (building)`) |
+| `DRAFTS` | Drafts that are not already under `NEEDS YOU` | `draft` |
+| `MERGED` | Merged specs, the latest first | The PR number |
+
+A title is followed by the number of its rows. An empty `NEEDS YOU` says `nothing waits for you`, another empty group says `none`, and `DRAFTS` is left out when there is no such draft. `↑` `↓` move the cursor from spec to spec through every group, never onto a title; a list longer than the screen scrolls with the cursor. When the project is read again, the cursor stays on its spec, even if the spec changed group. `←`, `→` and `tab` do nothing on the home: there is one list, and the keys (`enter`, `c`, `p`, `l`, …) act on the selected spec at once. Under 100 columns the home shows the list alone.
+
 The right column details the selected spec. Among its rows:
 
 - `COST`: the spec's cost, its build attempts and the time spent, as `$2.56 · try 1/6 · 28 min`.
@@ -75,7 +87,7 @@ The right column details the selected spec. Among its rows:
 
 The cockpit shows what the engine prints. With an engine that prints no `tokens` or no `try.checks`, those figures and rows are left out, and the rest works as before.
 
-`h` opens the help: a box over the home, which stays dimmed behind it, explaining the list, the signs, the header and the keys. `h` or `esc` closes it. `h` no longer moves to the left column: `←` does, and `→` or `tab` moves to the right one.
+`h` opens the help: a box over the home, which stays dimmed behind it, explaining the list, the signs, the header and the keys. `h` or `esc` closes it.
 
 ## The contract: comment it, send it, read the revision
 
