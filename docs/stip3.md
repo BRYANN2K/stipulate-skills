@@ -97,6 +97,14 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
   | `cache` | What the model read back from the cache, billed far below fresh input: the larger it is next to `in`, the more the cache saves. | `cache_read_input_tokens` |
 
   A spec's `tokens` is the sum of its steps (builds, reviews, fixes, CI fixes), and the top-level `tokens` is the sum of every spec's. Each step's own numbers are in its `meta.json`. An agent whose result has no `usage`, a number that is missing or unreadable, and a spec built before the engine recorded tokens all count as zero. The budget stays in dollars (`max_cost_usd`). The text `status` ends with the total: `Total cost: $8.94 · tokens 2.41M in · 186k out · 1.1M cache` (the plain number under 1,000, rounded thousands as `186k` under a million, then millions with up to two decimals).
+- `status --json` gives every started spec `time`, two durations in seconds; a spec that has not started has `time` null:
+
+  | Key | Holds |
+  |---|---|
+  | `time.agents` | The agents' own time: the sum of the `seconds` of every agent step of the spec (builds, reviews, fixes, CI fixes and their reviews), as each step's `meta.json` records them. It leaves out the tests and checks the engine runs between attempts, and the time a parked spec waits for an answer. |
+  | `time.total` | The time from the spec's `started_at` until it was ready for you: the time the engine saw its CI pass (`ci.at`) when its CI passed, the draft PR's time when the PR has no CI. While the spec builds, is parked, has an error, waits for its CI or fixes it, it runs until now. |
+
+  A step without `seconds` counts as zero, so a spec built before the steps recorded them shows a smaller `time.agents`. A draft's revisions are not counted: a revision keeps its own `seconds`. The cockpit's home shows both in the `COST` row (`$2.56 · try 1/6 · agents 21 min · total 38 min`); with an engine that gives no `time`, it shows the older single duration (`28 min`, the spec's `elapsed`). The budget stays in dollars.
 - `status --json` says how each criterion is tested, on every spec and on every draft. Each item of `criteria` carries, next to `id` and `text`:
 
   | Key | Holds | From |
@@ -237,7 +245,7 @@ This spec's PR is titled `fix(api): return 42 from answer`. With a `breaking` te
 | `## Risk` | `risk` in `spec.json`, then the contract's `## Risks and rollback`. |
 | Footer | `Spec: .stip/specs/<id>/contract.md`, and `Stacked on #<n>` when the PR is based on the branch of another spec's PR (the branch's name when that PR is local). |
 
-A section the contract does not have is left out. A spec that is not proven keeps its title, and its body starts with `> **NOT PROVEN**:` and the reason; a diff over `max_diff_lines` is flagged the same way, as `> **Large diff**:`. The body is written once, when the PR opens.
+A section the contract does not have is left out. A spec that is not proven keeps its title, and its body starts with `> **NOT PROVEN**:` and the reason; A diff over `max_diff_lines` is an engine note, not part of the public body: `> **Large diff**:` is written in the spec's `notes.md` only. The body is written once, when the PR opens.
 
 **The engine's notes** are private: they go to `.stip/state/<id>/notes.md`, which git ignores. They hold what the PR body used to: the evidence (commit, acceptance command, repository check, docs, the end of the acceptance output), the decisions the builders made without you with their why, the fresh review and its findings, the try kit, the cost, and the contract. They are written when the PR opens and again after each CI fix, pushed or undone, with what the fix's own review found. The notes are a record, never a gate: when they cannot be written, the spec goes on, and the reason is kept in the spec's state as `notes_error` and in its history. `status --json` gives, on each spec:
 
