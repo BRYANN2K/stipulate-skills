@@ -207,5 +207,79 @@ class TokensTest(unittest.TestCase):
             self.assertEqual(fmt(n), want, n)
 
 
+class TestPlanTest(unittest.TestCase):
+    """The `## How it is tested` section of a contract and the tests named after a criterion."""
+
+    engine = staticmethod(TokensTest.engine)
+
+    CONTRACT = ("# x: answer\n\n## Acceptance criteria (EARS)\n"
+                "- AC-1: When asked, the system shall return 42.\n"
+                "- AC-2: If nothing is passed, then the system shall return 42.\n")
+
+    def test_the_section_gives_each_entry_its_title_steps_and_results(self):
+        plan = self.engine().test_plan(
+            self.CONTRACT + "\n## How it is tested\n- AC-1: The answer\n  1. Import it.\n  2) Call it\n"
+            "     with nothing.\n  → It returns 42,\n    every time.\n  -> Nothing is printed.\n"
+            "* **AC-2**: Twice\n\n## Risks\n- AC-3: not an entry\n  1. Not a step.\n")
+        self.assertEqual(plan, {
+            "AC-1": {"title": "The answer", "steps": ["Import it.", "Call it with nothing."],
+                     "expect": ["It returns 42, every time.", "Nothing is printed."]},
+            "AC-2": {"title": "Twice", "steps": [], "expect": []}})
+
+    def test_a_badly_written_section_gives_what_it_can_and_never_fails(self):
+        engine = self.engine()
+        self.assertEqual(engine.test_plan(self.CONTRACT), {})
+        self.assertEqual(engine.test_plan(""), {})
+        plan = engine.test_plan("## how it is tested\n1. A step before any entry.\n→ lost\nsome words\n"
+                                "- AC-1: First\n\n  words after a blank line\n1. Not indented.\n"
+                                "- AC-1: Again\n  1. Ignored.\n")
+        self.assertEqual(plan, {"AC-1": {"title": "First", "steps": ["Not indented."], "expect": []}})
+        fenced = "```\n## How it is tested\n- AC-1: An example\n```\n"
+        self.assertEqual(engine.test_plan(fenced), {}, "an example in a code block is not the section")
+
+    def test_an_entry_of_the_section_is_never_read_as_a_criterion(self):
+        engine = self.engine()
+        before = "## How it is tested\n- AC-1: A title\n- AC-9: Not a criterion\n\n" + self.CONTRACT
+        self.assertEqual(engine.contract_criteria(before), [
+            {"id": "AC-1", "text": "When asked, the system shall return 42."},
+            {"id": "AC-2", "text": "If nothing is passed, then the system shall return 42."}])
+
+    def test_tests_are_listed_under_the_criterion_they_are_named_after(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "a_test.py").write_text("class TestAC13Answers:\n    def test_ac1_returns_42(self): ...\n"
+                                         "    def test_ac_2_rejects(self): ...\n    def helper(self): ...\n"
+                                         "test_ac1_returns_42()\nprint('AC-1 ok')\n")
+            (d / "b.test.js").write_text("test('AC-13 answers twice', () => {});\nit(\"AC-2: says no\", f);\n"
+                                         "const id = 'AC-1 is not a test';\n")
+            (d / "c_test.go").write_text("func TestAC1_Answers(t *testing.T) {\n\tt.Run(\"AC-2 again\", f)\n}\n")
+            (d / "__pycache__").mkdir()
+            (d / "__pycache__" / "x.pyc").write_bytes(b"\xff\xfe test_ac1_cached \x00")
+            found = self.engine().criterion_tests(d)
+            self.assertEqual(found, {
+                "AC-13": ["TestAC13Answers", "AC-13 answers twice"],
+                "AC-1": ["test_ac1_returns_42", "TestAC1_Answers"],
+                "AC-2": ["test_ac_2_rejects", "AC-2: says no", "AC-2 again"]})
+            self.assertEqual(self.engine().criterion_tests(d / "missing"), {})
+
+    def test_a_built_spec_lists_the_tests_of_its_worktree_and_keeps_its_other_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lab = Lab(Path(tmp))
+            lab.spec("alpha", approve=False)
+            d = lab.root / ".stip/drafts/alpha"
+            with (d / "contract.md").open("a") as f:
+                f.write("\n## How it is tested\n- AC-1: The answer\n  1. Call it.\n  → 42.\n")
+            (d / "tests" / "alpha_test.py").write_text(
+                (d / "tests" / "alpha_test.py").read_text() + "def test_ac1_answers():\n    pass\n")
+            lab.stip("approve", "alpha")
+            lab.stip("run")
+            spec = json.loads(lab.stip("status", "--json").stdout)["specs"][0]
+            first = spec["criteria"][0]
+            self.assertEqual((first["id"], first["title"], first["steps"], first["expect"], first["tests"]),
+                             ("AC-1", "The answer", ["Call it."], ["42."], ["test_ac1_answers"]))
+            self.assertTrue(first["ok"] and first["known"] and first["text"], first)
+            self.assertEqual(spec["total"], len(spec["criteria"]))
+
+
 if __name__ == "__main__":
     unittest.main()
