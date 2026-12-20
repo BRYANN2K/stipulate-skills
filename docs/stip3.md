@@ -76,8 +76,43 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
 
 - `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. A field only changes meaning or goes away with a new `schema_version`.
 - `python3 .stip/stip.py log <id> [--step N]` prints a spec's latest step (or step N), readable: the agent's messages and tool calls.
+- `.stip/state/events.ndjson` is the engine's event stream: one JSON line per state change, appended by the engine, so a tool follows a run without polling `status --json` and comparing. `python3 .stip/stip.py events` prints it, oldest first.
 
-The cockpit and the team's bots read these two commands, and act through the same commands as you.
+The cockpit and the team's bots read these, and act through the same commands as you.
+
+### The event stream
+
+Every line of `events.ndjson` is one JSON object in the same envelope as sbx-burner's event stream:
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | The string `"1"` today. A field only changes meaning or goes away with a new `schema_version`. It is separate from the `schema_version` of `status --json`. |
+| `type` | `spec` or `run`. Skip a type you do not know. |
+| `seq` | An integer: 0 for the first line of the file, then +1 per line. Use it as a cursor. |
+| `ts` | When the line was written, RFC 3339 with an offset, such as `2026-12-19T21:04:05+01:00`. |
+| `run_id` | The id of the `stip.py run` that wrote the line, or `null` for a line written by another command (`approve`, `answer`, `reject`, `accept`, `try --run`). |
+
+The two types add their own fields:
+
+- **`spec`**: the engine saved a spec's state. `id` is the spec, `event` is the text of the history entry that save added (`approved`, `started on dev`, `attempt 1: green`, `parked`, `draft pr`, `merged by the human`…), and `status` is the spec's status after the save. A spec's lines match its history in `.stip/state/<id>.json`, entry for entry and in order.
+- **`run`**: `status` is `start` when a `stip.py run` starts and `end` when it ends, also when it ends on an error. The spec lines in between carry the same `run_id`. `run --dry-run` writes nothing. A run that was killed leaves a `start` without an `end`; the heartbeat in `status --json` tells you it stopped.
+
+```json
+{"schema_version": "1", "type": "run", "seq": 1, "ts": "2026-12-19T21:04:05+01:00", "run_id": "20261219T210405-9f3a1c", "status": "start"}
+{"schema_version": "1", "type": "spec", "seq": 2, "ts": "2026-12-19T21:04:06+01:00", "run_id": "20261219T210405-9f3a1c", "id": "csv-export", "event": "started on dev", "status": "building"}
+```
+
+`python3 .stip/stip.py events` takes three options, which combine:
+
+| Option | Effect |
+|---|---|
+| `--id <spec>` | Only that spec's lines. The `run` lines are dropped. |
+| `--since <seq>` | Only the lines whose `seq` is greater. |
+| `--follow` | Print the selected lines, then wait and print each new line as it is appended, until interrupted (Ctrl-C). |
+
+To use `seq` as a cursor, remember the `seq` of the last line you handled and come back with `events --since <seq>`, or keep `events --follow` open and read its output line by line. With no events file yet, `events` prints nothing and exits 0.
+
+Appends take a lock on the file and each line is written at once, so `seq` stays consecutive and lines never interleave when specs build in parallel or two `stip.py` processes write together. A line cut short by a crash stays in the file: the next event starts on a new line and its `seq` follows the last whole line, and `events` skips anything that is not a JSON object. If you read the file yourself, do the same. The file is never rotated or truncated yet; it only grows.
 
 ## Your project's files
 
@@ -91,6 +126,7 @@ The cockpit and the team's bots read these two commands, and act through the sam
   state/<id>.json  # status, attempts, cost, evidence, decisions (ignored)
   state/<id>/      # PR.md, live.json (the agent's current action), one record per step (ignored)
   state/run.beat   # the running engine's heartbeat (ignored)
+  state/events.ndjson  # the event stream, one line per state change (ignored)
   worktrees/<id>/  # one worktree per spec under construction (ignored)
 tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
 ```
@@ -166,6 +202,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - a step timeout that stops the agent's children;
   - the guard on human commands;
   - the checks at approval;
+  - the event stream (`tests/test_stip3_events.py`, `tests/acceptance/events-log/`): one line per save, a framed run, parallel builds and several processes writing together, a torn line, `events` with its three options;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
