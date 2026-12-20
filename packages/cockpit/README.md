@@ -112,6 +112,31 @@ A saved comment shows under its line as `◆ you <text>`, and the top right coun
 
 The comments, the test plan and the diff come from the engine (`comments`, `revision`, and each criterion's `title`, `steps`, `expect` and `tests` in `status --json`). An engine older than them rejects `comment` and `revise`: the cockpit shows its error, as for any failed command, and criteria show `no steps written`.
 
+## The PR: check it by hand, then merge it or send it back
+
+`p` on the home opens a spec's PR (`enter` too, on a spec whose PR waits for you). The crumb gives its facts: `PR #8 · 517 lines · try 1/6 · $2.56 · 612k in · 41k out`, that is the PR, the size of its diff, the build attempts, the cost and the tokens read and written.
+
+**Left, what the engine and the agents did.** `PROVEN BY THE ENGINE` lists each acceptance criterion with its sign (`✓` proven, `✗` failed, `·` not run yet), its id and its title. Below: `CI`, `REVIEW` with the reviewer's findings, `WHAT THE BUILDER DECIDED`, then the PR's link, the project inputs the spec cites and its history. `pgup`/`pgdn` scroll this column.
+
+**Right, `TRY IT`: the checklist.** One item per try scenario of the spec, and the count in the title: `1/5 ok · 1 failed`. `✓` is a scenario you marked ok, `·` one you have not tried, `✗` one you marked failed, with your note under it as `you: <note>`. The selected scenario shows the try command as `$ <command>`. A spec without try scenarios shows `No try scenario to check.`
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` | Move between the scenarios |
+| `enter` | Run the try command in the cockpit's terminal: `stip.py try <id> --run` |
+| `space` | Mark the selected scenario ok: `stip.py try <id> --ok <n>` |
+| `x` | Mark it failed: type a note, `enter` saves, `esc` cancels. It runs `stip.py try <id> --failed <n> --note "<note>"` |
+| `m` | Merge into the base branch, by the merge rule below |
+| `r` | Send the PR back: type why, then `stip.py reject <id> "<why>"`. The engine adds the failed scenarios and their notes |
+| `d` `o` | Read the diff · open the PR on GitHub |
+| `c` `l` `a` | The contract · the live log · answer a parked question |
+| `h` | This screen's help |
+| `esc` | Back to the home |
+
+**The merge rule.** `m` merges at once (`stip.py accept <id>`) when every scenario is ok, or when the spec has none. With a scenario untried or failed, it asks why and runs `stip.py accept <id> --reason "<why>"`; the engine keeps the reason in the spec's history. `m` on the home follows the same rule. The engine enforces it: a merge it refuses stays on the wait screen with its reasons.
+
+The marks live in the engine (`try.checks` in `status --json`), so a mark made with the CLI shows here, and the screen is read again after each mark. With an engine older than the checklist, the scenarios all show untried, and `--ok`, `--failed` and `--reason` are refused: the cockpit shows the engine's error, as for any failed command.
+
 ## Print a frame: `--once` and `--keys`
 
 `stip-cockpit --once` prints one frame of the home and exits; `--width` and `--height` set its size (140 by 44 by default). It is how a script or a test reads a screen.
@@ -122,9 +147,10 @@ The comments, the test plan and the diff come from the engine (`comments`, `revi
 stip-cockpit --once --keys right,down            # the second spec of the list, selected
 stip-cockpit --once --keys h                     # the home with its help open
 stip-cockpit --once --keys "r,not ready,enter"   # runs: stip.py reject <id> "not ready"
+stip-cockpit --once --keys p,down,space          # the PR's checklist: marks its second scenario ok
 ```
 
-The list is comma-separated. An item is a key name (`enter`, `esc`, `tab`, `space`, `up`, `down`, `left`, `right`, `backspace`, `pgup`, `pgdown`, `home`, `end`, `ctrl+r`, `comma`), or else text, typed one character at a time. Each engine command a key starts runs to its end before the next key, and the project is read again after it, so the frame shows the result. These commands are real: `--keys m` merges. A command that would open the cockpit's terminal (`d`, `t`) runs without a terminal and without input. `--keys` needs `--once`.
+The list is comma-separated. An item is a key name (`enter`, `esc`, `tab`, `space`, `up`, `down`, `left`, `right`, `backspace`, `pgup`, `pgdown`, `home`, `end`, `ctrl+r`, `comma`), or else text, typed one character at a time. Each engine command a key starts runs to its end before the next key, and the project is read again after it, so the frame shows the result. These commands are real: `--keys m` merges. A command that would open the cockpit's terminal (`d`, `t`, `enter` on the checklist) runs without a terminal and without input. `--keys` needs `--once`.
 
 ## How it works
 
