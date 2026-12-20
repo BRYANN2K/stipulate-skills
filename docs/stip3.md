@@ -87,15 +87,16 @@ Every line of `events.ndjson` is one JSON object in the same envelope as sbx-bur
 | Field | Meaning |
 |---|---|
 | `schema_version` | The string `"1"` today. A field only changes meaning or goes away with a new `schema_version`. It is separate from the `schema_version` of `status --json`. |
-| `type` | `spec` or `run`. Skip a type you do not know. |
+| `type` | `spec`, `run` or `promotion`. Skip a type you do not know. |
 | `seq` | An integer: 0 for the first line of the file, then +1 per line. Use it as a cursor. |
 | `ts` | When the line was written, RFC 3339 with an offset, such as `2026-12-19T21:04:05+01:00`. |
-| `run_id` | The id of the `stip.py run` that wrote the line, or `null` for a line written by another command (`approve`, `answer`, `reject`, `accept`, `try --run`). |
+| `run_id` | The id of the `stip.py run` that wrote the line, or `null` for a line written by another command (`approve`, `answer`, `reject`, `accept`, `try --run`, `promote`). |
 
-The two types add their own fields:
+Each type adds its own fields:
 
 - **`spec`**: the engine saved a spec's state. `id` is the spec, `event` is the text of the history entry that save added (`approved`, `started on dev`, `attempt 1: green`, `parked`, `draft pr`, `merged by the human`…), and `status` is the spec's status after the save. A spec's lines match its history in `.stip/state/<id>.json`, entry for entry and in order.
 - **`run`**: `status` is `start` when a `stip.py run` starts and `end` when it ends, also when it ends on an error. The spec lines in between carry the same `run_id`. `run --dry-run` writes nothing. A run that was killed leaves a `start` without an `end`; the heartbeat in `status --json` tells you it stopped.
+- **`promotion`**: `stip.py promote` opened or updated a promotion pull request. `url` is the PR, `source` and `target` are its head and base branches, and `run_id` is `null`. `promote --dry-run` writes nothing. See [Promotion](#promotion).
 
 ```json
 {"schema_version": "1", "type": "run", "seq": 1, "ts": "2026-12-19T21:04:05+01:00", "run_id": "20261219T210405-9f3a1c", "status": "start"}
@@ -164,6 +165,34 @@ For the base and each `promotion` branch, `protect` prints one `gh api --method 
 
 **The `promotion` key** in `.stip/config.json` lists the branches above the base, in promotion order. Its default is `["staging", "main"]`, so with the base `dev` the workflow and the rules cover `dev`, `staging` and `main`. Set it to `[]` when the base is your only long-lived branch. A branch listed twice, or equal to the base, counts once.
 
+## Promotion
+
+A spec ends merged on the base. From there the code climbs a chain of branches, one pull request per step: base → `staging` → `main` (the base, then the `promotion` branches of `.stip/config.json`, in order). `stip.py promote` writes that pull request for you, so a promotion is one informed decision instead of an inventory.
+
+```sh
+python3 .stip/stip.py promote staging --dry-run   # print the title and the body, call no gh
+python3 .stip/stip.py promote staging             # open the PR base → staging, or update the open one
+python3 .stip/stip.py promote main                # the same, staging → main
+python3 .stip/stip.py promote staging --json      # the result, for a tool
+```
+
+- **The target picks the source.** `<target>` is one of the `promotion` branches; the source is the branch just below it in the chain: the base for the first one, the previous promotion branch otherwise. Any other target is refused, with the valid ones named.
+- **What is compared.** With an `origin` remote, `promote` fetches it and compares `origin/<source>` with `origin/<target>`, so what you pushed is what counts, not your local branches. Without a remote it compares the local branches, which only `--dry-run` allows. Both branches must already exist: `promote` never creates one.
+- **The specs carried** are the ids under `.stip/specs/` in the source that the target lacks, in the order they were merged on the source. Specs that reached the source in one merge commit (a promotion merged with a merge commit, for instance) are listed in alphabetical order. A spec whose folder was removed from the source does not appear: removal is not a Stip 3 flow.
+- **The body** has one table row per spec: its id, its title (from its `spec.json`), its number of criteria, and its try record, read from `.stip/state` on your machine:
+  - `tried by the human`: you ran `try <id> --run`;
+  - `merged without a try: <reason>`: you accepted it with `accept <id> --untried "<reason>"`;
+  - `no try record`: neither, or this machine has no state for the spec (another clone, a spec merged by hand).
+
+  When a spec has both, the later one is shown. The body also gives the number of commits (the count, not the list) and a short "Before you merge" checklist, which names the `stip-verify` check (see [CI and branch rules](#ci-and-branch-rules)).
+- **`--dry-run`** prints the title, `promote: <source> → <target>`, and the body. It calls no `gh`, writes no event and needs no remote.
+- **Without `--dry-run`**, `promote` needs an `origin` remote and `gh`, logged in. It looks for an open pull request from the source to the target. If there is one it rewrites its body, so run `promote` again after more specs land; otherwise it creates one. It prints the PR's URL and appends a `promotion` line to [the event stream](#the-event-stream). The source must be pushed: the PR is made of what is on GitHub.
+- **Nothing to promote.** When the target already has every commit of the source, `promote` says so, exits 0 and calls no `gh`.
+- **`--json`** prints `{"schema_version": 1, "source", "target", "commits", "specs": [{"id", "title", "criteria", "try"}], "pr": url or null}`. It combines with `--dry-run`, where `pr` is `null`; with nothing to promote, `commits` is 0, `specs` is empty and the message goes to stderr.
+- **Errors** exit 1 and call no `gh` write: a target that is not a promotion branch, a source or target branch that does not exist, no `origin` remote without `--dry-run`, a failed fetch, or a failed `gh` command.
+
+**Merging is the human's.** `promote` never merges, never pushes and never creates a branch. It opens and updates a pull request; merging it on GitHub is your act, once the `stip-verify` check is green. Unlike `accept`, `promote` is not refused to an agent or a bot: preparing the PR decides nothing.
+
 ## Your project's files
 
 ```text
@@ -214,7 +243,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 
 - **Evidence is the engine's, not the agent's.** "Green" means the acceptance tests and the repository checks passed and every listed doc changed, all measured by the engine on the PR's commit.
 - **The contract cannot drift.** Any change to the contract, the acceptance tests or the project inputs is reverted and costs an attempt. A draft edited after approval, or a cited text changed on the base branch, needs a new approval.
-- **Only the human approves, answers, rejects, merges and sets the branch rules.** Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. `init` also writes Claude Code deny rules for them.
+- **Only the human approves, answers, rejects, merges (a spec or a promotion) and sets the branch rules.** Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. `init` also writes Claude Code deny rules for them.
 - **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR. A spec listing no files runs alone.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, session).
@@ -224,7 +253,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | Key | Default | Meaning |
 |---|---|---|
 | `base` | `dev` if it exists | Branch the specs start from and PRs target. |
-| `promotion` | `["staging", "main"]` | The branches above the base, in promotion order. `init --ci github` and `protect` cover the base and these. See [CI and branch rules](#ci-and-branch-rules). |
+| `promotion` | `["staging", "main"]` | The branches above the base, in promotion order. `init --ci github` and `protect` cover the base and these, and `promote` takes one as its target. See [CI and branch rules](#ci-and-branch-rules) and [Promotion](#promotion). |
 | `acceptance` | detected | Acceptance runner. `{tests}` expands to the test files, `{dir}` to their folder. A spec can override it. |
 | `check` | `bash scripts/check.sh` if present | Repository checks run with every evaluation. |
 | `max_parallel` | 3 | Specs built at the same time. |
@@ -255,9 +284,10 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - the checks at approval;
   - the event stream (`tests/test_stip3_events.py`, `tests/acceptance/events-log/`): one line per save, a framed run, parallel builds and several processes writing together, a torn line, `events` with its three options;
   - the gate (`tests/test_stip3_verify.py`, `tests/acceptance/verify-gate/`): `verify` on merged specs, in a fresh clone and in a worktree, a failing spec and a failing check, `verify --json`, the workflow written once by `init --ci github`, and `protect` printed, applied through a fake `gh`, and refused to an agent. Not observed yet: the workflow running on GitHub, and `protect --apply` against a real repository;
+  - promotion (`tests/test_stip3_promote.py`, `tests/acceptance/promote/`): the carried specs and their try records, the chain, origin refs after a fetch, a PR created or updated through a fake `gh`, the `promotion` event, the refusals, `promote --json`. Not observed yet: a promotion PR opened on GitHub;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
-**Not yet built:** `dev` → `staging` → `main` promotion, risk classes, scheduled runs, and a migration guide from 2.x.
+**Not yet built:** QA at promotion (personas, design conformance, accessibility), risk classes, scheduled runs, and a migration guide from 2.x.
