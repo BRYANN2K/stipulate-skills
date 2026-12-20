@@ -30,7 +30,8 @@ def reply(text, verdict):
     log = plan_path.with_name("calls.jsonl")
     with log.open("a") as f:
         f.write(json.dumps({"sid": sid, "role": role, "start": started, "end": time.time(),
-                            "prompt_has_answer": "answered the question" in prompt}) + "\n")
+                            "prompt_has_answer": "answered the question" in prompt,
+                            "ci_fix": "the PR's CI is red" in prompt, "undone": "was undone" in prompt}) + "\n")
     result = f"{text}\n\n{json.dumps(verdict)}" if verdict else text
     if "--stream" in sys.argv:  # like claude -p --output-format stream-json --verbose
         print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
@@ -56,6 +57,8 @@ def write_code(value, docs=True, commit=True):
 
 if role == "reviewer":
     verdict = plan.get(f"review:{sid}", "ok")
+    if "Diff of the CI fix alone" in prompt:  # the review of a CI fix has its own verdict
+        verdict = plan.get(f"ci-review:{sid}", "ok")
     severity = {"changes": "medium", "ok-medium": "medium", "ok-low": "low"}.get(verdict)
     findings = [{"where": f"src/{mod}.py:2", "problem": "magic number", "severity": severity}] if severity else []
     reply("Reviewed.", {"verdict": verdict.split("-")[0], "findings": findings})
@@ -109,6 +112,20 @@ if action == "inputs":  # builds it right, but also edits the tech lead's projec
     git("add", "-A")
     git("commit", "-q", "-m", "feat: answer, and tidy the project files")
     reply("Built it and tidied the project files.", {"status": "done", "decisions": []})
+if action.startswith("cifix"):  # a CI fix on an open PR: the marker the fake CI looks for
+    body = "def answer():\n    return 42\n# ci ok\n"
+    if action == "cifix-break":
+        body = "def answer():\n    return 0\n# ci ok\n"
+    Path(f"src/{mod}.py").write_text(body)
+    if action == "cifix-outside-only":
+        git("checkout", "-q", "--", f"src/{mod}.py")
+        Path("lint.cfg").write_text("checks: off\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", f"fix({sid}): make the CI green")
+    reply("Fixed the CI.", {"status": "done", "decisions": []})
+if action == "cipark":
+    Path(f"src/{mod}.py").write_text("def answer():\n    return 42\n# half a fix\n")
+    reply("Blocked.", {"status": "park", "decisions": [], "question": "The CI needs a secret. Recommended: add it."})
 if action == "park":
     reply("Blocked.", {"status": "park", "decisions": [], "question": "Return 42 or 43? Recommended: 42."})
 if action == "hang":

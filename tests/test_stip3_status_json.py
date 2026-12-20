@@ -104,6 +104,32 @@ class StatusJsonTest(unittest.TestCase):
         events = [h["event"] for h in lab.state("alpha")["history"]]
         self.assertEqual(events[-2:], ["merged without a try: a one-line change", "merged by the human"])
 
+    def test_every_spec_shows_its_ci_and_a_red_one_reaches_needs_you(self):
+        lab = self.lab
+        lab.spec("alpha")
+        lab.spec("beta", files=["src/beta.py"])
+        lab.stip("run")
+        views = {v["id"]: v for v in self.model()["specs"]}
+        self.assertEqual(views["alpha"]["ci"], {"state": "none", "checks": [], "reruns": 0, "fixes": 0, "at": None,
+                                                "counted": "required", "failed": [], "budget_left": True, "error": ""})
+        st = lab.state("alpha")  # as a run leaves it when a required check is red and the budget is spent
+        st.update(pr="https://github.com/o/lab/pull/7", attempts=st["max_attempts"])
+        st["ci"] = {"state": "fail", "reruns": 1, "fixes": 0, "at": "2026-12-20T03:00:00", "counted": "required",
+                    "checks": [{"name": "commitlint", "bucket": "fail", "required": True, "link": "https://x.invalid/1"},
+                               {"name": "scan", "bucket": "fail", "required": False, "link": ""}]}
+        (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
+        m = self.model()
+        alpha = next(v for v in m["specs"] if v["id"] == "alpha")
+        self.assertEqual((alpha["ci"]["state"], alpha["ci"]["failed"], alpha["ci"]["budget_left"]),
+                         ("fail", ["commitlint"], False))
+        self.assertEqual([(i["kind"], i["id"]) for i in m["needs_you"]],
+                         [("ci", "alpha"), ("review", "alpha"), ("review", "beta")])
+        text = m["needs_you"][0]["text"]
+        self.assertIn("commitlint", text)
+        self.assertNotIn("scan", text, "a check that does not count was reported as the red CI")
+        self.assertIn("CI fail: commitlint", lab.stip("status").stdout)
+        self.assertIn("CI !", lab.stip("tui", "--once").stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

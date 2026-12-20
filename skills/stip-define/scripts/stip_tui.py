@@ -114,6 +114,9 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         glyph, label, colour = "◐", "review", "magenta"
     if status == "pr" and not st.get("proven"):
         label, colour = "PR !", "red"
+    ci = ci_view(engine, st)
+    if status == "pr" and st.get("proven") and ci["state"] == "fail":
+        label, colour = "CI !", "red"
     started, finished = parse_time(st.get("started_at")), parse_time(st.get("finished_at"))
     if not finished and status in {"pr", "merged"}:  # older states: the "draft pr" event is the end
         finished = next((parse_time(h["at"]) for h in st.get("history", []) if h.get("event") == "draft pr"), None)
@@ -122,6 +125,8 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
     pr_label = f"#{pr.rstrip('/').rsplit('/', 1)[-1]}" if pr.startswith("http") else ("PR.md" if pr and status == "pr" else "")
     if status == "pr":
         detail = f"{pr_label} {'proven' if st.get('proven') else 'NOT PROVEN: ' + st.get('unproven_reason', '')}"
+        if ci["state"] != "none":
+            detail += f" · {engine.ci_label(st)}"
     elif status == "parked":
         detail = f"“{st.get('question', '')}”"
     elif status == "error":
@@ -159,8 +164,19 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "inputs": sorted(st.get("inputs") or {}), "changed_inputs": st.get("changed_inputs") or [],
         "contract_path": str(contract_dir(s, sid, st) / "contract.md"), "tests_path": str(tests_dir(s, sid, st)),
         "acceptance_tail": ((last.get("acceptance") or {}).get("tail") or "") if last else "",
-        "try": spec_try(s, sid, st), "history": (st.get("history") or [])[-20:],
+        "try": spec_try(s, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
     }
+
+
+def ci_view(engine, st: dict) -> dict:
+    """The CI of the spec's PR, as `status --json` shows it: `state` is `none` when there is no CI to follow."""
+    ci = st.get("ci") or {}
+    checks = [{"name": str(c.get("name", "")), "bucket": str(c.get("bucket", "")),
+               "required": bool(c.get("required")), "link": str(c.get("link", ""))}
+              for c in ci.get("checks") or [] if isinstance(c, dict)]
+    return {"state": engine.ci_state(st), "checks": checks, "reruns": int(ci.get("reruns") or 0),
+            "fixes": int(ci.get("fixes") or 0), "at": ci.get("at"), "counted": ci.get("counted", "required"),
+            "failed": engine.ci_failed(ci), "budget_left": engine.budget_left(st), "error": ci.get("error", "")}
 
 
 def contract_dir(s, sid: str, st: dict) -> Path:
@@ -201,8 +217,9 @@ def drafts(s, engine, states: dict) -> list[dict]:
 
 
 # What needs the tech lead, most urgent first: a parked builder waits for an
-# answer, a proven PR waits for a review, then the rest.
-NEEDS = ("question", "review", "unproven", "changed", "approve", "error", "warning")
+# answer, a PR with a red CI is not ready to merge, a proven PR waits for a
+# review, then the rest.
+NEEDS = ("question", "ci", "review", "unproven", "changed", "approve", "error", "warning")
 
 
 def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
@@ -217,6 +234,13 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
             text = (f"{v['pr_label'] or 'PR'} · {v['passing']}/{v['total']} AC · review {v['review'].get('verdict', '-')}"
                     if v["proven"] else f"{v['pr_label'] or 'PR'} NOT PROVEN: {v['unproven_reason']}")
             items.append({"kind": kind, "id": sid, "text": text, "commands": [f"accept {sid}", f'reject {sid} "<why>"']})
+            ci = v.get("ci") or {}
+            if ci.get("state") == "fail":
+                left = v["proven"] and ci.get("budget_left")
+                items.append({"kind": "ci", "id": sid, "commands": [f'reject {sid} "<why>"'],
+                              "text": f"{v['pr_label'] or 'PR'} · CI red: {', '.join(ci.get('failed') or []) or '?'} · "
+                                      + ("the next run reruns or fixes it" if left
+                                         else "the engine stops here: fix it on the PR's branch, or reject")})
         elif status == "changed":
             items.append({"kind": "changed", "id": sid, "text": v["detail"], "commands": [f"approve {sid}"]})
         elif status == "error":
@@ -343,6 +367,12 @@ def detail_lines(v: dict, width: int) -> list[str]:
     if v["pr"]:
         size = f" · {v['diff_lines']} lines" if v["diff_lines"] else ""
         out.append(f"PR: {v['pr']}{size}")
+    ci = v.get("ci") or {}
+    if ci.get("state", "none") != "none":
+        marks = {"pass": "✓", "fail": "✗", "cancel": "✗", "pending": "·"}
+        checks = "  ".join(f"{marks.get(c['bucket'], '-')} {c['name']}{'' if c['required'] or ci.get('counted') == 'all' else ' (not required)'}"
+                           for c in ci["checks"])
+        out.append(f"CI: {ci['state']} · {ci['reruns']} rerun(s) · {ci['fixes']} fix(es) · {checks}")
     return [clip(x, width) for x in out]
 
 

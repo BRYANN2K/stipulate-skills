@@ -322,7 +322,9 @@ class EngineTest(unittest.TestCase):
             "if a[:2] == ['pr', 'list']:\n"
             "    print(json.dumps([{'url': u} for u in prs_on.get(a[a.index('--base') + 1], [])]))\n"
             "if a[:2] == ['pr', 'create']:\n"
-            "    print('https://github.com/o/lab/pull/' + a[a.index('--head') + 1].split('/')[-1])\n")
+            "    print('https://github.com/o/lab/pull/' + a[a.index('--head') + 1].split('/')[-1])\n"
+            "if a[:2] == ['pr', 'checks']:\n"
+            "    sys.exit('no checks reported on this branch')\n")
         gh.chmod(0o755)
         return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(log)}, log
 
@@ -343,7 +345,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(lab.state("alpha")["status"], "merged")
 
     def test_a_stacked_spec_whose_base_was_merged_opens_its_pr_on_the_base(self):
-        lab = self.lab()
+        lab = self.lab(ci_poll_s=0.1, ci_wait_s=0.3)
         origin = self.tmp / "origin.git"
         subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
         lab.git("remote", "add", "origin", str(origin))
@@ -637,6 +639,225 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(stip.last_json(text, "status")["decisions"][0]["why"], "y")
         self.assertIsNone(stip.last_json("no json {here", "status"))
         self.assertEqual(stip.last_json('{"verdict": "ok"} then {"other": 1}', "verdict"), {"verdict": "ok"})
+
+
+CI_GH = r'''#!/usr/bin/env python3
+"""A gh for the CI tests: checks come from ci.json, `marker` checks turn green once the PR's branch holds `# ci ok`."""
+import json, os, subprocess, sys
+from pathlib import Path
+d, a = Path(os.environ["CI_GH_DIR"]), sys.argv[1:]
+with open(d / "gh.jsonl", "a") as f:
+    f.write(json.dumps(a) + "\n")
+sc = json.loads((d / "ci.json").read_text())
+if a[:2] == ["repo", "view"]:
+    print(json.dumps({"name": "lab"}))
+elif a[:2] == ["pr", "create"]:
+    print("https://github.com/o/lab/pull/" + a[a.index("--head") + 1])
+elif a[:2] == ["run", "view"] and "--json" in a:  # the commit a run tested: the old one for the first `stale_reads`
+    git = lambda *x: subprocess.run(["git", "--git-dir", str(d / "origin.git"), *x], capture_output=True, text=True).stdout
+    sha = git("for-each-ref", "--count=1", "--format=%(objectname)", "refs/heads/bot").strip()
+    seen = d / "stale.count"
+    n = int(seen.read_text()) if seen.exists() else 0
+    if "# ci ok" in git("grep", "-h", "ci ok", sha, "--", "src") and n < int(sc.get("stale_reads", 0)):
+        seen.write_text(str(n + 1))
+        sha = git("rev-parse", sha + "^").strip()
+    print(json.dumps({"headSha": sha}))
+elif a[:2] == ["run", "view"]:
+    print("the log of the failed job")
+elif a[:2] == ["run", "rerun"]:
+    sys.exit(int(sc.get("rerun_exit", 0)))
+elif a[:2] == ["pr", "checks"]:
+    if sc.get("broken"):
+        sys.exit("unknown flag: --json")
+    if not sc["checks"]:
+        sys.exit("no checks reported on this branch")
+    if "--required" in a and sc.get("required") is None:
+        sys.exit("no required checks reported on this branch")
+    head = a[2].split("/pull/")[1]
+    mod = head.split("/")[1].replace("-", "_")
+    src = subprocess.run(["git", "--git-dir", str(d / "origin.git"), "show", f"{head}:src/{mod}.py"],
+                         capture_output=True, text=True).stdout
+    seen = d / "stale.count"  # GitHub still lists the old commit's red result for the first `stale_reads`
+    stale = (int(seen.read_text()) if seen.exists() else 0) < int(sc.get("stale_reads", 0))
+    out = [{"name": c["name"], "link": c.get("link", ""), "workflow": "ci", "state": "",
+            "bucket": ("pass" if "# ci ok" in src and not stale else "fail") if c["bucket"] == "marker" else c["bucket"]}
+           for c in sc["checks"] if "--required" not in a or c["name"] in sc["required"]]
+    print(json.dumps(out))
+    sys.exit(1 if any(c["bucket"] == "fail" for c in out) else 0)
+else:
+    sys.exit(f"fake gh: unsupported {a}")
+'''
+
+RED = {"name": "test", "bucket": "marker", "link": "https://github.com/o/lab/actions/runs/7/job/8"}
+
+
+class CiTest(unittest.TestCase):
+    """The PR's CI, with a fake gh and a bare origin."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.gh_dir = self.tmp / "gh"
+        (self.gh_dir / "bin").mkdir(parents=True)
+        gh = self.gh_dir / "bin" / "gh"
+        gh.write_text(CI_GH)
+        gh.chmod(0o755)
+        subprocess.run(["git", "init", "-q", "--bare", str(self.gh_dir / "origin.git")], check=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def lab(self, checks: list, required=("test",), wait_s: float = 20, **scenario) -> Lab:
+        self.scenario(checks, required, **scenario)
+        lab = Lab(self.tmp, ci_poll_s=0.1, ci_wait_s=wait_s)
+        lab.env.update(PATH=f"{self.gh_dir / 'bin'}{os.pathsep}{lab.env['PATH']}", CI_GH_DIR=str(self.gh_dir))
+        lab.git("remote", "add", "origin", str(self.gh_dir / "origin.git"))
+        lab.git("push", "-q", "origin", "dev")
+        return lab
+
+    def scenario(self, checks: list, required=("test",), **more) -> None:
+        (self.gh_dir / "ci.json").write_text(json.dumps(
+            {"checks": checks, "required": None if required is None else list(required), **more}))
+
+    def gh_calls(self, *prefix: str) -> list[list[str]]:
+        calls = [json.loads(x) for x in (self.gh_dir / "gh.jsonl").read_text().splitlines()]
+        return [c for c in calls if c[:len(prefix)] == list(prefix)]
+
+    def on_origin(self, sid: str, path: str) -> str:
+        return subprocess.run(["git", "--git-dir", str(self.gh_dir / "origin.git"), "show", f"bot/{sid}:{path}"],
+                              capture_output=True, text=True).stdout
+
+    def test_checks_with_the_same_name_merge_into_the_worst_result(self):
+        listed = [{"name": "test", "bucket": "pass", "link": "https://github.com/o/r/actions/runs/1/job/2"},
+                  {"name": "test", "bucket": "fail", "link": "https://github.com/o/r/actions/runs/3/job/4"},
+                  {"name": "lint", "bucket": "fail", "link": "https://github.com/o/r/actions/runs/5/job/6"},
+                  {"name": "scan", "bucket": "pending", "link": "https://scan.example.invalid/"}]
+        checks, runs = stip.merge_checks(listed, {"test"})
+        by_name = {c["name"]: c for c in checks}
+        self.assertEqual((by_name["test"]["bucket"], by_name["test"]["required"]), ("fail", True))
+        self.assertTrue(by_name["test"]["link"].endswith("/runs/3/job/4"))
+        self.assertEqual(runs, ["3"], "only the red required run is rerun")
+        self.assertEqual(stip.checks_state({"checks": checks, "counted": "required"}), "fail")
+        self.assertEqual(stip.checks_state({"checks": checks, "counted": "all"}), "pending")
+        self.assertEqual(stip.merge_checks(listed, set())[1], ["3", "5"], "without rules every red run counts")
+
+    def test_only_the_spec_files_and_docs_are_owned(self):
+        owned = ["src/alpha.py", "docs/", "pkg/*.go", "./lib"]
+        for path in ("src/alpha.py", "docs/a/b.md", "pkg/x.go", "lib/x.py"):
+            self.assertTrue(stip.owned_by(owned, path), path)
+        for path in (".github/workflows/ci.yml", "src/alpha.py.bak", "src/beta.py", "library/x.py"):
+            self.assertFalse(stip.owned_by(owned, path), path)
+
+    def test_a_pr_without_any_check_has_no_ci_and_blocks_nobody(self):
+        lab = self.lab([], wait_s=0.4)
+        lab.spec("alpha")
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["ci"]["state"], "none")
+        self.assertEqual(lab.state("beta")["status"], "pr")
+
+    def test_a_gh_that_cannot_list_checks_leaves_the_ci_pending_with_the_reason(self):
+        lab = self.lab([RED], wait_s=0.4, broken=True)
+        lab.spec("alpha")
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        ci = lab.state("alpha")["ci"]
+        self.assertEqual(ci["state"], "pending")
+        self.assertIn("unknown flag", ci["error"])
+        self.assertEqual(lab.state("alpha")["status"], "pr")
+        self.assertEqual(lab.state("beta")["status"], "approved", "beta started on a CI nobody read")
+        self.assertEqual(self.gh_calls("run"), [])
+
+    def test_a_fix_that_breaks_the_acceptance_tests_is_undone_and_costs_an_attempt(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix-break", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 3, "pass", 1))
+        self.assertIn("return 42", self.on_origin("alpha", "src/alpha.py"))
+        fixes = [c for c in lab.calls() if c["role"] == "builder" and c["ci_fix"]]
+        self.assertEqual([c["undone"] for c in fixes], [False, True], "the second fix was not told why the first was undone")
+        self.assertTrue(all(e["acceptance"]["code"] == 0 for e in st["evidence"][-2:]), "red evidence of an undone fix was kept")
+
+    def test_a_fix_with_a_medium_finding_is_undone_and_never_pushed(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["right", "cifix"], **{"ci-review:alpha": "changes"})
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "fail", 0))
+        self.assertNotIn("# ci ok", self.on_origin("alpha", "src/alpha.py"))
+        self.assertNotIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text())
+        self.assertEqual(st["review"]["verdict"], "ok", "the PR's own review was replaced by the fix's review")
+
+    def test_a_fix_that_only_touches_other_files_changes_nothing_and_is_undone(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["right", "cifix-outside-only"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), (2, "fail", 0))
+        self.assertEqual(self.on_origin("alpha", "lint.cfg"), "")
+        self.assertFalse((Path(st["worktree"]) / "lint.cfg").exists())
+        self.assertEqual(len([c for c in lab.calls() if c["role"] == "reviewer"]), 1, "an empty fix was reviewed")
+
+    def test_an_answer_to_a_parked_ci_fix_resumes_the_fix_on_the_same_pr(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cipark", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["ci"]["state"]), ("parked", "fail"))
+        self.assertNotIn("half a fix", (Path(st["worktree"]) / "src/alpha.py").read_text())
+        lab.stip("answer", "alpha", "The secret is set now.")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"]), ("pr", 3, "pass"))
+        self.assertTrue(st["pr"].startswith("https://"), st["pr"])
+        self.assertEqual(len(self.gh_calls("pr", "create")), 1, "the resumed spec opened a second PR")
+        last = [c for c in lab.calls() if c["role"] == "builder"][-1]
+        self.assertTrue(last["ci_fix"])
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1, "the same commit was rerun twice")
+
+    def test_a_red_ci_the_human_fixed_is_read_green_by_the_next_run(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=1)
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["ci"]["state"], lab.state("beta")["status"]), ("fail", "approved"))
+        self.assertIn("blocked by the CI of alpha (fail, budget spent)", lab.stip("run", "--dry-run").stdout)
+        self.scenario([{**RED, "bucket": "pass"}])
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["ci"]["state"], lab.state("beta")["status"]), ("pass", "pr"))
+        self.assertEqual(lab.state("alpha")["attempts"], 1)
+
+    def test_a_check_without_a_run_link_goes_straight_to_the_fix(self):
+        lab = self.lab([{**RED, "link": "https://ci.example.invalid/build/1"}])
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(self.gh_calls("run"), [])
+        self.assertEqual((st["ci"]["state"], st["ci"]["reruns"], st["ci"]["fixes"]), ("pass", 0, 1))
+
+    def test_the_old_commits_red_result_read_after_a_push_costs_no_rerun_and_no_fix(self):
+        lab = self.lab([RED], stale_reads=2)
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1, "the free rerun went to the previous commit's run")
+        self.assertEqual((st["attempts"], st["ci"]["state"], st["ci"]["reruns"], st["ci"]["fixes"]), (2, "pass", 1, 1))
+
+    def test_a_result_that_stays_the_old_commits_is_left_pending_for_a_later_run(self):
+        lab = self.lab([RED], wait_s=0.6, stale_reads=10 ** 6)
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1)
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pending", 1))
 
 
 if __name__ == "__main__":

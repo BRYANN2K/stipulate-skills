@@ -9,7 +9,7 @@ metadata:
 
 # stip-build
 
-The engine runs the build, not you. `python3 .stip/stip.py run` takes every approved spec whose dependencies are ready and builds the independent ones in parallel, each in its own worktree. Every attempt is a fresh agent process. The engine runs the acceptance tests itself, counts attempts and cost, has a fresh reviewer read the diff, and opens a draft PR with the evidence. A question outside the contract parks the spec and the run moves on.
+The engine runs the build, not you. `python3 .stip/stip.py run` takes every approved spec whose dependencies are ready and builds the independent ones in parallel, each in its own worktree. Every attempt is a fresh agent process. The engine runs the acceptance tests itself, counts attempts and cost, has a fresh reviewer read the diff, and opens a draft PR with the evidence. On GitHub it then follows the PR's CI: it waits for the required checks, reruns a red one once, and has a builder fix it within the spec's budget. A question outside the contract parks the spec and the run moves on.
 
 ## Start a run
 
@@ -23,9 +23,9 @@ Do not build, fix or review the specs yourself during a run. The engine owns the
 
 When the run ends, read `python3 .stip/stip.py status`. Present each spec in one line, by status:
 
-- **PR**: link, attempts, cost, diff size, and whether it is proven. For a NOT PROVEN or oversized PR, say so first.
+- **PR**: link, attempts, cost, diff size, whether it is proven, and its CI (`CI pass`, `CI pending`, or `CI fail` with the red checks). For a NOT PROVEN or oversized PR, or a red CI, say so first. A red CI with the budget spent is the user's: they fix it on the PR's branch or send the spec back, and the next run reads the CI again. Do not rerun or fix the CI yourself.
 - **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
-- **Waiting or error**: the reason the engine gives.
+- **Waiting or error**: the reason the engine gives. A spec that waits for the CI of its dependency starts on a later run, once that CI is green.
 
 Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and merges with `! python3 .stip/stip.py accept <id>`, or sends it back. Merging a PR can unblock waiting specs, so offer another run afterwards.
 
