@@ -12,6 +12,7 @@ there: a question outside the contract parks the spec and the run moves on.
 Human commands: init, approve, answer, reject, try, accept, protect, status, tui.
 For tools and bots: status --json, log, events.
 For CI: verify.
+Promotion (opens or updates a pull request, never merges): promote.
 Define step (an agent may run these): new, draft-test, check.
 Build: run.
 """
@@ -1678,6 +1679,149 @@ def cmd_protect(s: Stip, a) -> None:
         sys.exit(1)
 
 
+# ---------- promotion ---------------------------------------------------------------
+# base → staging → main. `promote <target>` opens or updates the pull request
+# from the branch below the target. It never merges, pushes or creates a branch.
+
+PROMOTE_SCHEMA = 1  # bump when a field of `promote --json` changes meaning or goes away
+TRIED = "tried by the human"
+UNTRIED = "merged without a try: "
+NO_TRY = "no try record"
+
+
+def try_record(s: Stip, sid: str) -> str:
+    """What .stip/state says about the human's try of a spec: the latest of the two events."""
+    try:
+        history = s.load(sid, must=False).get("history") or []
+    except (OSError, ValueError):
+        return NO_TRY
+    for entry in reversed(history):
+        event = str(entry.get("event", "")) if isinstance(entry, dict) else ""
+        if event == TRIED or event.startswith(UNTRIED):
+            return event
+    return NO_TRY
+
+
+def spec_ids(root: Path, ref: str) -> list[str]:
+    """The spec ids under .stip/specs/ in a ref's tree."""
+    r = run(["git", "ls-tree", "-d", "--name-only", f"{ref}:.stip/specs"], root)
+    return [x for x in r.out.splitlines() if x] if r.code == 0 else []
+
+
+def carried_specs(s: Stip, source: str, target: str) -> list[dict]:
+    """The specs in the source tree that the target tree lacks, in the order
+    they landed on the source (its first-parent history)."""
+    missing = set(spec_ids(s.root, source)) - set(spec_ids(s.root, target))
+    if not missing:
+        return []
+    log = run(["git", "log", "--first-parent", "-m", "--reverse", "--diff-filter=A", "--name-only",
+               "--format=", source, "--", ".stip/specs"], s.root)
+    landed = [parts[2] for parts in (line.split("/") for line in log.out.splitlines()) if len(parts) > 3]
+    order = [sid for sid in dict.fromkeys(landed) if sid in missing]
+    order += sorted(missing - set(order))
+    specs = []
+    for sid in order:
+        try:
+            spec = json.loads(blob(s.root, source, f".stip/specs/{sid}/spec.json") or "{}")
+        except ValueError:
+            spec = {}
+        title = spec.get("title") if isinstance(spec, dict) else None
+        contract = blob(s.root, source, f".stip/specs/{sid}/contract.md") or ""
+        specs.append({"id": sid, "title": str(title or sid), "criteria": len(contract_criteria(contract)),
+                      "try": try_record(s, sid)})
+    return specs
+
+
+def promotion_body(source: str, target: str, commits: int, specs: list[dict]) -> str:
+    plural = lambda n, word: f"{n} {word}{'' if n == 1 else 's'}"
+    out = [f"Promotes `{source}` into `{target}`: {plural(len(specs), 'spec')}, {plural(commits, 'commit')}.", ""]
+    if specs:
+        out += ["| Spec | Title | Criteria | Try |", "|---|---|---|---|"]
+        out += [f"| {cell(x['id'])} | {cell(x['title'])} | {x['criteria']} | {cell(x['try'])} |" for x in specs]
+    else:
+        out.append(f"No spec is new to `{target}`: these commits carry no contract.")
+    out += ["", "## Before you merge", "",
+            f"- [ ] The `{CI_JOB}` check is green on this pull request.",
+            "- [ ] Every spec listed was tried, or the reason it was merged without a try still holds.",
+            f"- [ ] You want all of it on `{target}`: a promotion carries every spec listed, not a subset.",
+            "", "Merging this pull request is yours: Stip opens and updates it, and never merges it.",
+            "", "<sub>Written by `stip.py promote`. Running it again rewrites this body.</sub>"]
+    return "\n".join(out)
+
+
+def cmd_promote(s: Stip, a) -> None:
+    """Open or update the promotion pull request into `target`, from the branch below it."""
+    chain = s.branches()
+    targets = chain[1:]
+    if a.target not in targets:
+        raise StipError(f"{a.target} is not a promotion branch. Valid targets: {', '.join(targets) or '(none)'} "
+                        '("promotion" in .stip/config.json).')
+    source = chain[chain.index(a.target) - 1]
+    remote = run(["git", "remote", "get-url", "origin"], s.root).code == 0
+    if not remote and not a.dry_run:
+        raise StipError("No origin remote: a promotion pull request needs one. "
+                        f"To read what it would carry: stip.py promote {a.target} --dry-run")
+    if remote:
+        f = run(["git", "fetch", "-q", "origin"], s.root)
+        if f.code != 0:
+            raise StipError(f"git fetch origin failed, so the comparison would be stale:\n{tail(f.err.strip(), 1000)}")
+    refs = {}
+    for branch in (source, a.target):
+        ref = f"refs/remotes/origin/{branch}" if remote else f"refs/heads/{branch}"
+        if run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], s.root).code != 0:
+            where = "on origin (push it first)" if remote else "in this repository"
+            raise StipError(f"Branch {branch} does not exist {where}. promote never creates a branch.")
+        refs[branch] = ref
+    commits = int(git(s.root, "rev-list", "--count", f"{refs[a.target]}..{refs[source]}"))
+    result = {"schema_version": PROMOTE_SCHEMA, "source": source, "target": a.target, "commits": commits,
+              "specs": carried_specs(s, refs[source], refs[a.target]) if commits else [], "pr": None}
+    title = f"promote: {source} → {a.target}"
+    body = promotion_body(source, a.target, commits, result["specs"])
+    note = None
+    if not commits:
+        note = f"Nothing to promote: {a.target} already has every commit of {source}."
+    elif a.dry_run:
+        note = f"{title}\n\n{body}\n\nDry run: no pull request was opened or changed."
+    else:
+        if not shutil.which("gh"):
+            raise StipError("gh is not installed: install the GitHub CLI, or read the body with --dry-run "
+                            "and open the pull request by hand.")
+
+        def gh(*args: str, stdin: str | None = None) -> str:
+            r = run(["gh", *args], s.root, stdin_text=stdin)
+            if r.code != 0:
+                raise StipError(f"gh {' '.join(args)} failed:\n{tail((r.err or r.out).strip(), 1000)}")
+            return r.out.strip()
+
+        listed = gh("pr", "list", "--head", source, "--base", a.target, "--state", "open", "--json", "url")
+        try:
+            found = json.loads(listed or "[]")
+        except ValueError as e:
+            raise StipError(f"gh pr list did not print JSON:\n{tail(listed, 500)}") from e
+        url = next((str(x["url"]) for x in found if isinstance(x, dict) and x.get("url")), None) \
+            if isinstance(found, list) else None
+        if url:
+            gh("pr", "edit", url, "--body-file", "-", stdin=body)
+            note = f"Promotion pull request updated: {url}"
+        else:
+            created = gh("pr", "create", "--base", a.target, "--head", source, "--title", title,
+                         "--body-file", "-", stdin=body)
+            url = created.splitlines()[-1].strip() if created else ""
+            if not url:
+                raise StipError("gh pr create printed no URL: look for the pull request on GitHub.")
+            note = f"Promotion pull request opened: {url}"
+        note += "\nMerging it is yours, on GitHub."
+        result["pr"] = url
+        s.state_dir.mkdir(parents=True, exist_ok=True)
+        s.emit("promotion", url=url, source=source, target=a.target)
+    if a.json:
+        print(json.dumps(result, ensure_ascii=False, indent=1))
+        if not commits:
+            print(note, file=sys.stderr)
+    else:
+        print(note)
+
+
 # ---------- setup ------------------------------------------------------------------
 
 def detect_acceptance(root: Path) -> str:
@@ -1756,6 +1900,10 @@ def main() -> None:
     x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
     x = sub.add_parser("protect", help="HUMAN: print the branch rules as gh commands (--apply runs them)")
     x.add_argument("--apply", action="store_true", help="Run the gh commands instead of printing them")
+    x = sub.add_parser("promote", help="Open or update the promotion pull request into a promotion branch (never merges)")
+    x.add_argument("target", help="A branch of the config's promotion list (default: staging, main)")
+    x.add_argument("--dry-run", action="store_true", help="Print the title and the body, and call no gh")
+    x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
     x = sub.add_parser("new", help="Create a spec draft"); x.add_argument("id"); x.add_argument("--title", required=True)
     x = sub.add_parser("draft-test", help="Run a draft's acceptance tests (they must fail before the build)"); x.add_argument("id")
     x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id")
@@ -1784,7 +1932,10 @@ def main() -> None:
         if a.cmd == "init":
             cmd_init(a)
             return
-        s = Stip(checkout_root(), state=False) if a.cmd == "verify" else Stip()
+        if a.cmd == "verify":
+            s = Stip(checkout_root(), state=False)
+        else:
+            s = Stip(state=a.cmd != "promote")  # promote creates .stip/state only to record a pull request
         globals()["cmd_" + a.cmd.replace("-", "_")](s, a)
     except StipError as e:
         print(e, file=sys.stderr)
