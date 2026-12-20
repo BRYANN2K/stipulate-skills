@@ -1532,11 +1532,22 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
     for key, default in (("state", "pending"), ("checks", []), ("reruns", 0), ("fixes", 0), ("at", None)):
         ci.setdefault(key, default)
     wt, poll, note = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"])), ""
+    stale_since = None
     while True:
         if wait_ci(s, sid, st) != "fail":
             return
         names = ", ".join(ci_failed(ci))
         head = git(wt, "rev-parse", "HEAD")
+        if ci_stale(s, ci, head):  # the previous commit's red result: neither a rerun nor a fix answers it
+            stale_since = stale_since or time.time()
+            if time.time() - stale_since < float(s.cfg["ci_wait_s"]):
+                time.sleep(poll)
+                continue
+            ci["state"] = "pending"
+            s.save(sid, st, "ci of the pushed fix not listed yet")
+            say(f"{sid}: GitHub still shows the checks of the commit before the fix: a later run reads the CI again")
+            return
+        stale_since = None
         if ci.get("rerun_head") != head:  # the free rerun, before any paid fix
             ci["rerun_head"] = head
             done = [i for i in ci.get("red_runs") or []
@@ -1563,6 +1574,23 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
         if outcome == "pushed":
             note = ""
             time.sleep(poll)
+
+
+def ci_stale(s: Stip, ci: dict, head: str) -> bool:
+    """True when a red run tested another commit than the fix the engine just
+    pushed: GitHub has not replaced the previous commit's result yet. Only
+    asked after a pushed fix; a run gh cannot describe is taken as current."""
+    if not ((ci.get("last_fix") or {}).get("kept") and ci["last_fix"].get("head") == head):
+        return False
+    for i in ci.get("red_runs") or []:
+        r = run(["gh", "run", "view", i, "--json", "headSha"], s.root, timeout=GH_TIMEOUT)
+        try:
+            sha = json.loads(r.out).get("headSha")
+        except (ValueError, AttributeError):
+            continue
+        if sha and sha != head:
+            return True
+    return False
 
 
 def ci_logs(s: Stip, run_ids: list[str]) -> str:

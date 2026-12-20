@@ -653,6 +653,15 @@ if a[:2] == ["repo", "view"]:
     print(json.dumps({"name": "lab"}))
 elif a[:2] == ["pr", "create"]:
     print("https://github.com/o/lab/pull/" + a[a.index("--head") + 1])
+elif a[:2] == ["run", "view"] and "--json" in a:  # the commit a run tested: the old one for the first `stale_reads`
+    git = lambda *x: subprocess.run(["git", "--git-dir", str(d / "origin.git"), *x], capture_output=True, text=True).stdout
+    sha = git("for-each-ref", "--count=1", "--format=%(objectname)", "refs/heads/bot").strip()
+    seen = d / "stale.count"
+    n = int(seen.read_text()) if seen.exists() else 0
+    if "# ci ok" in git("grep", "-h", "ci ok", sha, "--", "src") and n < int(sc.get("stale_reads", 0)):
+        seen.write_text(str(n + 1))
+        sha = git("rev-parse", sha + "^").strip()
+    print(json.dumps({"headSha": sha}))
 elif a[:2] == ["run", "view"]:
     print("the log of the failed job")
 elif a[:2] == ["run", "rerun"]:
@@ -668,8 +677,10 @@ elif a[:2] == ["pr", "checks"]:
     mod = head.split("/")[1].replace("-", "_")
     src = subprocess.run(["git", "--git-dir", str(d / "origin.git"), "show", f"{head}:src/{mod}.py"],
                          capture_output=True, text=True).stdout
+    seen = d / "stale.count"  # GitHub still lists the old commit's red result for the first `stale_reads`
+    stale = (int(seen.read_text()) if seen.exists() else 0) < int(sc.get("stale_reads", 0))
     out = [{"name": c["name"], "link": c.get("link", ""), "workflow": "ci", "state": "",
-            "bucket": ("pass" if "# ci ok" in src else "fail") if c["bucket"] == "marker" else c["bucket"]}
+            "bucket": ("pass" if "# ci ok" in src and not stale else "fail") if c["bucket"] == "marker" else c["bucket"]}
            for c in sc["checks"] if "--required" not in a or c["name"] in sc["required"]]
     print(json.dumps(out))
     sys.exit(1 if any(c["bucket"] == "fail" for c in out) else 0)
@@ -829,6 +840,24 @@ class CiTest(unittest.TestCase):
         st = lab.state("alpha")
         self.assertEqual(self.gh_calls("run"), [])
         self.assertEqual((st["ci"]["state"], st["ci"]["reruns"], st["ci"]["fixes"]), ("pass", 0, 1))
+
+    def test_the_old_commits_red_result_read_after_a_push_costs_no_rerun_and_no_fix(self):
+        lab = self.lab([RED], stale_reads=2)
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1, "the free rerun went to the previous commit's run")
+        self.assertEqual((st["attempts"], st["ci"]["state"], st["ci"]["reruns"], st["ci"]["fixes"]), (2, "pass", 1, 1))
+
+    def test_a_result_that_stays_the_old_commits_is_left_pending_for_a_later_run(self):
+        lab = self.lab([RED], wait_s=0.6, stale_reads=10 ** 6)
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1)
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pending", 1))
 
 
 if __name__ == "__main__":
