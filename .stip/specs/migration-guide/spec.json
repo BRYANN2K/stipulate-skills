@@ -1,0 +1,26 @@
+{
+  "id": "migration-guide",
+  "title": "Migration guide from Stip 2 to Stip 3",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "docs/migration-stip3.md",
+    "README.md"
+  ],
+  "docs": [
+    "docs/migration-stip3.md",
+    "README.md"
+  ],
+  "risk": "low",
+  "max_attempts": 5,
+  "max_cost_usd": 6.0,
+  "questions": [],
+  "try": {
+    "command": "less docs/migration-stip3.md",
+    "scenarios": [
+      "Read it as a 2.x user: can you map each skill you use today to its Stip 3 step?",
+      "Follow Converting an active change in your head with .workflow/changes/stip-cockpit: does each step exist?",
+      "Open README.md: the Stip 3 section links the guide, and Still to build no longer promises it."
+    ]
+  }
+}
