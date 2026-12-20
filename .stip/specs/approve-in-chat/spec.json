@@ -1,0 +1,32 @@
+{
+  "id": "approve-in-chat",
+  "title": "Approve or reject a spec by saying so in the chat",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "try-sandbox"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "skills/stip-build/scripts/stip.py",
+    "skills/stip-define/scripts/stip.py",
+    ".stip/stip.py",
+    "skills/stip-define/SKILL.md",
+    "skills/stip-build/SKILL.md",
+    "tests/test_stip3_engine.py"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 5,
+  "max_cost_usd": 8.0,
+  "questions": [],
+  "try": {
+    "command": "python3 .stip/stip.py status --json | python3 -c \"import json,sys; print([h for s in json.load(sys.stdin)['specs'] for h in s['history'] if h.get('said')][-3:])\"",
+    "scenarios": [
+      "In a chat, say 'je valide <id>' for a draft: the agent runs approve with --said and the status shows your words.",
+      "Ask the agent to answer a parked question or merge a PR: it refuses and gives you the command.",
+      "Open .claude/settings.json after init: no approve/reject rule; a builder's command.txt shows the five deny rules."
+    ]
+  }
+}
