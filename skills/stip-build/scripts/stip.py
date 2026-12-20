@@ -6,7 +6,9 @@ the acceptance tests that prove them, locked together by a hash. The engine
 then runs the build itself. Each spec gets its own branch and worktree. Each
 attempt is one fresh agent process. The engine runs the tests and counts the
 attempts, has a fresh reviewer read the diff, and opens a draft pull request
-with the evidence. Independent specs are built in parallel. Nobody has to be
+with the evidence. On GitHub it then follows the PR's CI: it reruns a red
+check once, then has a builder fix it within the spec's budget.
+Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
 
 Human commands: init, approve, answer, reject, try, accept, protect, status, tui.
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -71,6 +74,8 @@ DEFAULT_CONFIG = {
     "max_diff_lines": 400,
     "step_timeout_s": 1800,
     "test_timeout_s": 600,
+    "ci_poll_s": 60,
+    "ci_wait_s": 1800,
     "agents": {"builder": CLAUDE, "reviewer": CLAUDE + ["--model", "sonnet"]},
 }
 
@@ -807,6 +812,7 @@ def cmd_approve(s: Stip, a) -> None:
                "criteria": contract_criteria(contract), "group": spec.get("group") or a.id,
                "inputs": recorded})
     st.pop("changed_inputs", None)
+    st.pop("ci", None)  # a spec approved again starts over: the CI of its old PR is not its CI
     s.save(a.id, st, "approved", a.said)
     alone = "" if spec.get("files") else " It lists no files, so it will be built alone."
     print(f"Contract {a.id} approved. The next run builds it.{alone}")
@@ -833,8 +839,37 @@ def cmd_reject(s: Stip, a) -> None:
 
 # ---------- schedule -----------------------------------------------------------
 
+def ci_state(st: dict) -> str:
+    """`pending`, `pass`, `fail`, or `none` when there is no CI to follow."""
+    return str((st.get("ci") or {}).get("state") or "none")
+
+
+def budget_left(st: dict) -> bool:
+    return (st.get("attempts", 0) < st.get("max_attempts", 0)
+            and st.get("cost_usd", 0) < st.get("max_cost_usd", 0))
+
+
 def dep_ready(st: dict) -> bool:
-    return st.get("status") == "merged" or (st.get("status") == "pr" and bool(st.get("proven")))
+    """A dependency is ready when it is merged, or its PR is proven and its CI, if it has one, is green."""
+    return st.get("status") == "merged" or (
+        st.get("status") == "pr" and bool(st.get("proven")) and ci_state(st) in {"pass", "none"})
+
+
+def dep_stuck(st: dict) -> bool:
+    """A dependency no run will move: it waits for the tech lead."""
+    if st.get("status") in BAD_DEP:
+        return True
+    if st.get("status") != "pr":
+        return False
+    return not st.get("proven") or (ci_state(st) == "fail" and not budget_left(st))
+
+
+def dep_note(sid: str, st: dict) -> str:
+    status = st.get("status", "not approved")
+    if status == "pr" and st.get("proven"):
+        spent = ", budget spent" if dep_stuck(st) else ""
+        return f"the CI of {sid} ({ci_state(st)}{spent})"
+    return f"{sid} ({status}{', not proven' if status == 'pr' else ''})"
 
 
 def chain_below(states: dict, sid: str) -> set[str]:
@@ -852,7 +887,7 @@ def chain_below(states: dict, sid: str) -> set[str]:
 def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
-    its dependencies are proven, when it touches no file owned by another
+    its dependencies are proven and their CI is green, when it touches no file owned by another
     unmerged branch, and when a slot is free."""
     states = {st["id"]: st for st in s.all_states()}
     busy = {sid for sid, st in states.items() if st["status"] == "building"} | set(running)
@@ -871,14 +906,11 @@ def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[
             if stale:
                 waiting[sid] = changed_note(stale, s.base)
                 continue
-            pending =[d for d in deps if not dep_ready(states.get(d, {}))]
+            pending = [d for d in deps if not dep_ready(states.get(d, {}))]
             if pending:
-                stuck = [d for d in pending if states.get(d, {}).get("status") in BAD_DEP
-                         or (states.get(d, {}).get("status") == "pr" and not states[d].get("proven"))]
+                stuck = [d for d in pending if dep_stuck(states.get(d, {}))]
                 label = "blocked by " if stuck else "waits for "
-                waiting[sid] = label + ", ".join(
-                    f"{d} ({states.get(d, {}).get('status', 'not approved')}"
-                    f"{', not proven' if states.get(d, {}).get('status') == 'pr' else ''})" for d in (stuck or pending))
+                waiting[sid] = label + ", ".join(dep_note(d, states.get(d, {})) for d in (stuck or pending))
                 continue
             unmerged = [d for d in deps if states[d]["status"] != "merged"]
             if len(unmerged) > 1:
@@ -1115,9 +1147,12 @@ def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
 
 
 def build_spec(s: Stip, sid: str) -> None:
-    """One spec, from its first attempt to its draft PR. Runs in a worker thread."""
+    """One spec, from its first attempt to its draft PR, then the PR's CI. Runs in a worker thread."""
     st = s.load(sid)
     wt = Path(st["worktree"])
+    if st.get("ci") and str(st.get("pr", "")).startswith("http"):
+        resume_ci(s, sid, st)  # parked or interrupted during a CI fix: the PR is open, only its CI is left
+        return
     answers = [x["text"] for x in st.get("answers", [])]
     situation = (f"This is attempt 1 of {st['max_attempts']}." if not answers else
                  "You are resuming this spec. The tech lead answered the question you parked:\n- "
@@ -1170,6 +1205,8 @@ def build_spec(s: Stip, sid: str) -> None:
         if not ok:
             st["unproven_reason"] = "the final commit failed the checks"
     open_pr(s, sid, st, ev, proven=ok)
+    if str(st.get("pr", "")).startswith("http"):
+        follow_ci_safely(s, sid, st)
 
 
 SEVERITIES = ("high", "medium", "low", "nit")
@@ -1330,6 +1367,386 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
     say(f"{sid}: draft PR {st['pr']}{'' if proven else ' (NOT PROVEN)'}")
 
 
+# ---------- the PR's CI ---------------------------------------------------------------
+# After the draft PR, the spec's worker follows its checks on GitHub: it waits
+# for them, reruns a red one once, then has a builder fix it within the spec's
+# budget. Only `gh pr checks`, `gh run rerun` and `gh run view` are used.
+
+CI_FIELDS = "name,state,bucket,link,workflow"  # only name, bucket and link are relied on
+CI_RED = {"fail", "cancel"}
+CI_GRACE_S = 120  # how long a PR may show no check at all before the engine concludes it has no CI
+CI_LOG_TAIL = 6000  # characters of each failed run's log that go into the fix prompt
+CI_LOG_RUNS = 3
+GH_TIMEOUT = 120
+RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+
+CI_SITUATION = """This spec is built and its draft PR is open ({pr}), but the PR's CI is red. This is attempt {n} of {max}: a CI fix counts in the spec's budget.
+
+Failed checks:
+{checks}
+
+The end of their failed logs:
+```
+{logs}
+```
+{note}
+Find the cause and fix it in the files this spec owns and its docs, and keep the acceptance tests passing. The engine undoes every other change (.github/, linter settings, the contract, the acceptance tests, files of other specs), so a fix there is lost. Commit your fix with a conventional message; the engine tests it, has it reviewed, and pushes it to the PR itself.
+When no change to the spec's files can fix the failure (the check fails on something that is not this spec's code: a commit message, a missing secret, a broken runner, another spec's file), park: say what fails, why the code cannot fix it, and what the tech lead should do."""
+
+CI_REVIEW_PROMPT = """You are a fresh reviewer: you did not write this code. The spec below already has an open PR, and its CI was red. A builder made one fix to turn it green. Read the diff of that fix alone, then report the real problems.
+
+Spec: {sid} ({title})
+Worktree: {wt}
+Failed checks the fix answers: {checks}
+
+Contract:
+{contract}
+
+Diff of the CI fix alone ({lines} changed lines), not of the whole PR:
+```diff
+{diff}
+```
+
+You may read files in the worktree for context. Do not change any file.
+Look for a fix that silences or weakens the check instead of fixing its cause, behaviour that breaks a criterion, unhandled failure paths, security holes, and data loss. Give file:line evidence, worst first, with at most five style nits.
+
+End your reply with this JSON object, alone on the last lines:
+{{"verdict": "ok" or "changes", "findings": [{{"where": "file:line", "problem": "what is wrong and why", "severity": "high, medium, low or nit"}}]}}
+"""
+
+
+def ci_counts(ci: dict, check: dict) -> bool:
+    """A check counts when the base branch requires it, or when the branch requires none."""
+    return bool(check.get("required")) or ci.get("counted") == "all"
+
+
+def ci_failed(ci: dict) -> list[str]:
+    """The names of the counted checks that are red."""
+    return [str(c.get("name")) for c in ci.get("checks") or [] if c.get("bucket") in CI_RED and ci_counts(ci, c)]
+
+
+def ci_label(st: dict) -> str:
+    red = ci_failed(st.get("ci") or {})
+    return f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
+
+
+def ci_open(st: dict) -> bool:
+    """A PR whose CI a run still has to read: pending, or red (a fix needs budget, a read does not)."""
+    return (st.get("status") == "pr" and str(st.get("pr", "")).startswith("http")
+            and ci_state(st) in {"pending", "fail"})
+
+
+def gh_checks(s: Stip, pr: str, required: bool) -> tuple[list[dict] | None, str]:
+    """(checks, "") from `gh pr checks --json`, or (None, what gh said). gh exits
+    non-zero while checks fail or are pending, so only its stdout decides."""
+    r = run(["gh", "pr", "checks", pr, *(["--required"] if required else []), "--json", CI_FIELDS],
+            s.root, timeout=GH_TIMEOUT)
+    try:
+        data = json.loads(r.out)
+    except ValueError:
+        data = None
+    if not isinstance(data, list):
+        return None, (r.err or r.out).strip() or f"gh pr checks printed nothing (exit {r.code})"
+    return [c for c in data if isinstance(c, dict) and c.get("name")], ""
+
+
+def merge_checks(listed: list[dict], required: set[str]) -> tuple[list[dict], list[str]]:
+    """One entry per check name (the same job can run for a push and for a
+    pull_request event): the worst result wins, red before pending before the
+    rest. Also the GitHub Actions run ids of every red entry that counts."""
+    rank = lambda c: 0 if c.get("bucket") in CI_RED else 1 if c.get("bucket") == "pending" else 2
+    merged: dict[str, dict] = {}
+    runs: list[str] = []
+    for c in listed:
+        name = str(c["name"])
+        if name not in merged or rank(c) < rank(merged[name]):
+            merged[name] = c
+        m = RUN_ID.search(str(c.get("link") or ""))
+        if m and c.get("bucket") in CI_RED and (not required or name in required) and m.group(1) not in runs:
+            runs.append(m.group(1))
+    checks = [{"name": name, "bucket": str(c.get("bucket") or ""), "required": name in required,
+               "link": str(c.get("link") or "")} for name, c in merged.items()]
+    return checks, runs
+
+
+def read_ci(s: Stip, pr: str) -> dict | str:
+    """The PR's checks now: {"checks", "counted", "red_runs"}, or what gh said when it could not be read."""
+    listed, err = gh_checks(s, pr, required=False)
+    if listed is None:
+        if "no checks reported" not in err.lower():
+            return err
+        listed = []
+    if not listed:
+        return {"checks": [], "counted": "all", "red_runs": []}
+    needed, err = gh_checks(s, pr, required=True)
+    if needed is None and "no required checks" not in err.lower():
+        return err
+    required = {str(c["name"]) for c in needed or []}
+    checks, runs = merge_checks(listed, required)
+    return {"checks": checks, "counted": "required" if required else "all", "red_runs": runs}
+
+
+def checks_state(ci: dict) -> str:
+    counted = [c for c in ci["checks"] if ci_counts(ci, c)]
+    if any(c["bucket"] == "pending" for c in counted):
+        return "pending"
+    return "fail" if any(c["bucket"] in CI_RED for c in counted) else "pass"
+
+
+def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
+    """Read the PR's checks every `ci_poll_s` until no counted check is pending
+    or `ci_wait_s` runs out. Returns the state, or None when gh never answered."""
+    ci = st["ci"]
+    poll, limit = max(0.05, float(s.cfg["ci_poll_s"])), float(s.cfg["ci_wait_s"])
+    grace = min(CI_GRACE_S, limit)
+    start, answered = time.time(), False
+    while True:
+        got = read_ci(s, st["pr"])
+        waited = time.time() - start
+        before = json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True)
+        if isinstance(got, str):
+            ci["error"] = tail(got, 500)
+        else:
+            answered = True
+            ci.pop("error", None)
+            ci.update(got, at=now())
+            # a PR just opened or pushed shows no check for a moment; one that still shows none has no CI
+            ci["state"] = checks_state(ci) if ci["checks"] else ("pending" if waited < grace else "none")
+        if json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True) != before:
+            s.save(sid, st, ci_label(st) if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
+        else:
+            write_json(s.state_path(sid), st)  # only the time of the reading moved: no event
+        if answered and ci["state"] != "pending":
+            return ci["state"]
+        if waited >= limit or (not answered and waited >= grace):
+            say(f"{sid}: {'CI still pending' if answered else 'CI not read: ' + ci.get('error', '')[:200]}"
+                f" after {waited:.0f}s: a later run reads it again")
+            return ci["state"] if answered else None
+        time.sleep(min(poll, max(0.05, limit - waited)))
+
+
+def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+    """Follow the CI of the spec's PR: wait, rerun a red check once per pushed
+    commit, then fix it with a builder while the spec has budget left."""
+    ci = st.setdefault("ci", {})
+    for key, default in (("state", "pending"), ("checks", []), ("reruns", 0), ("fixes", 0), ("at", None)):
+        ci.setdefault(key, default)
+    wt, poll, note = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"])), ""
+    while True:
+        if wait_ci(s, sid, st) != "fail":
+            return
+        names = ", ".join(ci_failed(ci))
+        head = git(wt, "rev-parse", "HEAD")
+        if ci.get("rerun_head") != head:  # the free rerun, before any paid fix
+            ci["rerun_head"] = head
+            done = [i for i in ci.get("red_runs") or []
+                    if run(["gh", "run", "rerun", i, "--failed"], s.root, timeout=GH_TIMEOUT).code == 0]
+            if done:
+                ci["reruns"] += len(done)
+                ci["state"] = "pending"
+                s.save(sid, st, f"ci rerun: {names}")
+                say(f"{sid}: CI red ({names}): reran {len(done)} run(s) once")
+                time.sleep(poll)  # let GitHub replace the old result before the next reading
+                continue
+        why = ""
+        if not st.get("proven"):
+            why = "the PR is not proven, so no CI fix is started"
+        elif not budget_left(st):
+            why = "the budget is spent"
+        if why:
+            s.save(sid, st, f"ci red, left to the tech lead: {why}")
+            say(f"{sid}: CI red ({names}) and {why}")
+            return
+        outcome, note = ci_fix(s, sid, st, note, answers)
+        if outcome in {"parked", "stop"}:
+            return
+        if outcome == "pushed":
+            note = ""
+            time.sleep(poll)
+
+
+def ci_logs(s: Stip, run_ids: list[str]) -> str:
+    parts = []
+    for i in run_ids[:CI_LOG_RUNS]:
+        r = run(["gh", "run", "view", i, "--log-failed"], s.root, timeout=GH_TIMEOUT)
+        parts.append(f"$ gh run view {i} --log-failed\n{tail((r.out or r.err).strip(), CI_LOG_TAIL) or '(no log)'}")
+    return "\n\n".join(parts) or "(no GitHub Actions log: these checks have no run link)"
+
+
+def owned_by(patterns: list[str], path: str) -> bool:
+    """True when `path` is one of the spec's files or docs: the path itself, a path under a listed folder, or a glob match."""
+    for pat in patterns:
+        pat = str(pat).strip().removeprefix("./")
+        base = pat.rstrip("/")
+        if base and (path == base or path.startswith(base + "/") or fnmatch.fnmatchcase(path, pat)):
+            return True
+    return False
+
+
+def drop_outside(s: Stip, sid: str, st: dict, before: str) -> list[str]:
+    """Undo what a CI fix changed outside the spec's `files` and `docs`, and
+    return those paths. The fix is rewritten as one commit, so a change to
+    .github/ never reaches the PR, not even in its history. A spec that lists
+    no files claims the whole repository, as it does for the schedule."""
+    wt = Path(st["worktree"])
+    spec = s.spec_json(sid, wt)
+    if not spec.get("files"):
+        return []
+    owned = list(spec.get("files") or []) + list(spec.get("docs") or [])
+    changed = git(wt, "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", before, "HEAD").splitlines()
+    outside = [p for p in changed if p and not owned_by(owned, p)]
+    if not outside:
+        return []
+    subjects = git(wt, "log", "--reverse", "--format=- %s", f"{before}..HEAD")
+    git(wt, "reset", "-q", "--soft", before)
+    for rel in outside:
+        if run(["git", "cat-file", "-e", f"{before}:{rel}"], wt).code == 0:
+            git(wt, "checkout", "-q", before, "--", rel)
+        else:
+            git(wt, "rm", "-q", "-f", "--cached", "--", rel)
+            (wt / rel).unlink(missing_ok=True)
+    if git(wt, "diff", "--cached", "--name-only"):
+        git(wt, "commit", "-q", "-m", f"fix({sid}): CI fix, kept to the spec's files\n\n{subjects}")
+    return outside
+
+
+def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
+    """A fresh reviewer reads the diff of the CI fix alone."""
+    wt = Path(st["worktree"])
+    diff = git(wt, "diff", before, "HEAD")
+    stat = git(wt, "diff", "--numstat", before, "HEAD").splitlines()
+    lines = sum(int(x) for row in stat for x in row.split("\t")[:2] if x.isdigit())
+    prompt = CI_REVIEW_PROMPT.format(sid=sid, title=st.get("title", sid), wt=wt, checks=names, lines=lines,
+                                     contract=(wt / ".stip" / "specs" / sid / "contract.md").read_text(),
+                                     diff=tail(diff, DIFF_LIMIT))
+    say(f"{sid}: fresh review of the CI fix ({lines} changed lines)")
+    res = s.agent("reviewer", prompt, wt, sid, "ci-review")
+    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    clean_tree(wt)
+    v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
+    findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
+    review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings}
+    s.save(sid, st, f"ci fix review {review['verdict']}: {finding_counts(findings)}")
+    return review
+
+
+def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) -> tuple[str, str]:
+    """One builder attempt at the red CI. Returns (outcome, why): `pushed`,
+    `undone` (with the reason, for the next attempt), `parked`, or `stop`
+    when the fix could not be pushed."""
+    ci, wt = st["ci"], Path(st["worktree"])
+    red = [c for c in ci["checks"] if c["bucket"] in CI_RED and ci_counts(ci, c)]
+    names = ", ".join(c["name"] for c in red)
+    before = git(wt, "rev-parse", "HEAD")
+    st["attempts"] += 1
+    n = st["attempts"]
+    st["status"], ci["fix_from"] = "building", before  # an interrupted fix restarts from this commit
+    s.save(sid, st, f"ci fix, attempt {n}: {names}")
+    say(f"{sid}: CI red ({names}): fix, attempt {n}/{st['max_attempts']}")
+    extra = ""
+    if answers:
+        extra += "\nThe tech lead answered the question parked earlier:\n- " + "\n- ".join(answers) + "\n"
+    if note:
+        extra += f"\nYour last CI fix was undone: {note}\n"
+    situation = CI_SITUATION.format(
+        pr=st["pr"], n=n, max=st["max_attempts"], logs=ci_logs(s, ci.get("red_runs") or []), note=extra,
+        checks="\n".join(f"- {c['name']}" + (f" ({c['link']})" if c["link"] else "") for c in red))
+    res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"ci-fix-{n}")
+    verdict = record_agent(s, sid, st, res, f"ci fix, attempt {n}")
+    tampered = restore_contract(s, sid, st)
+    tampered = restore_inputs(s, sid, st) or tampered
+    commit_leftovers(wt, sid, f"the CI fix, attempt {n}")
+
+    def back(status: str, event: str) -> None:
+        git(wt, "reset", "-q", "--hard", before)
+        git(wt, "clean", "-q", "-fd")
+        ci.pop("fix_from", None)
+        st["status"] = status
+        s.save(sid, st, event)
+
+    def undo(why: str) -> tuple[str, str]:
+        ci["last_fix"] = {"at": now(), "attempt": n, "kept": False, "why": why.splitlines()[0]}
+        back("pr", f"ci fix undone: {why.splitlines()[0]}")
+        say(f"{sid}: CI fix undone: {why.splitlines()[0]}")
+        return "undone", why
+
+    if verdict.get("status") == "park" and not tampered:
+        st["question"] = str(verdict.get("question") or "(the builder parked without a question)")
+        ci["parked"] = True  # the answer resumes the CI fix, not the build
+        back("parked", "parked")  # the PR's branch stays as it was pushed
+        say(f"{sid}: parked: {st['question']}")
+        return "parked", ""
+    if tampered:
+        return undo("it changed the locked contract, acceptance tests or project inputs")
+    outside = drop_outside(s, sid, st, before)
+    if outside:
+        say(f"{sid}: CI fix: undid changes outside the spec's files: {', '.join(outside)}")
+    if not git(wt, "diff", "--name-only", before, "HEAD"):
+        gone = f" (the engine undid your changes to {', '.join(outside)})" if outside else ""
+        return undo(f"it changed nothing in the spec's files{gone}")
+    ok, ev = evaluate(s, sid, st)
+    if not ok:
+        return undo(f"the engine ran the checks after it and they failed:\n```\n{failure_text(ev)}\n```")
+    review = review_fix(s, sid, st, before, names)
+    real = [f for f in review["findings"] if str(f.get("severity", "")).lower() in {"high", "medium"}]
+    if real:
+        listing = "\n".join(f"- [{f.get('severity', '?')}] {f.get('where', '?')}: {f.get('problem', '')}" for f in real)
+        return undo(f"a fresh reviewer found {finding_counts(real)} in it:\n{listing}")
+    p = run(["git", "push", "-q", "origin", st["branch"]], wt)
+    if p.code != 0:
+        ci["error"] = "the CI fix was not pushed: " + tail(p.err.strip(), 400)
+        back("pr", "ci fix not pushed")
+        say(f"{sid}: {ci['error']}")
+        return "stop", ""
+    st.setdefault("evidence", []).append(ev)
+    ci.pop("fix_from", None)
+    ci["fixes"] += 1
+    ci["state"] = "pending"
+    ci["last_fix"] = {"at": now(), "attempt": n, "kept": True, "head": ev["head"], "review": review,
+                      "undone_outside": outside}
+    st["status"] = "pr"
+    s.save(sid, st, f"ci fix pushed, attempt {n}")
+    say(f"{sid}: CI fix pushed to {st['branch']}")
+    return "pushed", ""
+
+
+def follow_ci_safely(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+    """The PR exists: a failure while following its CI leaves the spec `pr`, with the reason under `ci`."""
+    try:
+        follow_ci(s, sid, st, answers)
+    except Exception as e:  # noqa: BLE001 - a failed CI follow must not stop the night
+        ci = st.setdefault("ci", {})
+        before = ci.pop("fix_from", None)
+        if before:  # a fix was under way: drop it, the PR's branch is unchanged
+            run(["git", "reset", "-q", "--hard", before], Path(st["worktree"]))
+        ci["error"] = f"{type(e).__name__}: {e}"
+        if st.get("status") == "building":
+            st["status"] = "pr"
+        s.save(sid, st, "ci error")
+        say(f"{sid}: CI not followed: {ci['error']}")
+
+
+def resume_ci(s: Stip, sid: str, st: dict) -> None:
+    """Back to the CI of an open PR, after an answer to a parked CI fix or an interrupted run."""
+    ci, wt = st["ci"], Path(st["worktree"])
+    before = ci.pop("fix_from", None)
+    if before:
+        git(wt, "reset", "-q", "--hard", before)
+        git(wt, "clean", "-q", "-fd")
+    answers = [x["text"] for x in st.get("answers", [])] if ci.pop("parked", False) else None
+    st["status"] = "pr"
+    s.save(sid, st, "ci followed again")
+    follow_ci_safely(s, sid, st, answers)
+
+
+def safe_ci(s: Stip, sid: str) -> None:
+    """The CI of a PR an earlier run opened. Runs in a worker thread."""
+    try:
+        follow_ci_safely(s, sid, s.load(sid))
+    except Exception as e:  # noqa: BLE001
+        say(f"{sid}: CI not followed: {e}")
+
+
 def safe_build(s: Stip, sid: str) -> None:
     try:
         build_spec(s, sid)
@@ -1395,6 +1812,10 @@ def cmd_run(s: Stip, a) -> None:
 
         threading.Thread(target=heartbeat, daemon=True).start()
         with ThreadPoolExecutor(max_workers=s.max_parallel) as pool:
+            for st in s.all_states():  # the CI of the PRs an earlier run left pending or red
+                if ci_open(st) and not (a.only and st["id"] not in a.only):
+                    say(f"{st['id']}: reading the CI of {st['pr']}")
+                    running[st["id"]] = pool.submit(safe_ci, s, st["id"])
             while True:
                 hold_changed_inputs(s, a.only)
                 ready, _ = schedule(s, set(running))
@@ -1688,7 +2109,8 @@ def cmd_status(s: Stip, a) -> None:
         sid, status = st["id"], st["status"]
         detail = {
             "pr": f"{'PR' if st.get('proven') else 'PR NOT PROVEN'}: {st.get('pr', '')}"
-                  + (f" ({st['diff_lines']} lines)" if st.get("diff_lines") else ""),
+                  + (f" ({st['diff_lines']} lines)" if st.get("diff_lines") else "")
+                  + (f" · {ci_label(st)}" if ci_state(st) != "none" else ""),
             "parked": f"question: {st.get('question', '')}",
             "rejected": f"sent back: {st.get('rejection', '')}",
             "error": f"error: {st.get('error', '')}",
