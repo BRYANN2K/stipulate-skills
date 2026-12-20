@@ -202,6 +202,43 @@ class TryChecklistEdgesTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertEqual(self.lab.state("alpha")["status"], "pr")
 
+    def test_a_try_kit_that_cannot_be_read_does_not_skip_the_checklist(self):
+        self.build()
+        kit = Path(self.lab.state("alpha")["worktree"]) / ".stip/specs/alpha/spec.json"
+        good = json.loads(kit.read_text())
+        for bad in ("{not json", "[]", json.dumps({**good, "try": "soon"}),
+                    json.dumps({**good, "try": {"scenarios": "it runs"}})):
+            kit.write_text(bad)
+            p = self.lab.stip("accept", "alpha", check=False)
+            self.assertEqual(p.returncode, 1, bad)
+            self.assertIn("--reason", p.stderr, bad)
+            self.assertNotIn("Traceback", p.stderr, bad)
+            self.assertEqual(self.lab.state("alpha")["status"], "pr", bad)
+            self.lab.stip("status", "--json")  # the monitor still reads the spec
+        self.lab.stip("reject", "alpha", "the kit is broken")  # sending it back needs no kit
+        self.assertEqual(self.lab.state("alpha")["rejection"], "the kit is broken")
+
+    def test_a_reason_merges_a_spec_whose_try_kit_cannot_be_read(self):
+        self.build()
+        kit = Path(self.lab.state("alpha")["worktree"]) / ".stip/specs/alpha/spec.json"
+        kit.write_text("{not json")
+        self.lab.stip("accept", "alpha", "--reason", "checked by hand")
+        events = [h["event"] for h in self.lab.state("alpha")["history"]]
+        self.assertEqual(events[-2:], ["merged with an unreadable try kit: checked by hand", "merged by the human"])
+
+    def test_a_reason_with_every_scenario_ok_is_not_recorded_as_a_merge_without_a_try(self):
+        self.build()
+        self.lab.stip("try", "alpha", "--ok", "1")
+        self.lab.stip("try", "alpha", "--ok", "2")
+        self.lab.stip("accept", "alpha", "--untried", "the demo went well")
+        events = [h["event"] for h in self.lab.state("alpha")["history"]]
+        self.assertFalse([e for e in events if e.startswith("merged without a try")], events)
+        self.assertEqual(events[-2:], ["merged with 0 try checks not ok: the demo went well", "merged by the human"])
+        sys.path.insert(0, str(self.lab.root / ".stip"))
+        import stip
+        self.assertEqual(stip.try_record(stip.Stip(self.lab.root), "alpha"),
+                         "merged with 0 try checks not ok: the demo went well")
+
     def test_a_merge_with_a_reason_shows_in_the_promotion_record(self):
         self.build()
         self.lab.stip("try", "alpha", "--ok", "1")
