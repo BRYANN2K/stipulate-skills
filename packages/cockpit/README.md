@@ -116,7 +116,9 @@ The comments, the test plan and the diff come from the engine (`comments`, `revi
 
 `p` on the home opens a spec's PR (`enter` too, on a spec whose PR waits for you). The crumb gives its facts: `PR #8 · 517 lines · try 1/6 · $2.56 · 612k in · 41k out`, that is the PR, the size of its diff, the build attempts, the cost and the tokens read and written.
 
-**Left, what the engine and the agents did.** `PROVEN BY THE ENGINE` lists each acceptance criterion with its sign (`✓` proven, `✗` failed, `·` not run yet), its id and its title. Below: `CI`, `REVIEW` with the reviewer's findings, `WHAT THE BUILDER DECIDED`, then the PR's link, the project inputs the spec cites and its history. `pgup`/`pgdn` scroll this column.
+**Left, what the engine and the agents did.** `PROVEN BY THE ENGINE` lists each acceptance criterion with its sign (`✓` proven, `✗` failed, `·` not run yet), its id and its title. `EVIDENCE` says what the engine ran to prove them, `on <commit>` (the first 10 characters of the commit it tested): one line per command with its exit code, as `✓ <command> → exit 0` or `✗ <command> → exit 2`, `· no check` when the project has no check command, then each doc the spec had to update, as `✓ <path>` or `✗ <path> missing`. Below: `CI`, `REVIEW` with the reviewer's findings and then the reviewer's note, `WHAT THE BUILDER DECIDED` with each decision and its why under it, then the PR's link, the project inputs the spec cites and its history. `pgup`/`pgdn` scroll this column.
+
+The PR on GitHub holds only its public description, so these notes are read here; the engine also writes them to `.stip/state/<id>/notes.md`. The evidence comes from the spec's `evidence` in `status --json`: an engine older than it shows no `EVIDENCE` block.
 
 **Right, `TRY IT`: the checklist.** One item per try scenario of the spec, and the count in the title: `1/5 ok · 1 failed`. `✓` is a scenario you marked ok, `·` one you have not tried, `✗` one you marked failed, with your note under it as `you: <note>`. The selected scenario shows the try command as `$ <command>`. A spec without try scenarios shows `No try scenario to check.`
 
