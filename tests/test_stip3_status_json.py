@@ -244,6 +244,84 @@ class TestPlanTest(unittest.TestCase):
             {"id": "AC-1", "text": "When asked, the system shall return 42."},
             {"id": "AC-2", "text": "If nothing is passed, then the system shall return 42."}])
 
+    def test_a_fenced_example_is_neither_a_criterion_nor_an_entry(self):
+        engine = self.engine()
+        scope = ("# x: answer\n\n## Scope\n- The section, in this form:\n\n  ```\n  ## How it is tested\n"
+                 "  - AC-1: <a short title>\n    1. <a step>\n  ```\n\n")
+        text = scope + self.CONTRACT + ("\n## How it is tested\n- AC-1: The answer\n  1. Call it.\n"
+                                        "  ```\n  - AC-2: An example\n  ```\n  \u2192 42.\n")
+        self.assertEqual(engine.contract_criteria(text), engine.contract_criteria(self.CONTRACT))
+        self.assertEqual(engine.test_plan(text),
+                         {"AC-1": {"title": "The answer", "steps": ["Call it."], "expect": ["42."]}})
+
+    def test_a_fence_that_never_closes_hides_nothing(self):
+        engine = self.engine()
+        plan = "\n## How it is tested\n- AC-1: The answer\n  1. Call it.\n"
+        want = {"AC-1": {"title": "The answer", "steps": ["Call it."], "expect": []}}
+        for stray in ("```\n", "```python\nx = 1\n", "~~~\n", "```\nan example\n```\n\n```\n"):
+            text = "# x: answer\n\n## Why\n" + stray + "\n" + self.CONTRACT + plan
+            self.assertEqual(engine.contract_criteria(text), engine.contract_criteria(self.CONTRACT), stray)
+            self.assertEqual(engine.test_plan(text), want, stray)
+            after = self.CONTRACT + plan + "\n## Risks\n" + stray + "- AC-2: not an entry\n"
+            self.assertEqual(engine.test_plan(after), want, stray)
+        # a longer fence holds a shorter one, and an opening line with a language never closes a block
+        nested = "````\n```python\n## How it is tested\n- AC-1: An example\n```\n````\n"
+        self.assertEqual(engine.test_plan(nested), {})
+        self.assertEqual(engine.test_plan(nested + self.CONTRACT + plan), want)
+
+    def test_draft_test_names_the_entries_that_are_empty_or_still_the_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lab = Lab(Path(tmp))
+            lab.spec("alpha", approve=False)
+            contract = lab.root / ".stip/drafts/alpha/contract.md"
+            contract.write_text(
+                "# alpha: answer\n\n## Acceptance criteria (EARS)\n" + "".join(
+                    f"- AC-{n}: When asked, the system shall return 42.\n" for n in range(1, 7)) +
+                "\n## How it is tested\n- AC-1: The answer\n  1. Call it.\n  \u2192 42.\n"
+                "- AC-2: Only a title\n- AC-3: <a short title>\n  1. <a step>\n  \u2192 <an expected result>\n"
+                "- AC-4: Only a result\n  \u2192 42.\n- AC-5: Half written\n  1. <a step>\n")
+            out = lab.stip("draft-test", "alpha", check=False)
+            lines = [x for x in (out.stdout + out.stderr).splitlines() if "How it is tested" in x]
+            self.assertEqual(lines, ["AC-2 has no steps or results in How it is tested",
+                                     "AC-3 has no entry in How it is tested",
+                                     "AC-5 has no steps or results in How it is tested",
+                                     "AC-6 has no entry in How it is tested"])
+
+    def test_a_new_draft_has_no_written_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lab = Lab(Path(tmp))
+            lab.stip("new", "gamma", "--title", "a new one")
+            out = lab.stip("draft-test", "gamma", check=False)
+            text = out.stdout + out.stderr
+            self.assertIn("AC-1 has no entry in How it is tested", text)
+            self.assertIn("AC-2 has no entry in How it is tested", text)
+
+    def test_only_definitions_name_a_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "a_test.py").write_text(
+                "# test_ac1_in_a_comment explains test_ac2_too\nNAMES = ['test_ac3_in_a_string']\n"
+                "def helper():\n    return test_ac4_called()\n\n"
+                "async def test_ac5_is_async():\n    pass\n")
+            (d / "b_test.go").write_text("func (s *Suite) TestAC6_Method(t *testing.T) {}\n")
+            (d / "c_test.sh").write_text("test_ac7_in_shell() {\n  true\n}\ntest_ac8_called\n")
+            self.assertEqual(self.engine().criterion_tests(d), {
+                "AC-5": ["test_ac5_is_async"], "AC-6": ["TestAC6_Method"], "AC-7": ["test_ac7_in_shell"]})
+
+    def test_vendored_trees_big_files_and_odd_encodings_are_not_a_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for skipped in ("node_modules/pkg", ".venv/lib", "vendor", ".git"):
+                (d / skipped).mkdir(parents=True)
+                (d / skipped / "x_test.py").write_text("def test_ac1_vendored(): ...\n")
+            (d / "big_test.py").write_text("def test_ac2_too_big(): ...\n" + "#" * self.engine().TEST_FILE_MAX)
+            (d / "latin_test.py").write_bytes("# caf\xe9\ndef test_ac3_latin(): ...\n".encode("latin-1"))
+            (d / "utf_test.py").write_bytes("# \u2192 caf\u00e9\ndef test_ac4_utf8(): ...\n".encode("utf-8"))
+            (d / "sub").mkdir()
+            (d / "sub" / "deep_test.py").write_text("def test_ac5_deep(): ...\n")
+            self.assertEqual(self.engine().criterion_tests(d), {
+                "AC-3": ["test_ac3_latin"], "AC-4": ["test_ac4_utf8"], "AC-5": ["test_ac5_deep"]})
+
     def test_tests_are_listed_under_the_criterion_they_are_named_after(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
