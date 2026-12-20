@@ -113,6 +113,28 @@ class BranchRulesUnitTest(unittest.TestCase):
         self.assertIn("denied", p.stdout)
         self.assertIn("main: protected", p.stdout)
 
+    def test_apply_says_what_to_do_about_a_branch_missing_on_github(self):
+        lab = Lab(self.tmp)
+        env = {**lab.env, **self.fake_gh(
+            'cat >/dev/null\ncase "$*" in *branches/dev/*) exit 0;; esac\n'
+            'echo \'{"message":"Branch not found","status":"404"}\'\necho "gh: Branch not found (HTTP 404)" >&2\nexit 1\n')}
+        p = lab.stip("protect", "--apply", check=False, env=env)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("dev: protected", p.stdout)
+        for branch in ("staging", "main"):
+            self.assertIn(f"{branch}: FAILED", p.stdout)
+            self.assertIn(f"{branch} does not exist on GitHub", p.stdout)
+        self.assertIn('"promotion"', p.stdout)
+        self.assertIn("Not protected: staging, main", p.stdout)
+
+    def test_apply_gives_no_missing_branch_hint_for_another_failure(self):
+        lab = Lab(self.tmp)
+        env = {**lab.env, **self.fake_gh('cat >/dev/null\necho "gh: Must have admin rights (HTTP 403)" >&2\nexit 1\n')}
+        p = lab.stip("protect", "--apply", check=False, env=env)
+        self.assertEqual(p.returncode, 1)
+        self.assertNotIn("does not exist on GitHub", p.stdout)
+        self.assertIn("Not protected: dev, staging, main", p.stdout)
+
     def test_the_printed_body_is_the_one_applied(self):
         body = stip.protection_body()
         self.assertEqual(body["required_status_checks"], {"strict": False, "contexts": ["stip-verify"]})

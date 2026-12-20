@@ -1658,15 +1658,23 @@ def cmd_protect(s: Stip, a) -> None:
         return
     if not shutil.which("gh"):
         raise StipError("gh is not installed: install the GitHub CLI, or run `stip.py protect` and apply the rules by hand.")
-    failed = []
+    failed, missing = [], []
     for branch, args in plans:
         r = run(args, s.root, stdin_text=body)
         if r.code == 0:
             print(f"{branch}: protected")
         else:
             failed.append(branch)
-            print(f"{branch}: FAILED (exit {r.code})\n{tail((r.err or r.out).strip(), 1000)}")
+            detail = (r.err or r.out).strip()
+            print(f"{branch}: FAILED (exit {r.code})\n{tail(detail, 1000)}")
+            if "branch not found" in f"{r.err}\n{r.out}".lower():
+                missing.append(branch)
+                print(f"  {branch} does not exist on GitHub: push it, then run protect --apply again.")
     if failed:
+        print(f"Not protected: {', '.join(failed)}")
+        if missing:
+            print('If this repository does not use a missing branch, take it out of "promotion" in '
+                  '.stip/config.json (`"promotion": []` when the base is the only long-lived branch).')
         sys.exit(1)
 
 

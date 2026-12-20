@@ -158,7 +158,7 @@ For the base and each `promotion` branch, `protect` prints one `gh api --method 
 - admins are included, so your own merges need a green check too;
 - no force pushes and no deletions.
 
-`protect --apply` runs those commands, and no other `gh` write, with the body on stdin. It prints the result per branch and exits 1 if one failed. It needs `gh`, logged in with admin rights on the repository, and a branch must exist on GitHub before it can be protected. Push the workflow first: a required check that never runs blocks every PR.
+`protect --apply` runs those commands, and no other `gh` write, with the body on stdin. It prints the result per branch and exits 1 if one failed. It needs `gh`, logged in with admin rights on the repository, and a branch must exist on GitHub before it can be protected: a missing branch fails with a hint, the other branches are still protected, and the run exits 1. The default `promotion` is `["staging", "main"]`, so in a repository that has only the base, set `"promotion": []` before `protect --apply` (or push the missing branches). Push the workflow first: a required check that never runs blocks every PR.
 
 `protect` is a human command, like `approve` and `accept`: it refuses to run for an agent started by Stip, and `init` writes a Claude Code deny rule for it. To lift a rule in an emergency, use the branch settings on GitHub, or `gh api --method DELETE repos/{owner}/{repo}/branches/<branch>/protection`.
 
