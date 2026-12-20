@@ -149,3 +149,25 @@ func TestTheNarrowHomeIsTheListAlone(t *testing.T) {
 		t.Fatalf("the narrow home should show the list alone:\n%s", view)
 	}
 }
+
+// A spec is listed once: one that needs you is under NEEDS YOU alone,
+// whatever its state, and a draft does not repeat a spec that has its group.
+func TestASpecIsListedOnce(t *testing.T) {
+	m := grouped(t, "")
+	for _, id := range []string{"beta", "gamma", "delta"} {
+		m.m.NeedsYou = append(m.m.NeedsYou, Need{Kind: "warning", ID: id})
+	}
+	m.m.Drafts = append(m.m.Drafts, Draft{ID: "omega"})
+	seen := map[string]string{}
+	for _, it := range m.home.items(m.m) {
+		if g, ok := seen[it.id]; ok {
+			t.Errorf("%s is listed twice: under %s and under %s", it.id, g, it.group)
+		}
+		seen[it.id] = it.group
+	}
+	for id, want := range map[string]string{"beta": grpNeeds, "gamma": grpNeeds, "delta": grpNeeds, "omega": grpMerged, "epsilon": grpBuilding, "zeta": grpDrafts} {
+		if seen[id] != want {
+			t.Errorf("%s is under %q, not %q", id, seen[id], want)
+		}
+	}
+}

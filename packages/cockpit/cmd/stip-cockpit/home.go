@@ -52,11 +52,12 @@ const (
 	grpMerged   = "MERGED"
 )
 
-// groups places every spec and draft: each item of needs_you under NEEDS
-// YOU, in the engine's order; a spec that builds or resumes, and a PR that
-// does not need you (its CI still runs), under BUILDING; an approved spec
-// not started under WAITING; a draft that does not need you under DRAFTS,
-// which is left out when empty; a merged spec under MERGED, the latest first.
+// groups places every spec and draft, each once: each item of needs_you
+// under NEEDS YOU, in the engine's order; then, of those that do not need
+// you, a spec that builds or resumes, and a PR (its CI still runs), under
+// BUILDING; an approved spec not started under WAITING; a draft under
+// DRAFTS, which is left out when empty; a merged spec under MERGED, the
+// latest first.
 func (m *Model) groups() []group {
 	needs, building, waiting := group{title: grpNeeds}, group{title: grpBuilding}, group{title: grpWaiting}
 	drafts, merged := group{title: grpDrafts}, group{title: grpMerged}
@@ -65,27 +66,38 @@ func (m *Model) groups() []group {
 		needed[n.ID] = true
 		needs.items = append(needs.items, item{id: n.ID, kind: n.Kind, draft: m.draft(n.ID) != nil && m.spec(n.ID) == nil, group: grpNeeds})
 	}
+	// A spec is listed once: one that needs you is under NEEDS YOU alone,
+	// and one that has its group is not repeated by its draft.
 	var sentBack []item
+	placed := map[string]bool{}
 	for _, s := range m.Specs {
+		if needed[s.ID] {
+			continue
+		}
+		g := grpBuilding // a PR; or a state the engine did not put in needs_you, so that no spec is hidden
 		switch s.Status {
-		case "building", "resume":
-			building.items = append(building.items, item{id: s.ID, group: grpBuilding})
 		case "approved":
-			waiting.items = append(waiting.items, item{id: s.ID, group: grpWaiting})
+			g = grpWaiting
 		case "merged":
-			merged.items = append(merged.items, item{id: s.ID, group: grpMerged})
+			g = grpMerged
 		case "rejected": // sent back to its contract: its draft stands for it, when it has one
-			if !needed[s.ID] && m.draft(s.ID) == nil {
+			if m.draft(s.ID) == nil {
 				sentBack = append(sentBack, item{id: s.ID, group: grpDrafts})
 			}
-		default: // a PR; or a state the engine did not put in needs_you, so that no spec is hidden
-			if !needed[s.ID] {
-				building.items = append(building.items, item{id: s.ID, group: grpBuilding})
-			}
+			continue
+		}
+		placed[s.ID] = true
+		switch g {
+		case grpBuilding:
+			building.items = append(building.items, item{id: s.ID, group: g})
+		case grpWaiting:
+			waiting.items = append(waiting.items, item{id: s.ID, group: g})
+		case grpMerged:
+			merged.items = append(merged.items, item{id: s.ID, group: g})
 		}
 	}
 	for _, d := range m.Drafts {
-		if !needed[d.ID] {
+		if !needed[d.ID] && !placed[d.ID] {
 			drafts.items = append(drafts.items, item{id: d.ID, draft: m.spec(d.ID) == nil, group: grpDrafts})
 		}
 	}

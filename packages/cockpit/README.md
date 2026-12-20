@@ -76,7 +76,7 @@ The left column is one list of every spec, in groups, so the whole project shows
 | `DRAFTS` | Drafts that are not already under `NEEDS YOU` | `draft` |
 | `MERGED` | Merged specs, the latest first | The PR number |
 
-A title is followed by the number of its rows. An empty `NEEDS YOU` says `nothing waits for you`, another empty group says `none`, and `DRAFTS` is left out when there is no such draft. `↑` `↓` move the cursor from spec to spec through every group, never onto a title; a list longer than the screen scrolls with the cursor. When the project is read again, the cursor stays on its spec, even if the spec changed group. `←`, `→` and `tab` do nothing on the home: there is one list, and the keys (`enter`, `c`, `p`, `l`, …) act on the selected spec at once. Under 100 columns the home shows the list alone.
+A title is followed by the number of its rows. A spec is listed once: one that needs you is under `NEEDS YOU` alone, whatever its state, and a draft is not repeated when its spec already has a group. An empty `NEEDS YOU` says `nothing waits for you`, another empty group says `none`, and `DRAFTS` is left out when there is no such draft. `↑` `↓` move the cursor from spec to spec through every group, never onto a title; a list longer than the screen scrolls with the cursor. When the project is read again, the cursor stays on its spec, even if the spec changed group. `←`, `→` and `tab` do nothing on the home: there is one list, and the keys (`enter`, `c`, `p`, `l`, …) act on the selected spec at once. Under 100 columns the home shows the list alone.
 
 The right column details the selected spec. Among its rows:
 
