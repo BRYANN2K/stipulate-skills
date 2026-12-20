@@ -28,7 +28,7 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
 7. **Review in the morning**:
    - `python3 .stip/stip.py status`;
    - read the draft PRs;
-   - `try <id> --run`;
+   - `try <id> --run` (in a sandbox when the spec is a web app and sbx-burner is installed: see [Trying a PR](#trying-a-pr));
    - then `accept <id>`, `answer <id> "..."` or `reject <id> "..."`.
 
 The base branch should exist before the first run. Specs start from it, and their PRs target it. `init` picks `dev` when it exists, otherwise the current branch.
@@ -228,6 +228,35 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - opens a draft PR, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub.
 4. **Morning review** (you). Use `status`, `try <id> [--run]`, then `accept <id>` to merge, `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. The next run resumes a spec once its question is answered.
 
+## Trying a PR
+
+`python3 .stip/stip.py try <id>` prints the try kit: the folder, the command and the scenarios. `try <id> --run` runs it, and so does the `t` key of the cockpit.
+
+A spec's `try` in `spec.json` holds:
+
+| Field | Meaning |
+|---|---|
+| `try.command` | The command that starts the feature. |
+| `try.scenarios` | What to check by hand, one of them a failure case. |
+| `try.port` | For a web app: the port the app listens on. A try without a port is not a web app and always runs on your machine. |
+| `try.health` | Optional, for a web app: the HTTP path that answers when the app is up. burner checks `/` when it is absent. |
+
+**The sandboxed try.** A PR is code written by a bot overnight, and a try on your machine runs it with your rights. So when `burner` (from sbx-burner) is on `PATH` and the try has a `command` and a `port`, `try <id> --run` does not run the command on your machine. It runs:
+
+```sh
+burner preview <folder> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --runs-dir .stip/state/<id>/previews --json
+```
+
+`<folder>` is the spec's worktree, or the main checkout once the worktree is gone. `burner preview` starts the app in a disposable sandbox and publishes it on 127.0.0.1 only. Stip prints the scenarios, then the URL and the command that stops the sandbox (not the command line: it does not run on your machine). The preview keeps running, and keeps its memory, until you run that stop command. The stop command is printed before the try is recorded, so it is shown even when the state cannot be written (exit 1, no try recorded). If burner exits 0 with an answer Stip cannot read, Stip exits 1, records no try, warns that a sandbox may still be running and prints what it could read: the sandbox name and the stop command, or else the `previews` folder to look in.
+
+- **`--local`** runs the command on your machine, as for a try without a port, and never calls burner.
+- **`--sandbox`** requires the sandbox: when burner is missing or the try has no `port`, `try` exits 1, says why, and runs nothing.
+- **The fallback.** When burner is not installed and the try has a `port`, the try runs on your machine after one line: `burner not found: running on this machine (install sbx-burner to try in a sandbox)`.
+- **A failed preview.** When burner fails (exit 2 for refused options, 4 when the app did not start), `try` shows burner's error, records no try, and exits with burner's code.
+- **An agent** (`STIP_AGENT` set) never starts a sandbox and never records a try.
+
+A try that ran saves `tried by the human` in the spec's history, wherever it ran, so the cockpit's merge guard and `promote` treat both the same. It also records `last_try` in the spec's state: `{"where": "sandbox", "url", "sandbox", "at"}` or `{"where": "local", "at"}`. `status --json` shows it as `try.last_try` on each spec, `null` before any try.
+
 ## Project inputs
 
 The tech lead's own files tell the team what to build: `PRODUCT.md` (the users and their journeys), `DESIGN.md` (tokens, screens, voice), `ARCHITECTURE.md` (the technical decisions) and `AGENTS.md` (how the team works). `stip-define` reads them before its first round and offers the templates in `skills/stip-define/assets/` for a missing one, which it fills with you, never alone.
@@ -286,6 +315,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - the event stream (`tests/test_stip3_events.py`, `tests/acceptance/events-log/`): one line per save, a framed run, parallel builds and several processes writing together, a torn line, `events` with its three options;
   - the gate (`tests/test_stip3_verify.py`, `tests/acceptance/verify-gate/`): `verify` on merged specs, in a fresh clone and in a worktree, a failing spec and a failing check, `verify --json`, the workflow written once by `init --ci github`, and `protect` printed, applied through a fake `gh`, and refused to an agent. Not observed yet: the workflow running on GitHub, and `protect --apply` against a real repository;
   - promotion (`tests/test_stip3_promote.py`, `tests/acceptance/promote/`): the carried specs and their try records, the chain, origin refs after a fetch, a PR created or updated through a fake `gh`, the `promotion` event, the refusals, `promote --json`. Not observed yet: a promotion PR opened on GitHub;
+  - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
