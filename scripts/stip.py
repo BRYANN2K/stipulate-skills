@@ -258,19 +258,48 @@ GO_AC = re.compile(r"--- (PASS|FAIL): \S*?(AC_?\d+)", re.I)
 PLAN_HEADING = re.compile(r"^##\s+how it is tested\s*$", re.I)
 PLAN_STEP = re.compile(r"^\s*\d+[.)]\s+(.*)$")
 PLAN_EXPECT = re.compile(r"^\s*(?:→|->)\s*(.*)$")
-TEST_NAME_AC = re.compile(r"\b(test_?ac[-_]?(\d+)(?!\d)\w*)", re.I)
+PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # an item of the template nobody has written yet
+CONTRACT_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+# A test is named by its definition (a function, a method, a class), never by a call, a comment or a string.
+TEST_NAME_AC = re.compile(
+    r"(?:\b(?:def|class|func|function|fun|fn|void|sub)\s+(?:\([^)\n]*\)\s*)?(test_?ac[-_]?(\d+)(?!\d)\w*)"
+    r"|^[ \t]*(test_?ac[-_]?(\d+)(?!\d)\w*)[ \t]*\([ \t]*\)[ \t]*\{)", re.I | re.M)
 TEST_TITLE_AC = re.compile(r"""\b(?:test|it|describe|Run)\s*\(\s*(["'`])(AC-(\d+)\b.*?)\1""")
+TEST_DIRS_SKIPPED = {"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__"}
+TEST_FILE_MAX = 512_000  # bytes: a bigger file is data or a bundle, not a test someone reads
 NO_PLAN = {"title": "", "steps": [], "expect": []}
+
+
+def fenced_lines(lines: list[str]) -> set[int]:
+    """The indexes of the lines of fenced code blocks, fences included. A block ends at a fence
+    of the same character, at least as long, with nothing after it. A fence that never closes
+    is plain text: it hides nothing."""
+    out: set[int] = set()
+    start = mark = None
+    for i, line in enumerate(lines):
+        m = CONTRACT_FENCE.match(line)
+        if not m:
+            continue
+        if mark is None:
+            if m.group(1)[0] == "~" or "`" not in m.group(2):
+                start, mark = i, m.group(1)
+        elif m.group(1)[0] == mark[0] and len(m.group(1)) >= len(mark) and not m.group(2).strip():
+            out.update(range(start, i + 1))
+            mark = None
+    return out
 
 
 def contract_lines(text: str):
     """Each line of a contract with whether it belongs to its `## How it is tested` section.
-    A heading inside a fenced code block is an example, not the section."""
-    fenced = plan = False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-        elif not fenced and line.startswith("## "):
+    The lines of a fenced code block are an example: they are left out, so they are never a
+    heading, a criterion or an entry."""
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    plan = False
+    for i, line in enumerate(lines):
+        if i in fenced:
+            continue
+        if line.startswith("## "):
             plan = bool(PLAN_HEADING.match(line))
             continue
         yield line, plan
@@ -314,18 +343,41 @@ def test_plan(text: str) -> dict[str, dict]:
                 "expect": [join(x) for x in v["expect"]]} for k, v in plan.items()}
 
 
+def plan_gap(entry: dict | None) -> str:
+    """What an entry of `## How it is tested` lacks, in the words `draft-test` prints, or `""`.
+    The template's `<...>` items are not written."""
+    entry = entry or NO_PLAN
+    written = lambda x: bool(x) and not PLACEHOLDER.match(x)
+    if any(written(x) for x in entry["steps"] + entry["expect"]):
+        return ""
+    return "no steps or results" if written(entry["title"]) else "no entry"
+
+
+def test_files(tests_dir: Path):
+    """The files of a tests folder worth reading for test names: not the vendored, built or
+    hidden trees, not the files too big to be a test."""
+    for folder, dirs, names in os.walk(tests_dir):
+        dirs[:] = sorted(d for d in dirs if d not in TEST_DIRS_SKIPPED and not d.startswith("."))
+        for name in sorted(names):
+            p = Path(folder, name)
+            try:
+                if p.is_file() and p.stat().st_size <= TEST_FILE_MAX:
+                    yield p
+            except OSError:
+                continue
+
+
 def criterion_tests(tests_dir: Path) -> dict[str, list[str]]:
-    """The tests of a folder named after a criterion, by criterion: `test_ac13_...`,
-    `TestAC13...`, or a test whose name starts with `AC-13`."""
+    """The tests of a folder named after a criterion, by criterion: a function, a method or a
+    class defined as `test_ac13_...` or `TestAC13...`, or a test whose name starts with `AC-13`."""
     found: dict[str, list[str]] = {}
-    files = sorted(p for p in tests_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts) \
-        if tests_dir.is_dir() else []
-    for p in files:
+    for p in sorted(test_files(tests_dir)):
         try:
-            text = p.read_text()
-        except (OSError, UnicodeDecodeError):
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
             continue
-        hits = [(m.start(1), m.group(2), m.group(1)) for m in TEST_NAME_AC.finditer(text)]
+        hits = [(m.start(m.lastindex), m.group(m.lastindex + 1), m.group(m.lastindex))
+                for m in TEST_NAME_AC.finditer(text)]
         hits += [(m.start(2), m.group(3), m.group(2)) for m in TEST_TITLE_AC.finditer(text)]
         for _, n, name in sorted(hits):
             names = found.setdefault(f"AC-{int(n)}", [])
@@ -893,8 +945,9 @@ def cmd_draft_test(s: Stip, a) -> None:
     text = contract.read_text() if contract.exists() else ""
     plan = test_plan(text)
     for c in contract_criteria(text):
-        if c["id"] not in plan:
-            print(f"{c['id']} has no entry in How it is tested")
+        gap = plan_gap(plan.get(c["id"]))
+        if gap:
+            print(f"{c['id']} has {gap} in How it is tested")
     sys.exit(r.code)
 
 
