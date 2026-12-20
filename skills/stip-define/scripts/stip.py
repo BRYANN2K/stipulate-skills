@@ -660,7 +660,7 @@ class Stip:
         live.update(ended=now(), activity="timed out" if r.timed_out else "finished")
         write_json(live_path, live)
         (sdir / "output.txt").write_text(r.out + (f"\n--- stderr ---\n{r.err}" if r.err.strip() else ""))
-        text, cost, session = r.out, 0.0, None
+        text, cost, session, tokens = r.out, 0.0, None, no_tokens()
         candidates = [r.out] + [ln for ln in reversed(r.out.splitlines()) if '"result"' in ln]
         for blob in candidates:
             try:
@@ -669,12 +669,66 @@ class Stip:
                 continue
             if isinstance(d, dict) and "result" in d:
                 text, cost, session = str(d.get("result") or ""), float(d.get("total_cost_usd") or 0), d.get("session_id")
+                tokens = tokens_of(d.get("usage"))
                 break
         meta = {"role": role, "kind": kind, "started": started, "seconds": round(r.seconds, 1),
-                "exit": r.code, "timed_out": r.timed_out, "cost_usd": cost, "session_id": session}
+                "exit": r.code, "timed_out": r.timed_out, "cost_usd": cost, "tokens": tokens,
+                "session_id": session}
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
-        return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost,
+        return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost, "tokens": tokens,
                 "seconds": r.seconds, "err": r.err, "step": sdir.name}
+
+
+TOKEN_KEYS = ("in", "out", "cache")
+
+
+def whole(n: object) -> int:
+    """A count as a non-negative integer; anything else is zero."""
+    return int(n) if isinstance(n, (int, float)) and not isinstance(n, bool) and 0 < n < float("inf") else 0
+
+
+def no_tokens() -> dict:
+    return dict.fromkeys(TOKEN_KEYS, 0)
+
+
+def tokens_of(usage: object) -> dict:
+    """The tokens of one agent result, from its `usage`: `in` is what the model read afresh
+    (input and cache creation), `out` what it wrote, `cache` what it read from the cache.
+    A missing or unreadable number counts as zero: an agent CLI that reports differently never breaks a run."""
+    usage = usage if isinstance(usage, dict) else {}
+    return {"in": whole(usage.get("input_tokens")) + whole(usage.get("cache_creation_input_tokens")),
+            "out": whole(usage.get("output_tokens")), "cache": whole(usage.get("cache_read_input_tokens"))}
+
+
+def spec_tokens(st: dict) -> dict:
+    """The tokens a spec's steps have used so far; zeros for a state that predates them."""
+    kept = st.get("tokens")
+    kept = kept if isinstance(kept, dict) else {}
+    return {k: whole(kept.get(k)) for k in TOKEN_KEYS}
+
+
+def sum_tokens(many) -> dict:
+    total = no_tokens()
+    for one in many:
+        for k in TOKEN_KEYS:
+            total[k] += whole(one.get(k))
+    return total
+
+
+def charge(st: dict, res: dict) -> None:
+    """Add one agent step's cost and tokens to its spec's state."""
+    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    st["tokens"] = sum_tokens([spec_tokens(st), res.get("tokens") or {}])
+
+
+def format_tokens(n: int) -> str:
+    """A number of tokens as DESIGN.md writes it: 999, 186k (rounded), 2.41M (two decimals, trailing zeros dropped)."""
+    n = int(n)
+    if n < 1000:
+        return str(n)
+    if n < 999_500:
+        return f"{(n + 500) // 1000}k"
+    return f"{(n + 5000) // 10_000 / 100:.2f}".rstrip("0").rstrip(".") + "M"
 
 
 def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | None) -> list[str]:
@@ -804,7 +858,7 @@ def cmd_approve(s: Stip, a) -> None:
         raise StipError("Approval refused:\n- " + "\n- ".join(problems))
     st.update({"id": a.id, "title": spec.get("title", a.id), "status": "approved",
                "hash": s.digest(s.contract_files(a.id)), "approved_at": now(),
-               "attempts": 0, "cost_usd": 0.0, "depends_on": spec.get("depends_on", []),
+               "attempts": 0, "cost_usd": 0.0, "tokens": no_tokens(), "depends_on": spec.get("depends_on", []),
                # docs are written too, so they are claimed like code; no files listed means "runs alone"
                "files": sorted(set(spec.get("files", [])) | set(spec.get("docs", []))) if spec.get("files") else [],
                "max_attempts": int(spec.get("max_attempts", s.cfg["max_attempts"])),
@@ -1136,7 +1190,7 @@ def with_gap(block: str) -> str:
 
 
 def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
-    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    charge(st, res)
     verdict = last_json(res["text"], "status") or {}
     for d in verdict.get("decisions", []) or []:
         if isinstance(d, dict) and d.get("decision"):
@@ -1236,7 +1290,7 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
                                     base=st["base"], lines=lines, diff=tail(diff, DIFF_LIMIT))
     say(f"{sid}: fresh review ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "review")
-    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    charge(st, res)
     clean_tree(wt)
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
@@ -1649,7 +1703,7 @@ def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
                                      diff=tail(diff, DIFF_LIMIT))
     say(f"{sid}: fresh review of the CI fix ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "ci-review")
-    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    charge(st, res)
     clean_tree(wt)
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
@@ -2149,7 +2203,9 @@ def cmd_status(s: Stip, a) -> None:
         print(f"{sid:<24} {status:<9} {st.get('attempts', 0)}/{st.get('max_attempts', '-'):<4} "
               f"${st.get('cost_usd', 0):>6.2f}  {detail}")
     total = sum(st.get("cost_usd", 0) for st in states)
-    print(f"\nTotal cost: ${total:.2f}")
+    tokens = sum_tokens(spec_tokens(st) for st in states)
+    print(f"\nTotal cost: ${total:.2f} · tokens "
+          + " · ".join(f"{format_tokens(tokens[k])} {k}" for k in TOKEN_KEYS))
 
 
 # ---------- verify, CI and branch rules ---------------------------------------------

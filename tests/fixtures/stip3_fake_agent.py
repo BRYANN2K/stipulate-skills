@@ -4,7 +4,7 @@
 The plan file (env FAKE_PLAN) maps a spec id to the list of builder actions,
 one per call, and "review:<id>" to the reviewer's verdict. The agent works in
 its current directory (the spec's worktree) and answers like `claude -p
---output-format json`.
+--output-format json`. FAKE_USAGE (env, JSON) is the `usage` its result carries.
 """
 import json
 import os
@@ -33,13 +33,16 @@ def reply(text, verdict):
                             "prompt_has_answer": "answered the question" in prompt,
                             "ci_fix": "the PR's CI is red" in prompt, "undone": "was undone" in prompt}) + "\n")
     result = f"{text}\n\n{json.dumps(verdict)}" if verdict else text
+    final = {"result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}
+    if os.environ.get("FAKE_USAGE"):
+        final["usage"] = json.loads(os.environ["FAKE_USAGE"])
     if "--stream" in sys.argv:  # like claude -p --output-format stream-json --verbose
         print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
         print(json.dumps({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "name": "Edit", "input": {"file_path": f"{os.getcwd()}/src/{mod}.py"}}]}}), flush=True)
-        print(json.dumps({"type": "result", "result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}))
+        print(json.dumps({"type": "result", **final}))
     else:
-        print(json.dumps({"result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}))
+        print(json.dumps(final))
     sys.exit(0)
 
 

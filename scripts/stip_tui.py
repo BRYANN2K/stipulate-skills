@@ -151,7 +151,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "attempts": st.get("attempts", 0), "max_attempts": st.get("max_attempts", 0),
         "criteria": [{**c, "ok": c["id"] in passing, "known": proven or c["id"] in results} for c in criteria],
         "passing": len(passing & {c["id"] for c in criteria}), "total": len(criteria),
-        "cost": st.get("cost_usd", 0.0), "elapsed": elapsed, "diff_lines": st.get("diff_lines"),
+        "cost": st.get("cost_usd", 0.0), "tokens": engine.spec_tokens(st), "elapsed": elapsed, "diff_lines": st.get("diff_lines"),
         "pr": pr, "pr_label": pr_label, "detail": detail, "proven": bool(st.get("proven")),
         "question": st.get("question"), "error": st.get("error"),
         "decisions": [{"decision": d.get("decision") or d.get("text", ""), "why": d.get("why", "")}
@@ -291,7 +291,7 @@ def build_model(s, engine) -> dict:
         "progress": passing / total if total else 0.0, "passing": passing, "total": total,
         "merged_progress": merged_crit / total if total else 0.0,
         "merged": sum(1 for v in counted if v["status"] == "merged"), "count": len(counted),
-        "cost": sum(v["cost"] for v in specs),
+        "cost": sum(v["cost"] for v in specs), "tokens": engine.sum_tokens(v["tokens"] for v in specs),
         "groups": [{"id": g, "specs": vs, "progress": (sum(x["passing"] for x in vs) / max(1, sum(x["total"] for x in vs)))}
                    for g, vs in groups.items() if len(vs) > 1],
         "events": list(reversed(events)),

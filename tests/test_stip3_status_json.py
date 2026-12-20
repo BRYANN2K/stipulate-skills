@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_stip3_engine import Lab  # noqa: E402
+from test_stip3_engine import ENGINE, FAKE, Lab  # noqa: E402
 
 
 class StatusJsonTest(unittest.TestCase):
@@ -129,6 +129,82 @@ class StatusJsonTest(unittest.TestCase):
         self.assertNotIn("scan", text, "a check that does not count was reported as the red CI")
         self.assertIn("CI fail: commitlint", lab.stip("status").stdout)
         self.assertIn("CI !", lab.stip("tui", "--once").stdout)
+
+
+class TokensTest(unittest.TestCase):
+    """The tokens of each agent step: in the step's meta, summed on the spec and in total."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def lab(self, usage, **cfg) -> Lab:
+        lab = Lab(self.tmp, **cfg)
+        lab.env["FAKE_USAGE"] = json.dumps(usage)
+        return lab
+
+    @staticmethod
+    def engine():
+        sys.path.insert(0, str(ENGINE.parent))
+        try:
+            import stip
+        finally:
+            sys.path.pop(0)
+        return stip
+
+    def test_a_streaming_agent_reports_its_tokens_on_the_result_line(self):
+        lab = self.lab({"input_tokens": 10, "cache_creation_input_tokens": 5, "output_tokens": 3,
+                        "cache_read_input_tokens": 7},
+                       agents={"builder": [sys.executable, str(FAKE), "builder", "--stream"],
+                               "reviewer": [sys.executable, str(FAKE), "reviewer", "--stream"]})
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        meta = json.loads((lab.root / ".stip/state/alpha/steps/01-build-1/meta.json").read_text())
+        self.assertEqual(meta["tokens"], {"in": 15, "out": 3, "cache": 7})
+        self.assertEqual(lab.state("alpha")["tokens"], {"in": 30, "out": 6, "cache": 14})  # the build and the review
+
+    def test_a_usage_the_engine_cannot_read_counts_as_zero_and_the_run_goes_on(self):
+        for n, usage in enumerate(("lots", {"input_tokens": "many", "output_tokens": None,
+                                            "cache_read_input_tokens": [1], "cache_creation_input_tokens": -4})):
+            with self.subTest(usage=usage):
+                tmp = self.tmp / str(n)
+                tmp.mkdir()
+                lab = Lab(tmp)
+                lab.env["FAKE_USAGE"] = json.dumps(usage)
+                lab.spec("alpha")
+                lab.plan(alpha=["right"])
+                lab.stip("run")
+                st = lab.state("alpha")
+                self.assertEqual((st["status"], st["tokens"]), ("pr", {"in": 0, "out": 0, "cache": 0}))
+
+    def test_a_state_from_before_the_tokens_counts_zero_then_adds_up(self):
+        lab = self.lab({"input_tokens": 100, "output_tokens": 20})
+        lab.spec("alpha")
+        lab.spec("beta", files=["src/beta.py"])
+        lab.plan(alpha=["right"], beta=["right"])
+        lab.stip("run")
+        path = lab.root / ".stip/state/beta.json"
+        old = json.loads(path.read_text())
+        del old["tokens"]  # as an engine before this change left it
+        path.write_text(json.dumps(old))
+        model = json.loads(lab.stip("status", "--json").stdout)
+        views = {v["id"]: v["tokens"] for v in model["specs"]}
+        self.assertEqual(views["beta"], {"in": 0, "out": 0, "cache": 0})
+        self.assertEqual(model["tokens"], views["alpha"])
+        self.assertEqual(model["tokens"], {"in": 200, "out": 40, "cache": 0})
+        last = lab.stip("status").stdout.strip().splitlines()[-1]
+        self.assertEqual(last, "Total cost: $0.04 · tokens 200 in · 40 out · 0 cache")
+
+    def test_the_numbers_are_written_as_the_design_says(self):
+        fmt = self.engine().format_tokens
+        for n, want in ((0, "0"), (999, "999"), (1000, "1k"), (1499, "1k"), (186_000, "186k"), (186_500, "187k"),
+                        (999_499, "999k"), (999_500, "1M"), (1_000_000, "1M"), (1_100_000, "1.1M"),
+                        (2_410_000, "2.41M"), (2_414_999, "2.41M"), (12_000_000, "12M")):
+            self.assertEqual(fmt(n), want, n)
 
 
 if __name__ == "__main__":
