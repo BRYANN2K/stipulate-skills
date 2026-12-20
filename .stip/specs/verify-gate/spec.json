@@ -1,0 +1,30 @@
+{
+  "id": "verify-gate",
+  "title": "stip.py verify, a CI workflow from init, and the branch rules",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "events-log"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    "skills/stip-build/scripts/**",
+    "skills/stip-define/scripts/**",
+    "tests/**"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 12.0,
+  "questions": [],
+  "try": {
+    "command": "python3 scripts/stip.py verify ; python3 scripts/stip.py protect",
+    "scenarios": [
+      "verify runs, in this checkout, the acceptance tests of the specs it holds (events-log and verify-gate), then scripts/check.sh: about 4 minutes, PASS lines, exit 0.",
+      "protect prints three gh api commands (stip3, staging, main) and runs none of them: read the JSON bodies.",
+      "In a scratch copy: python3 scripts/stip.py init --ci github, then open .github/workflows/stip.yml. Run it a second time: the file does not change."
+    ]
+  }
+}

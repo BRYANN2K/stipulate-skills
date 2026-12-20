@@ -114,6 +114,56 @@ To use `seq` as a cursor, remember the `seq` of the last line you handled and co
 
 Appends take a lock on the file and each line is written at once, so `seq` stays consecutive and lines never interleave when specs build in parallel or two `stip.py` processes write together. A line cut short by a crash stays in the file: the next event starts on a new line and its `seq` follows the last whole line, and `events` skips anything that is not a JSON object. If you read the file yourself, do the same. The file is never rotated or truncated yet; it only grows.
 
+## CI and branch rules
+
+The engine proves a spec once, on its bot branch, on your machine. The gate proves it again on GitHub, on every pull request: each merged spec's acceptance tests, plus the repository checks, with branch rules that require the result. It has three parts.
+
+**1. `stip.py verify` runs every merged spec's acceptance tests.**
+
+```sh
+python3 .stip/stip.py verify            # every spec under .stip/specs/, then the check
+python3 .stip/stip.py verify csv-export # only these specs, then the check
+python3 .stip/stip.py verify --json     # the same result, for a tool
+```
+
+- It runs in the checkout it is called from (a worktree counts as its own checkout), and reads only committed files: `.stip/config.json`, `.stip/specs/<id>/spec.json` and `tests/acceptance/<id>/`. It needs neither `.stip/state` nor an agent, so it works in a fresh clone.
+- Each spec runs its own `acceptance` command from `spec.json`, else the config's, with `{tests}` and `{dir}` expanded as in a build, from the checkout's root. The configured `check` then runs once, if one is set.
+- It prints `PASS <id>` or `FAIL <id>` per spec, then `PASS check` or `FAIL check` when a check is set, then a summary line. A failure is followed by the command and the tail of its output. Every spec runs, even after a failure.
+- It exits 0 when everything passed and 1 otherwise. With no spec under `.stip/specs/`, it says there is nothing to verify and exits 0. An id that is not under `.stip/specs/` is an error, and nothing runs. A spec whose `tests/acceptance/<id>/` folder is missing fails.
+- `verify --json` prints `{"schema_version": 1, "ok": bool, "results": [{"id", "ok", "command", "seconds"}], "check": {"ok", "command", "seconds"} or null}` on stdout, with the same exit code. The tail of a failure goes to stderr, so stdout stays parseable.
+
+**2. `stip.py init --ci github` writes the workflow.**
+
+```sh
+python3 .stip/stip.py init --ci github
+```
+
+It writes `.github/workflows/stip.yml`, next to everything `init` already does. The workflow has one job, `stip-verify`, which checks out the code, sets up Python 3 and runs `python3 .stip/stip.py verify`. It runs on pull requests to the base and to each `promotion` branch, and on pushes to the base. Commit the file.
+
+- The file is yours: add the setup steps your tests and checks need (Node, Go, a package install). If it already exists, `init` leaves it unchanged and says so. To regenerate it, delete it first.
+- Keep the job id `stip-verify`: it is the name of the status check the branch rules require.
+- Without `--ci`, `init` writes no workflow. `github` is the only provider today.
+
+**3. `stip.py protect` sets the branch rules.**
+
+```sh
+python3 .stip/stip.py protect           # print the commands, change nothing
+python3 .stip/stip.py protect --apply   # run them with gh
+```
+
+For the base and each `promotion` branch, `protect` prints one `gh api --method PUT repos/{owner}/{repo}/branches/<branch>/protection --input -` command with its JSON body (`gh` fills in `{owner}` and `{repo}` from the repository). The rules are:
+
+- the `stip-verify` status check must pass (the branch does not have to be up to date);
+- changes arrive through a pull request, with 0 approving reviews required;
+- admins are included, so your own merges need a green check too;
+- no force pushes and no deletions.
+
+`protect --apply` runs those commands, and no other `gh` write, with the body on stdin. It prints the result per branch and exits 1 if one failed. It needs `gh`, logged in with admin rights on the repository, and a branch must exist on GitHub before it can be protected: a missing branch fails with a hint, the other branches are still protected, and the run exits 1. The default `promotion` is `["staging", "main"]`, so in a repository that has only the base, set `"promotion": []` before `protect --apply` (or push the missing branches). Push the workflow first: a required check that never runs blocks every PR.
+
+`protect` is a human command, like `approve` and `accept`: it refuses to run for an agent started by Stip, and `init` writes a Claude Code deny rule for it. To lift a rule in an emergency, use the branch settings on GitHub, or `gh api --method DELETE repos/{owner}/{repo}/branches/<branch>/protection`.
+
+**The `promotion` key** in `.stip/config.json` lists the branches above the base, in promotion order. Its default is `["staging", "main"]`, so with the base `dev` the workflow and the rules cover `dev`, `staging` and `main`. Set it to `[]` when the base is your only long-lived branch. A branch listed twice, or equal to the base, counts once.
+
 ## Your project's files
 
 ```text
@@ -164,7 +214,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 
 - **Evidence is the engine's, not the agent's.** "Green" means the acceptance tests and the repository checks passed and every listed doc changed, all measured by the engine on the PR's commit.
 - **The contract cannot drift.** Any change to the contract, the acceptance tests or the project inputs is reverted and costs an attempt. A draft edited after approval, or a cited text changed on the base branch, needs a new approval.
-- **Only the human approves, answers, rejects and merges.** Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. `init` also writes Claude Code deny rules for them.
+- **Only the human approves, answers, rejects, merges and sets the branch rules.** Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. `init` also writes Claude Code deny rules for them.
 - **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR. A spec listing no files runs alone.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, session).
@@ -174,6 +224,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | Key | Default | Meaning |
 |---|---|---|
 | `base` | `dev` if it exists | Branch the specs start from and PRs target. |
+| `promotion` | `["staging", "main"]` | The branches above the base, in promotion order. `init --ci github` and `protect` cover the base and these. See [CI and branch rules](#ci-and-branch-rules). |
 | `acceptance` | detected | Acceptance runner. `{tests}` expands to the test files, `{dir}` to their folder. A spec can override it. |
 | `check` | `bash scripts/check.sh` if present | Repository checks run with every evaluation. |
 | `max_parallel` | 3 | Specs built at the same time. |
@@ -203,9 +254,10 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - the guard on human commands;
   - the checks at approval;
   - the event stream (`tests/test_stip3_events.py`, `tests/acceptance/events-log/`): one line per save, a framed run, parallel builds and several processes writing together, a torn line, `events` with its three options;
+  - the gate (`tests/test_stip3_verify.py`, `tests/acceptance/verify-gate/`): `verify` on merged specs, in a fresh clone and in a worktree, a failing spec and a failing check, `verify --json`, the workflow written once by `init --ci github`, and `protect` printed, applied through a fake `gh`, and refused to an agent. Not observed yet: the workflow running on GitHub, and `protect --apply` against a real repository;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
-**Not yet built:** generating CI and branch protection at setup, `dev` → `staging` → `main` promotion, risk classes, scheduled runs, and a migration guide from 2.x.
+**Not yet built:** `dev` → `staging` → `main` promotion, risk classes, scheduled runs, and a migration guide from 2.x.
