@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 var ansiTestRE = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
@@ -60,7 +62,7 @@ func TestTheHeaderShowsTheRunsTokensAfterItsCost(t *testing.T) {
 
 func TestTheDetailShowsCostTokensAndCriteriaTitles(t *testing.T) {
 	view := plain(v2(t, "", "untried"))
-	for _, want := range []string{"COST      $2.56 · try 1/6 · 28 min", "TOKENS    612k in  ·  41k out  ·  498k cache",
+	for _, want := range []string{"COST      $2.56 · try 1/6 · 28 min", "TOKENS    612k in · 41k out · 498k cache",
 		"ACCEPTANCE CRITERIA  2/2", "✓ AC-1 Every change appends a line", "✓ AC-2 When no file exists"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the detail lacks %q:\n%s", want, view)
@@ -204,5 +206,25 @@ func TestAReplayRunsATerminalCommandWithoutATerminalAndStopsOnQuit(t *testing.T)
 	}
 	if m.term != nil || m.ask != nil {
 		t.Fatal("no terminal opens in a replay, and no key is replayed after q")
+	}
+}
+
+func TestANarrowHomeCutsNoTokenFigure(t *testing.T) {
+	m := v2(t, `"tokens": {"in": 2410000, "out": 186000, "cache": 1920000},`, "untried")
+	m.w, m.h = 100, 34
+	m.m.Run = Run{State: "running", Label: "run active · 01:12"}
+	view := plain(m)
+	for _, want := range []string{"01:12  ·  $8.94", "tokens     2.41M in 186k out 1.92M cache", "TOKENS    612k in 41k out 498k cache", "h help  │  q quit"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("a home of 100 by 34 lacks %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestEveryHelpLineFitsItsBox(t *testing.T) {
+	for _, l := range helpLines(scrHome) {
+		if n := lipgloss.Width(l); n > 72 {
+			t.Errorf("a help line of %d cells would wrap: %q", n, ansiTestRE.ReplaceAllString(l, ""))
+		}
 	}
 }

@@ -40,7 +40,7 @@ func helpLines(scr screen) []string {
 		row("41 %", "the share of acceptance criteria proven by the engine;"),
 		row("", "then the share already merged."),
 		row("$ · tokens", "the cost of every spec, then their tokens: what was read"),
-		row("", "(in), written (out), and read again from the cache (cache)."),
+		row("", "(in), written (out), and read again from the cache."),
 		row("", "186k is thousands, 2.41M millions."),
 		"",
 		title("Keys"),

@@ -215,18 +215,23 @@ func (m model) headLines() []string {
 	name := sBold.Render("stip cockpit") + "  " + sDim.Render(version)
 	folder := sDim.Render(tildify(m.eng.Root))
 	if m.w < 100 || m.h < 32 {
-		return []string{header(m.w, name+"  "+folder, m.runLabel())}
+		return []string{header(m.w, name+"  "+folder, m.runLine())}
 	}
 	const padX, gap = 3, 3
 	infoW := m.w - 2 - 2*padX - logoW - gap
 	line := func(k, v string) string { return ellipsis(sDim.Render(fmt.Sprintf("%-11s", k))+v, infoW) }
+	run := []string{line("run", m.runLine())}
+	if lipgloss.Width(m.runLine()) > infoW-11 { // too narrow for one line: the tokens get their own
+		run = []string{line("run", m.runLabel()), line("tokens", tokenLine(*m.m.Tokens, " "))}
+	}
 	info := []string{name, ellipsis(folder, infoW), "",
-		line("project", sText.Render(m.m.Project)+sDim.Render(" › ")+sText.Render(m.m.Base)),
-		line("run", m.runLabel()),
+		line("project", sText.Render(m.m.Project)+sDim.Render(" › ")+sText.Render(m.m.Base))}
+	info = append(info, run...)
+	info = append(info,
 		line("needs you", m.needsLabel()),
 		line("progress", meter(m.m.MergedProgress, m.m.Progress, 24)+"  "+sDim.Render(fmt.Sprintf(
 			"%d %% proven  ·  %d %% merged  ·  criteria %d/%d  ·  specs %d/%d merged",
-			pct(m.m.Progress), pct(m.m.MergedProgress), m.m.Passing, m.m.Total, m.m.Merged, m.m.Count)))}
+			pct(m.m.Progress), pct(m.m.MergedProgress), m.m.Passing, m.m.Total, m.m.Merged, m.m.Count))))
 	logo := logoLines(m.seed, time.Since(m.start))
 	top := (len(logo) - len(info)) / 2
 	var rows []string
@@ -241,14 +246,19 @@ func (m model) headLines() []string {
 	return strings.Split(st.Render(strings.Join(rows, "\n")), "\n")
 }
 
+// runLine is the run, its cost, then the tokens of every spec.
+func (m model) runLine() string {
+	if m.m == nil || m.m.Tokens == nil {
+		return m.runLabel()
+	}
+	return m.runLabel() + sDim.Render("  ·  tokens ") + tokenLine(*m.m.Tokens, " ")
+}
+
 func (m model) runLabel() string {
 	if m.m == nil {
 		return ""
 	}
 	cost := sDim.Render(fmt.Sprintf("  ·  $%.2f", m.m.Cost))
-	if t := m.m.Tokens; t != nil {
-		cost += sDim.Render("  ·  tokens ") + tokenLine(*t, " ")
-	}
 	switch m.m.Run.State {
 	case "running":
 		return sAmber.Render(m.spin()) + " " + sText.Render(m.m.Run.Label) + cost
@@ -370,8 +380,10 @@ func (m model) viewHome() string {
 	if m.ask != nil {
 		b.WriteString(m.askBox() + "\n")
 	} else {
-		b.WriteString(keyBar(w, "quit", "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
-			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓ ←→", "move", "h", "help") + "\n")
+		// h help and q quit stay on the right, where a narrow terminal never cuts them.
+		right := sSoft.Render("h") + " " + sDim.Render("help  │  ") + sSoft.Render("q") + " " + sDim.Render("quit") + " "
+		b.WriteString(keyBarRight(w, right, "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
+			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓ ←→", "move") + "\n")
 	}
 	b.WriteString(m.statusLine())
 	return b.String()
@@ -581,8 +593,10 @@ func tryRow(t TryKit, w int) []string {
 // when the column is too narrow for the three.
 func tokenRow(t Tokens, w int) []string {
 	key := sDim.Render(padRight("TOKENS", 10))
-	if line := tokenLine(t, "  ·  "); lipgloss.Width(line) <= w-10 {
-		return []string{key + line}
+	for _, sep := range []string{" · ", " "} {
+		if line := tokenLine(t, sep); lipgloss.Width(line) <= w-10 {
+			return []string{key + line}
+		}
 	}
 	blank := strings.Repeat(" ", 10)
 	return []string{key + tokenPart(t.In, "in"), blank + tokenPart(t.Out, "out"), blank + tokenPart(t.Cache, "cache")}
