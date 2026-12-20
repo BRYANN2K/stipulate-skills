@@ -225,6 +225,10 @@ func (m model) prMain(s *Spec, w int) []string {
 			add(sFaint.Render("│ ") + sDim.Render(l))
 		}
 	}
+	if ev := evidenceLines(s.Evidence, w); ev != nil {
+		add("")
+		add(ev...)
+	}
 	add("", section("CI", ""))
 	if v, style := ciRow(s.CI); v != "" {
 		for _, l := range wrap(v, w) {
@@ -246,6 +250,11 @@ func (m model) prMain(s *Spec, w int) []string {
 			add(sAmber.Render("◆") + " " + sev.Render(f.Severity) + "  " + sText.Render(f.Where))
 			for _, l := range wrap(f.Problem, w-2) {
 				add("  " + sDim.Render(l))
+			}
+		}
+		if note := strings.TrimSpace(s.Review.Note); note != "" {
+			for _, l := range wrap(note, w) {
+				add(sDim.Render(l))
 			}
 		}
 	}
@@ -285,6 +294,67 @@ func (m model) prMain(s *Spec, w int) []string {
 				at = at[11:16]
 			}
 			add(sFaint.Render(at) + " " + sDim.Render(truncate(e.Event, w-6)))
+		}
+	}
+	return out
+}
+
+// evidenceLines is the EVIDENCE block, w cells wide: the commit the engine
+// tested, one line per command it ran with its exit code, then each doc. No
+// evidence (an older engine): no block.
+func evidenceLines(e *Evidence, w int) []string {
+	if e == nil {
+		return nil
+	}
+	note := ""
+	if head := []rune(strings.TrimSpace(e.Head)); len(head) > 0 {
+		note = "on " + string(head[:min(10, len(head))])
+	}
+	out := []string{section("EVIDENCE", note)}
+	sign := func(ok bool) string {
+		if ok {
+			return sGreen.Render("✓")
+		}
+		return sRed.Render("✗")
+	}
+	run := func(r *EvidenceRun) {
+		exit := fmt.Sprintf("→ exit %d", r.Code)
+		lines := wrap(r.Cmd, max(10, w-2))
+		for i, l := range lines {
+			lead := "  "
+			if i == 0 {
+				lead = sign(r.Code == 0) + " "
+			}
+			row := lead + sSoft.Render(l)
+			last := i == len(lines)-1
+			if last && lipgloss.Width(row)+1+lipgloss.Width(exit) <= w {
+				row += " " + sDim.Render(exit)
+				last = false
+			}
+			out = append(out, row)
+			if last { // no room left on the command's last line
+				out = append(out, "  "+sDim.Render(exit))
+			}
+		}
+	}
+	if e.Acceptance != nil {
+		run(e.Acceptance)
+	}
+	if e.Check != nil {
+		run(e.Check)
+	} else {
+		out = append(out, sFaint.Render("·")+" "+sDim.Render("no check"))
+	}
+	for _, d := range e.Docs {
+		for i, l := range wrap(d.Path, max(10, w-10)) {
+			lead := "  "
+			if i == 0 {
+				lead = sign(d.OK) + " "
+			}
+			out = append(out, lead+sSoft.Render(l))
+		}
+		if !d.OK {
+			out[len(out)-1] += " " + sRed.Render("missing")
 		}
 	}
 	return out
@@ -399,8 +469,12 @@ func prHelp() []string {
 		"",
 		title("The left column"),
 		row("PROVEN", "each acceptance criterion, as the engine's tests left it"),
-		row("", "on the last commit. Then the CI, the reviewer's findings"),
-		row("", "and what the builder decided alone."),
+		row("", "on the last commit."),
+		row("EVIDENCE", "what the engine ran on that commit: each command with"),
+		row("", "its exit code, ✓ for 0, then each doc, ✓ or ✗ missing."),
+		row("", "· no check: the project has no check command."),
+		row("", "Then the CI, the reviewer's findings and note, and what"),
+		row("", "the builder decided alone, each with its why."),
 		"",
 		title("The checklist"),
 		row("TRY IT", "one item per try scenario of the spec. The selected one"),
