@@ -270,7 +270,7 @@ func (m model) prMain(s *Spec, w int) []string {
 			add(sFaint.Render("│ ") + sDim.Render(l))
 		}
 	}
-	if ev := evidenceLines(s.Evidence, w); ev != nil {
+	if ev := evidenceLines(s.Evidence, s.QA, w); ev != nil {
 		add("")
 		add(ev...)
 	}
@@ -350,11 +350,15 @@ func (m model) prMain(s *Spec, w int) []string {
 }
 
 // evidenceLines is the EVIDENCE block, w cells wide: the commit the engine
-// tested, one line per command it ran with its exit code, then each doc. No
-// evidence (an older engine): no block.
-func evidenceLines(e *Evidence, w int) []string {
+// tested, one line per command it ran with its exit code, then each doc, then
+// one line per QA recipe. QA without evidence: the block with its QA lines.
+// Neither (an older engine): no block.
+func evidenceLines(e *Evidence, qa []QAResult, w int) []string {
 	if e == nil {
-		return nil
+		if len(qa) == 0 {
+			return nil
+		}
+		return append([]string{section("EVIDENCE", "")}, qaLines(qa, w)...)
 	}
 	note := ""
 	if head := []rune(strings.TrimSpace(e.Head)); len(head) > 0 {
@@ -405,6 +409,53 @@ func evidenceLines(e *Evidence, w int) []string {
 		}
 		if !d.OK {
 			out[len(out)-1] += " " + sRed.Render("missing")
+		}
+	}
+	return append(out, qaLines(qa, w)...)
+}
+
+// text is a QA result in words: `QA <recipe> <state>`, the counts of a recipe
+// that ran, then the reason when there is one.
+func (q QAResult) text() string {
+	t := "QA " + q.Recipe + " " + q.State
+	if q.State == "passed" || q.State == "failed" {
+		t += fmt.Sprintf(" · %d passed · %d failed · %d blocked", q.Passed, q.Failed, q.Blocked)
+	}
+	if r := strings.Join(strings.Fields(q.Reason), " "); r != "" {
+		t += " · " + r
+	}
+	return t
+}
+
+// qaLines is one line per QA recipe, wrapped inside w cells like a command:
+// ✓ passed, ✗ failed, · unavailable or in error.
+func qaLines(qa []QAResult, w int) []string {
+	var out []string
+	for _, q := range qa {
+		sign := sDim.Render("·")
+		switch q.State {
+		case "passed":
+			sign = sGreen.Render("✓")
+		case "failed":
+			sign = sRed.Render("✗")
+		}
+		for i, l := range wrap(q.text(), max(10, w-2)) {
+			lead := "  "
+			if i == 0 {
+				lead = sign + " "
+			}
+			out = append(out, lead+sSoft.Render(l))
+		}
+	}
+	return out
+}
+
+// qaFailed is the recipes of a spec in state failed, in the engine's order.
+func qaFailed(qa []QAResult) []string {
+	var out []string
+	for _, q := range qa {
+		if q.State == "failed" {
+			out = append(out, q.Recipe)
 		}
 	}
 	return out
@@ -527,6 +578,8 @@ func prHelp() []string {
 		row("EVIDENCE", "what the engine ran on that commit: each command with"),
 		row("", "its exit code, ✓ for 0, then each doc, ✓ or ✗ missing."),
 		row("", "· no check: the project has no check command."),
+		row("", "Then each QA recipe: ✓ passed, ✗ failed, with its"),
+		row("", "counts; · unavailable or in error, with the reason."),
 		row("", "Then the CI, the reviewer's findings and note, and what"),
 		row("", "the builder decided alone, each with its why."),
 		"",
@@ -538,8 +591,9 @@ func prHelp() []string {
 		"",
 		title("The merge"),
 		row("m", "merges at once when every scenario is ok, or when the"),
-		row("", "spec has none. With one not ok, it asks why, and merges"),
-		row("", "with a reason, kept in the spec's history."),
+		row("", "spec has none. With one not ok, or a QA recipe failed,"),
+		row("", "it asks why, and merges with a reason, kept in the"),
+		row("", "spec's history."),
 		row("r", "asks why and sends the PR back to its contract; the"),
 		row("", "engine adds the failed scenarios and their notes."),
 		"",
