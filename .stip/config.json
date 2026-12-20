@@ -1,7 +1,7 @@
 {
   "base": "stip3",
   "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
-  "check": "python3 scripts/build_skills.py --check >/dev/null && python3 scripts/validate_skills.py >/dev/null && python3 -m unittest tests/test_stip3_*.py -q && { ! command -v go >/dev/null || (cd packages/cockpit && go vet ./... && go test ./... >/dev/null); }",
+  "check": "python3 scripts/build_skills.py --check >/dev/null && python3 scripts/validate_skills.py >/dev/null && \"$(command -v python3.14 || command -v python3)\" -m unittest tests/test_stip3_*.py -q && { ! command -v go >/dev/null || (cd packages/cockpit && go vet ./... && go test ./... >/dev/null); }",
   "max_parallel": 3,
   "max_attempts": 6,
   "max_cost_usd": 10.0,
