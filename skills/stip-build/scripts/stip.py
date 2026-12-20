@@ -21,6 +21,7 @@ Build: run.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import difflib
 import fnmatch
@@ -1047,6 +1048,8 @@ def cmd_reject(s: Stip, a) -> None:
 # the draft from them. All of it lives in the draft, outside the approval hash:
 #   .stip/drafts/<id>/review.json   the comments and the last revision
 #   .stip/drafts/<id>/before/       the draft as it was before the last revision, for the diff and the undo
+#   .stip/drafts/<id>/review.lock   held for each read-change-write of review.json
+#   .stip/drafts/<id>/revise.lock   held by `revise` from its start to its end: one revision of a draft at a time
 REVISABLE = {None, "approved", "changed", "rejected"}  # any other status: the spec has started, its contract is locked
 DRAFT_PARTS = ("contract.md", "spec.json")
 SECTION = re.compile(r"^##\s+(.+?)\s*$")
@@ -1061,7 +1064,7 @@ What to do:
 2. Change only what the comments ask for. Keep the contract's sections, the EARS form of the acceptance criteria and their numbers, unless a comment asks otherwise.
 3. Keep the draft coherent: when a criterion changes, update its entry in "How it is tested" and its acceptance tests in tests/, each test named after its criterion. The tests must still fail today for the right reason: nothing is built yet.
 4. The project inputs that spec.json lists in `inputs` are the tech lead's: read them where a comment touches them, and follow them.
-5. Edit only files inside {draft}/, and leave review.json and before/ alone. Never touch the code, the docs or the project inputs, never commit, and never approve, comment or revise a spec: those are the tech lead's commands.
+5. Edit only files inside {draft}/, and leave review.json, before/ and the .lock files alone. Never touch the code, the docs or the project inputs, never commit, and never approve, comment or revise a spec: those are the tech lead's commands.
 
 The tech lead's comments ({count}):
 {comments}
@@ -1094,6 +1097,29 @@ def load_review(s: Stip, sid: str, strict: bool = False) -> dict:
     revision = data.get("revision") if isinstance(data.get("revision"), dict) else None
     return {"seq": whole(data.get("seq")), "revisions": whole(data.get("revisions")),
             "comments": comments, "revision": revision}
+
+
+class Busy(StipError):
+    """Another process holds the lock."""
+
+
+@contextlib.contextmanager
+def draft_lock(s: Stip, sid: str, name: str, wait: bool = True):
+    """Hold one of a draft's two locks, across processes. `review` covers a read-change-write of
+    review.json and is held for an instant. `revise` is held for a whole revision and never waited
+    for: it raises Busy when another process has it. The order is always revise, then review.
+    The kernel drops a lock when its process dies, so a killed revision leaves nothing to clean.
+    Without fcntl (Windows) nothing is locked."""
+    fd = os.open(s.draft(sid) / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o644)  # not inherited by the agent
+    try:
+        if fcntl:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError as e:
+                raise Busy(f"A revision of {sid} is running: wait until it has ended.") from e
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
 
 
 def revisable_draft(s: Stip, sid: str) -> Path:
@@ -1142,10 +1168,21 @@ def comment_place(c: dict) -> str:
 
 def cmd_comment(s: Stip, a) -> None:
     d = revisable_draft(s, a.id)
+    with draft_lock(s, a.id, "review"):
+        comment(s, a, d)
+
+
+def comment(s: Stip, a, d: Path) -> None:
     review = load_review(s, a.id, strict=True)
     if a.delete:
         if a.line is not None or a.text is not None:
             raise StipError("Give --delete <comment-id> alone, or --line <n> \"<text>\".")
+        try:  # the agent of a running revision already holds the open comments
+            with draft_lock(s, a.id, "revise", wait=False):
+                pass
+        except Busy as e:
+            raise StipError(f"A revision of {a.id} is running and may hold {a.delete}: "
+                            "delete it when the revision has ended.") from e
         c = next((c for c in review["comments"] if c["id"] == a.delete), None)
         if c is None:
             raise StipError(f"{a.id} has no comment {a.delete}.")
@@ -1222,9 +1259,19 @@ def dirty_files(s: Stip, sid: str) -> dict[str, str]:
     return out
 
 
-def undo_outside(s: Stip, sid: str, before: dict[str, str], head: str) -> list[str]:
+def keep_copy(path: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_dir() and not path.is_symlink():
+        shutil.copytree(path, dest, symlinks=True, dirs_exist_ok=True)
+    else:
+        shutil.copy2(path, dest, follow_symlinks=False)
+
+
+def undo_outside(s: Stip, sid: str, before: dict[str, str], head: str, keep: Path) -> list[str]:
     """After the define agent: put back every file outside the draft that was clean before it
-    ran, and name what was found. A file that already held the human's changes is never touched."""
+    ran, and name what was found. A file that already held the human's changes is never touched.
+    The engine cannot tell the agent's change from one the human made while the agent worked, so
+    it first copies what it is about to remove into `keep`: nothing is lost."""
     notes = []
     now_head = git(s.root, "rev-parse", "-q", "--verify", "HEAD", check=False)
     if now_head != head:
@@ -1238,6 +1285,14 @@ def undo_outside(s: Stip, sid: str, before: dict[str, str], head: str) -> list[s
                              "left as it is, check it")
             continue
         path = s.root / rel
+        kept = ""
+        if path.exists() or path.is_symlink():
+            try:
+                keep_copy(path, keep / rel)
+            except OSError as e:  # no copy: removing it could lose somebody's work
+                notes.append(f"{rel} is outside the draft, and no copy of it could be kept ({e}): left as it is, check it")
+                continue
+            kept = f" (what was there is kept in {(keep / rel).relative_to(s.root)})"
         if head and run(["git", "cat-file", "-e", f"{head}:{rel}"], s.root).code == 0:
             git(s.root, "checkout", "-q", head, "--", rel)
         else:
@@ -1250,7 +1305,7 @@ def undo_outside(s: Stip, sid: str, before: dict[str, str], head: str) -> list[s
                 if parent == s.root or s.root not in parent.parents or not parent.is_dir() or any(parent.iterdir()):
                     break
                 parent.rmdir()
-        notes.append(f"{rel} is outside the draft: restored")
+        notes.append(f"{rel} is outside the draft: restored{kept}")
     return notes
 
 
@@ -1274,10 +1329,17 @@ def define_prompt(s: Stip, sid: str, opened: list[dict]) -> str:
 def cmd_revise(s: Stip, a) -> None:
     sid = a.id
     d = revisable_draft(s, sid)
-    review = load_review(s, sid, strict=True)
-    if a.undo:
-        undo_revision(s, sid, d, review)
-        return
+    with draft_lock(s, sid, "revise", wait=False):  # a second revise, or an undo, is refused while one runs
+        if a.undo:
+            with draft_lock(s, sid, "review"):
+                undo_revision(s, sid, d, load_review(s, sid, strict=True))
+        else:
+            revise(s, sid, d)
+
+
+def revise(s: Stip, sid: str, d: Path) -> None:
+    with draft_lock(s, sid, "review"):
+        review = load_review(s, sid, strict=True)
     opened = [c for c in review["comments"] if c.get("state") == "open"]
     if not opened:
         raise StipError(f"{sid} has no open comment: there is nothing to revise. "
@@ -1291,7 +1353,7 @@ def cmd_revise(s: Stip, a) -> None:
     copy_draft(d, pending)
     try:
         res = s.agent(role, define_prompt(s, sid, opened), s.root, sid, "revise")
-        notes = undo_outside(s, sid, before, head)
+        notes = undo_outside(s, sid, before, head, s.state_dir / sid / "steps" / res["step"] / "outside")
     except BaseException:  # also an interrupt: the draft goes back before the engine leaves
         restore_draft(d, pending)
         shutil.rmtree(pending, ignore_errors=True)
@@ -1321,17 +1383,26 @@ def cmd_revise(s: Stip, a) -> None:
             + [f"- {n}" for n in notes]
             + [f"Its record: {(s.state_dir / sid / 'steps' / res['step']).relative_to(s.root)}"]))
     said = {str(x.get("id")): x for x in answer["comments"] if isinstance(x, dict)}
-    n = review["revisions"] + 1
-    for c in opened:
-        mine = said.get(c["id"], {})
-        c.update(state="applied" if mine.get("applied") is True else "not_applied",
-                 outcome=str(mine.get("outcome") or "").strip(), revision=n)
-    shutil.rmtree(d / "before", ignore_errors=True)
-    pending.rename(d / "before")
-    review.update(revisions=n, revision={
-        "n": n, "at": now(), "cost_usd": res["cost"], "seconds": round(res["seconds"], 1), "tokens": res["tokens"],
-        "comments": [c["id"] for c in opened], "agent": role, "step": res["step"]})
-    write_json(review_path(s, sid), review)
+    sent = {c["id"] for c in opened}
+    with draft_lock(s, sid, "review"):
+        try:  # read again: a comment added while the agent worked stays, open, for the next revision
+            review = load_review(s, sid, strict=True)
+        except StipError:
+            restore_draft(d, pending)
+            shutil.rmtree(pending, ignore_errors=True)
+            raise
+        opened = [c for c in review["comments"] if c["id"] in sent and c.get("state") == "open"]
+        n = review["revisions"] + 1
+        for c in opened:
+            mine = said.get(c["id"], {})
+            c.update(state="applied" if mine.get("applied") is True else "not_applied",
+                     outcome=str(mine.get("outcome") or "").strip(), revision=n)
+        shutil.rmtree(d / "before", ignore_errors=True)
+        pending.rename(d / "before")
+        review.update(revisions=n, revision={
+            "n": n, "at": now(), "cost_usd": res["cost"], "seconds": round(res["seconds"], 1), "tokens": res["tokens"],
+            "comments": [c["id"] for c in opened], "agent": role, "step": res["step"]})
+        write_json(review_path(s, sid), review)
     view = revision_view(d, review["revision"])
     others = [f for f in view["files"] if f != "contract.md"]
     tokens = " · ".join(f"{format_tokens(res['tokens'][k])} {k}" for k in TOKEN_KEYS)
