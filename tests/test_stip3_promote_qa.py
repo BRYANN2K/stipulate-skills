@@ -1,0 +1,161 @@
+"""Unit tests for the QA at promotion: the edges the acceptance tests leave out."""
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stip3_engine import ENGINE, Lab  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("stip_engine_for_promote_qa", ENGINE)
+stip = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(stip)
+
+# A fake `burner run`: logs its argv, writes a report without failure and prints a done event.
+FAKE_BURNER = r"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+log = Path(os.environ["FAKE_BURNER_LOG"])
+calls = len(log.read_text().splitlines()) if log.exists() else 0
+with log.open("a") as f:
+    f.write(json.dumps(args) + "\n")
+run_dir = Path(args[args.index("--runs-dir") + 1]) / f"run-{calls + 1}"
+run_dir.mkdir(parents=True)
+(run_dir / "report.json").write_text('{"metrics": {"scenarios_passed": 3, "scenarios_failed": 0, "scenarios_blocked": 1}}')
+(run_dir / "report.md").write_text("# report\n")
+print(json.dumps({"type": "done", "report": str(run_dir / "report.md")}), flush=True)
+"""
+
+QA_PROMOTE = {"recipes": ["qa/a11y", "ux/design-conformance"], "command": "python3 -m http.server 8000", "port": 8000}
+
+
+class Cfg:
+    def __init__(self, qa_promote) -> None:
+        self.cfg = {} if qa_promote is None else {"qa_promote": qa_promote}
+
+
+class PromoteQaPureTest(unittest.TestCase):
+    def test_only_the_ux_category_informs(self):
+        self.assertEqual(stip.qa_effect("ux/persona-walkthrough"), "informs")
+        for recipe in ("qa/a11y", "qa/ux", "uxx/thing", "a11y/ux"):
+            self.assertEqual(stip.qa_effect(recipe), "can block", recipe)
+
+    def test_a_sound_kit(self):
+        recipes, app = stip.qa_promote_kit(Cfg({**QA_PROMOTE, "health": "/up", "recipes": ["qa/a11y", "qa/a11y", "ux/x"]}))
+        self.assertEqual(recipes, ["qa/a11y", "ux/x"])
+        self.assertEqual(app, {"command": QA_PROMOTE["command"], "port": 8000, "health": "/up"})
+
+    def test_each_unusable_kit_says_why(self):
+        for patch, needle in ((None, "has none"), ("nope", "an object"), ({"recipes": "qa/a11y"}, "no recipe"),
+                              ({"recipes": ["QA/a11y"]}, '"QA/a11y"'), ({"recipes": ["qa/a11y", 3]}, "3"),
+                              ({"command": " "}, "no command"), ({"port": None}, "no port"),
+                              ({"port": "8000"}, "port"), ({"port": True}, "port"), ({"port": 0}, "port"),
+                              ({"health": "up"}, "health")):
+            cfg = {**QA_PROMOTE, **patch} if isinstance(patch, dict) else patch
+            with self.assertRaises(stip.StipError, msg=patch) as ctx:
+                stip.qa_promote_kit(Cfg(cfg))
+            self.assertIn("qa_promote", str(ctx.exception))
+            self.assertIn(needle, str(ctx.exception))
+
+    def test_the_body_without_qa_is_the_body_of_before(self):
+        plain = stip.promotion_body("dev", "staging", 2, [])
+        self.assertEqual(plain, stip.promotion_body("dev", "staging", 2, [], [], ""))
+        self.assertNotIn("QA", plain)
+
+    def test_the_section_gives_the_reason_and_the_report_under_the_table(self):
+        qa = [{**stip.qa_item("qa/a11y", "failed", "the failure reproduced on the second run", 2,
+                              {"failed": 2, "passed": 1, "blocked": 0}, "runs/r2/report.md"), "effect": "can block"},
+              {**stip.qa_item("ux/x", "passed", "", 1, {"failed": 0, "passed": 4, "blocked": 0}), "effect": "informs"}]
+        body = stip.promotion_body("dev", "staging", 2, [], qa, "abc1234")
+        self.assertIn("| qa/a11y | failed | 1 passed, 2 failed, 0 blocked | can block |", body)
+        self.assertIn("| ux/x | passed | 4 passed, 0 failed, 0 blocked | informs |", body)
+        self.assertIn("- `qa/a11y`: the failure reproduced on the second run; report `runs/r2/report.md`", body)
+        self.assertIn("`abc1234`", body)
+        self.assertNotIn("- `ux/x`", body)
+
+
+class PromoteQaLabTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        lab = self.lab = Lab(self.tmp)
+        lab.git("branch", "staging", "main")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "burner").write_text(FAKE_BURNER)
+        (bin_dir / "burner").chmod(0o755)
+        self.log = self.tmp / "burner.jsonl"
+        self.env = {**lab.env, "PATH": f"{bin_dir}{os.pathsep}{lab.env['PATH']}", "FAKE_BURNER_LOG": str(self.log)}
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def configure(self, qa_promote, **files: str) -> None:
+        p = self.lab.root / ".stip/config.json"
+        p.write_text(json.dumps({**json.loads(p.read_text()), "qa_promote": qa_promote}, indent=2))
+        for name, text in files.items():
+            (self.lab.root / name).write_text(text)
+        self.lab.git("add", "-A")
+        self.lab.git("commit", "-q", "-m", "chore: qa_promote")
+
+    def calls(self) -> list[list[str]]:
+        return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def test_the_inputs_the_health_and_the_runs_dir_reach_burner(self):
+        self.configure({**QA_PROMOTE, "health": "/up"}, **{"PRODUCT.md": "# P\n", "DESIGN.md": "# D\n"})
+        p = self.lab.stip("promote", "staging", "--qa", "--dry-run", "--json", env=self.env)
+        data = json.loads(p.stdout)  # the progress goes to stderr: stdout is the JSON alone
+        self.assertIn("promotion QA qa/a11y", p.stderr)
+        self.assertEqual([(x["passed"], x["blocked"], x["runs"]) for x in data["qa"]], [(3, 1, 1), (3, 1, 1)])
+        runs = (self.lab.root / ".stip/state/promotions/staging/runs").resolve()
+        for argv in self.calls():
+            self.assertEqual(argv[argv.index("--app-health") + 1], "/up")
+            self.assertEqual(Path(argv[argv.index("--runs-dir") + 1]).resolve(), runs)
+            prompts = [Path(argv[i + 1]) for i, x in enumerate(argv) if x == "--prompt-file"]
+            self.assertEqual([x.name for x in prompts], ["PRODUCT.md", "DESIGN.md"])
+            self.assertEqual({x.parent for x in prompts}, {Path(argv[argv.index("--target-app") + 1])})
+        self.assertTrue(Path(data["qa"][0]["report"]).is_file(), "the report outlives the frozen worktree")
+        self.assertEqual(self.lab.git("status", "--porcelain"), "")
+
+    def test_the_frozen_commit_is_the_source_branch_not_the_checkout(self):
+        self.configure(QA_PROMOTE)
+        dev = self.lab.git("rev-parse", "dev")
+        self.lab.git("switch", "-q", "-c", "elsewhere")
+        (self.lab.root / "later.txt").write_text("not promoted\n")
+        self.lab.git("add", "-A")
+        self.lab.git("commit", "-q", "-m", "wip")
+        data = json.loads(self.lab.stip("promote", "staging", "--qa", "--dry-run", "--json", env=self.env).stdout)
+        self.assertEqual(data["qa_commit"], dev)
+
+    def test_a_worktree_left_by_a_stopped_promotion_is_replaced(self):
+        self.configure(QA_PROMOTE)
+        left = self.lab.root / ".stip/worktrees/promote-staging"
+        self.lab.git("worktree", "add", "-q", "--detach", str(left), "main")
+        data = json.loads(self.lab.stip("promote", "staging", "--qa", "--dry-run", "--json", env=self.env).stdout)
+        self.assertEqual([x["state"] for x in data["qa"]], ["passed", "passed"])
+        self.assertFalse(left.exists())
+        self.assertNotIn("promote-staging", self.lab.git("worktree", "list"))
+
+    def test_nothing_to_promote_runs_nothing(self):
+        self.configure(QA_PROMOTE)
+        self.lab.git("branch", "-f", "staging", "dev")
+        p = self.lab.stip("promote", "staging", "--qa", "--dry-run", "--json", env=self.env)
+        data = json.loads(p.stdout)
+        self.assertEqual((data["commits"], data["qa"], data["qa_commit"]), (0, [], None))
+        self.assertEqual(self.calls(), [])
+
+    def test_an_unusable_kit_is_refused_before_the_branches_are_looked_at(self):
+        self.configure({**QA_PROMOTE, "command": ""})
+        self.lab.git("branch", "-D", "staging")
+        p = self.lab.stip("promote", "staging", "--qa", "--dry-run", check=False, env=self.env)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("qa_promote cannot run: it has no command", p.stderr)
+        self.assertEqual(self.calls(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
