@@ -418,6 +418,15 @@ func option(flag, text string) []string {
 	return []string{flag, text}
 }
 
+// freeText is a positional free text. One that starts with a dash goes after
+// the end-of-options marker, or the engine would read it as an option.
+func freeText(text string) []string {
+	if strings.HasPrefix(text, "-") {
+		return []string{"--", text}
+	}
+	return []string{text}
+}
+
 func (m model) reject(id string) (model, tea.Cmd) {
 	m.ask = newAsk("reject", id, "Why send "+id+" back to its contract?")
 	return m, nil
@@ -471,24 +480,18 @@ func (m model) updateAsk(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ask = nil
 		switch a.kind {
 		case "answer":
-			return m, m.engineCmd("answer", a.id, text)
+			return m, m.engineCmd(append([]string{"answer", a.id}, freeText(text)...)...)
 		case "reject":
-			return m, m.engineCmd("reject", a.id, text)
+			return m, m.engineCmd(append([]string{"reject", a.id}, freeText(text)...)...)
 		case "reason":
 			return m, m.engineCmd(append([]string{"accept", a.id}, option("--reason", text)...)...)
 		case "failed":
 			return m, m.engineRun(bgRunMsg{back: scrPR, quiet: true},
 				append([]string{"try", a.id, "--failed", itoa(a.line)}, option("--note", text)...)...)
 		case "comment":
-			// A comment is free text: one that starts with a dash goes after the
-			// end-of-options marker, or the engine would read it as an option.
-			args := []string{"comment", a.id, "--line", itoa(a.line)}
-			if strings.HasPrefix(text, "-") {
-				args = append(args, "--")
-			}
 			return m, m.engineRun(bgRunMsg{back: scrSpec, quiet: true,
 				busy: "saving your comment on line " + itoa(a.line) + " of " + a.id},
-				append(args, text)...)
+				append([]string{"comment", a.id, "--line", itoa(a.line)}, freeText(text)...)...)
 		}
 		return m, nil
 	}

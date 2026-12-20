@@ -337,3 +337,24 @@ func TestEscLeavesTheWaitScreenAndTheDecisionRunsOn(t *testing.T) {
 		}
 	}
 }
+
+// A reason or an answer is free text: one that starts with a dash must reach
+// the engine as text, not as an option, so it goes after the end-of-options
+// marker.
+func TestARejectReasonOrAnAnswerStartingWithADashIsSentAsText(t *testing.T) {
+	for _, c := range []struct{ kind, id, text, want string }{
+		{"reject", "beta", "-1 is wrong", "reject beta -- -1 is wrong"},
+		{"reject", "beta", "--said", "reject beta -- --said"},
+		{"reject", "beta", "not ready - yet", "reject beta not ready - yet"},
+		{"answer", "alpha", "-1", "answer alpha -- -1"},
+		{"answer", "alpha", "42", "answer alpha 42"},
+	} {
+		m := fixture(t, 5)
+		m.ask = newAsk(c.kind, c.id, "?")
+		m.ask.input.SetValue(c.text)
+		_, ran := press(t, m, "enter")
+		if got := strings.Join(ran, " "); got != c.want {
+			t.Errorf("%s %q ran %q, want %q", c.kind, c.text, got, c.want)
+		}
+	}
+}
