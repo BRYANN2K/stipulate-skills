@@ -239,7 +239,7 @@ This spec's PR is titled `fix(api): return 42 from answer`. With a `breaking` te
 
 A section the contract does not have is left out. A spec that is not proven keeps its title, and its body starts with `> **NOT PROVEN**:` and the reason; a diff over `max_diff_lines` is flagged the same way, as `> **Large diff**:`. The body is written once, when the PR opens.
 
-**The engine's notes** are private: they go to `.stip/state/<id>/notes.md`, which git ignores. They hold what the PR body used to: the evidence (commit, acceptance command, repository check, docs, the end of the acceptance output), the decisions the builders made without you with their why, the fresh review and its findings, the try kit, the cost, and the contract. They are written when the PR opens and again after each CI fix that is pushed. `status --json` gives, on each spec:
+**The engine's notes** are private: they go to `.stip/state/<id>/notes.md`, which git ignores. They hold what the PR body used to: the evidence (commit, acceptance command, repository check, docs, the end of the acceptance output), the decisions the builders made without you with their why, the fresh review and its findings, the try kit, the cost, and the contract. They are written when the PR opens and again after each CI fix, pushed or undone, with what the fix's own review found. The notes are a record, never a gate: when they cannot be written, the spec goes on, and the reason is kept in the spec's state as `notes_error` and in its history. `status --json` gives, on each spec:
 
 - `notes_path`: the path of `notes.md`, or `null` before the spec has one;
 - `evidence`: the engine's last measurement, or `null` before the first one:

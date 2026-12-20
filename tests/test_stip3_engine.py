@@ -132,6 +132,17 @@ class EngineTest(unittest.TestCase):
         self.assertIn("2 attempt(s)", notes)
         self.assertEqual(st["pr_title"], "feat(alpha): answer alpha")
 
+    def test_notes_that_cannot_be_written_are_kept_as_an_error_in_the_state(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        (lab.root / ".stip/state/alpha/notes.md").mkdir(parents=True)  # a directory: the notes cannot be written
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["status"], "pr", "the notes are a record, never a gate")
+        self.assertIn("notes.md", st["notes_error"])
+        self.assertTrue(any(h["event"].startswith("notes not written") for h in st["history"]), st["history"])
+
     def test_the_pr_title_defaults_and_marks_a_breaking_change(self):
         e = stip
         self.assertEqual(e.pr_title({"title": "add  the\nanswer"}, "alpha"), "feat(alpha): add the answer")
@@ -1014,6 +1025,10 @@ class CiTest(unittest.TestCase):
         self.assertNotIn("# ci ok", self.on_origin("alpha", "src/alpha.py"))
         self.assertNotIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text())
         self.assertEqual(st["review"]["verdict"], "ok", "the PR's own review was replaced by the fix's review")
+        notes = (lab.root / ".stip/state/alpha/notes.md").read_text()
+        self.assertIn("2 attempt(s)", notes, "the notes still count the attempts as the PR was opened")
+        self.assertIn("## CI fix", notes)
+        self.assertIn("Attempt 2: undone", notes)
 
     def test_a_fix_that_only_touches_other_files_changes_nothing_and_is_undone(self):
         lab = self.lab([RED])

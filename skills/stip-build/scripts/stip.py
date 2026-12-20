@@ -2027,6 +2027,15 @@ def pr_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
         out.append(f"Note: {rv['note']}.")
     out += [f"- [{f.get('severity', '?')}] `{f.get('where', '?')}`: {cell(f.get('problem', ''))}"
             for f in rv.get("findings", [])]
+    fix = (st.get("ci") or {}).get("last_fix") or {}
+    if fix:
+        frv = fix.get("review") or {}
+        out += ["", "## CI fix", "", f"Attempt {fix.get('attempt', '?')}: "
+                + ("pushed" if fix.get("kept") else f"undone: {fix.get('why', 'no reason kept')}") + "."]
+        if frv:
+            out.append(f"Review of the fix: **{frv.get('verdict', 'none')}**.")
+        out += [f"- [{f.get('severity', '?')}] `{f.get('where', '?')}`: {cell(f.get('problem', ''))}"
+                for f in frv.get("findings", [])]
     t = spec.get("try", {})
     out += ["", "## Try it", "", f"`python3 .stip/stip.py try {sid}`"]
     if t.get("command"):
@@ -2046,12 +2055,16 @@ def notes_path(s: Stip, sid: str) -> Path:
 
 def write_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
     """Keep the engine's notes next to the spec's state. They are a record, never a gate:
-    notes that cannot be written are reported and the spec goes on."""
+    notes that cannot be written are reported, kept in the state as `notes_error` and in
+    the history, and the spec goes on. The caller saves the state."""
     try:
         path = notes_path(s, sid)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(pr_notes(s, sid, st, ev, proven))
-    except (OSError, StipError, KeyError, ValueError) as e:
+        st.pop("notes_error", None)
+    except (OSError, StipError, KeyError, ValueError, TypeError, AttributeError) as e:
+        st["notes_error"] = tail(str(e), 500)
+        st.setdefault("history", []).append({"at": now(), "event": f"notes not written: {tail(str(e), 200)}"})
         print(f"stip: notes of {sid} not written: {e}", file=sys.stderr)
 
 
@@ -2472,6 +2485,8 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
         git(wt, "clean", "-q", "-fd")
         ci.pop("fix_from", None)
         st["status"] = status
+        # the attempt, its cost and its decisions count even when the fix is not kept
+        write_notes(s, sid, st, (st.get("evidence") or [None])[-1], bool(st.get("proven")))
         s.save(sid, st, event)
 
     def undo(why: str) -> tuple[str, str]:
