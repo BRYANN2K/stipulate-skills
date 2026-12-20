@@ -77,6 +77,41 @@ The cockpit shows what the engine prints. With an engine that prints no `tokens`
 
 `h` opens the help: a box over the home, which stays dimmed behind it, explaining the list, the signs, the header and the keys. `h` or `esc` closes it. `h` no longer moves to the left column: `←` does, and `→` or `tab` moves to the right one.
 
+## The contract: comment it, send it, read the revision
+
+`c` on the home opens a spec's contract. You read it, comment its lines, send the comments to the LLM, then read what it changed, without leaving the cockpit.
+
+**Comment.** The left pane, `CONTRACT`, is `contract.md` with a cursor on one line. The right pane, `HOW IT IS TESTED`, says how each criterion is tested in plain words: its id and title, its numbered steps, then each expected result after `→`. A criterion whose test plan is empty shows `no steps written`.
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` | Move to the previous or next non-blank line. `pgup`/`pgdn` move by a page, `g`/`G` to the first or last line |
+| `c` | Comment the selected line: type under it, `enter` saves, `esc` cancels. It runs `stip.py comment <id> --line <n> "<text>"`, with `n` the line of `contract.md` |
+| `s` | Send the open comments to the LLM: `stip.py revise <id>`. With no open comment it says so and runs nothing |
+| `tab` | Contract ↔ tests: `↑` `↓` then scroll the tests |
+| `a` | Approve, once both panes were read to the end |
+| `e` | Open `contract.md` in your editor |
+| `h` | This screen's help |
+
+A saved comment shows under its line as `◆ you <text>`, and the top right counts them: `read 35 % · 2 comments · s sends them to the LLM`. After `s`, a wait screen says `the LLM revises <id> from your 2 comments`; this is an LLM run and can take minutes. If it fails, the screen keeps the engine's words; your comments are kept and the draft is unchanged.
+
+**The revised view.** When the engine reports a revision, the same screen shows it:
+
+- Left, `CONTRACT` with `2 changes · n next change`: the whole contract as a diff. `− ` is a line the LLM removed, `+ ` a line it wrote; the other lines did not change. The change under the cursor is highlighted.
+- Right, `ACCEPTANCE CRITERIA`: one line per criterion; one whose line the revision added or rewrote is marked `+`, with its steps, its results and its test.
+- `THE LLM`: what the revision cost, as `stip-define · 1 run · $0.42 · 2 min`, then its tokens. `the previous approval no longer holds` appears when the spec was approved before.
+- `YOUR COMMENTS`: `✓` and what the LLM did for each comment it applied, `✗` and its reason for each one it did not.
+
+| Key | What it does |
+|---|---|
+| `n` | Jump to the next change, back to the first after the last |
+| `a` | Approve this version (`stip.py approve <id>`), once the diff was read to the end; `G` jumps there |
+| `c` | Comment a line again, as above; `s` then sends it. A removed line cannot be commented: it is no longer in `contract.md` |
+| `u` | Undo the revision: `stip.py revise <id> --undo` |
+| `tab` | Focus the right column, to scroll it |
+
+The comments, the test plan and the diff come from the engine (`comments`, `revision`, and each criterion's `title`, `steps`, `expect` and `tests` in `status --json`). An engine older than them rejects `comment` and `revise`: the cockpit shows its error, as for any failed command, and criteria show `no steps written`.
+
 ## Print a frame: `--once` and `--keys`
 
 `stip-cockpit --once` prints one frame of the home and exits; `--width` and `--height` set its size (140 by 44 by default). It is how a script or a test reads a screen.
