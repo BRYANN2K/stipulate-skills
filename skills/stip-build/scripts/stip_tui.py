@@ -180,7 +180,8 @@ def tests_dir(s, sid: str, st: dict) -> Path:
 
 def spec_try(s, sid: str, st: dict) -> dict:
     t = read_json(contract_dir(s, sid, st) / "spec.json").get("try") or {}
-    return {"command": t.get("command", ""), "scenarios": list(t.get("scenarios") or [])}
+    return {"command": t.get("command", ""), "scenarios": list(t.get("scenarios") or []),
+            "last_try": st.get("last_try")}
 
 
 def drafts(s, engine, states: dict) -> list[dict]:

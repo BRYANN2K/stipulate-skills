@@ -1384,16 +1384,65 @@ def cmd_try(s: Stip, a) -> None:
     wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
     spec = s.spec_json(a.id, wt if (wt / ".stip" / "specs" / a.id).exists() else None)
     t = spec.get("try", {})
+    agent = bool(os.environ.get("STIP_AGENT"))
+    port, burner = t.get("port"), shutil.which("burner")
+    if a.sandbox:  # the sandbox or nothing: say why it cannot happen and run nothing
+        why = ("an agent never starts a sandbox" if agent else "the try has no command" if not t.get("command")
+               else "the try has no port (set try.port in spec.json)" if not port
+               else "burner not found (install sbx-burner)" if not burner else "")
+        if why:
+            raise StipError(f"Cannot try {a.id} in a sandbox: {why}.")
+    run = bool(a.run and t.get("command"))
+    sandboxed = bool(run and port and burner and not a.local and not agent)
     print(f"# Try {a.id}: {st.get('title', a.id)}\nFolder: {wt}")
-    if t.get("command"):
+    if t.get("command") and not sandboxed:  # a sandboxed try shows the URL instead
         print(f"Command: {t['command']}")
     for i, sc in enumerate(t.get("scenarios", []), 1):
         print(f"{i}. {sc}")
-    if a.run and t.get("command"):
-        if not os.environ.get("STIP_AGENT"):  # the cockpit asks for a try before a merge
-            s.save(a.id, st, "tried by the human")
-        print("\n--- running ---")
-        sys.exit(subprocess.call(t["command"], cwd=str(wt), shell=True))
+    if not run:
+        return
+    if sandboxed:
+        sys.exit(try_in_sandbox(s, a.id, st, wt, t, burner))
+    if port and not burner and not a.local and not agent:
+        print(BURNER_MISSING)
+    if not agent:  # the cockpit asks for a try before a merge
+        st["last_try"] = {"where": "local", "at": now()}
+        s.save(a.id, st, TRIED)
+    print("\n--- running ---", flush=True)
+    sys.exit(subprocess.call(t["command"], cwd=str(wt), shell=True))
+
+
+BURNER_MISSING = "burner not found: running on this machine (install sbx-burner to try in a sandbox)"
+
+
+def try_in_sandbox(s: Stip, sid: str, st: dict, wt: Path, t: dict, burner: str) -> int:
+    """Start the try in a disposable sandbox with `burner preview` and record it.
+    Only `url`, `sandbox` and `stop` are read from burner's JSON. Returns the exit code."""
+    cmd = [burner, "preview", str(wt), "--app-cmd", t["command"], "--app-port", str(t["port"])]
+    if t.get("health"):
+        cmd += ["--app-health", str(t["health"])]
+    cmd += ["--runs-dir", str(s.state_dir / sid / "previews"), "--json"]
+    print("\n--- starting the sandbox (burner preview) ---", flush=True)
+    r = subprocess.run(cmd, cwd=str(s.root), stdout=subprocess.PIPE, text=True)  # burner's stderr goes to ours
+    if r.returncode != 0:
+        if r.stdout.strip():
+            print(r.stdout.strip(), file=sys.stderr)
+        print(f"stip: burner preview failed (exit {r.returncode}): no try recorded.", file=sys.stderr)
+        return r.returncode
+    try:
+        out = json.loads(r.stdout)
+        url, sandbox, stop = out["url"], out["sandbox"], out["stop"]
+        if not (isinstance(url, str) and url and isinstance(sandbox, str) and isinstance(stop, list)):
+            raise ValueError("url, sandbox or stop has the wrong type")
+    except (ValueError, KeyError, TypeError) as e:
+        print(f"stip: burner preview answered something unreadable ({e}): no try recorded.\n{tail(r.stdout)}",
+              file=sys.stderr)
+        return 1
+    st["last_try"] = {"where": "sandbox", "url": url, "sandbox": sandbox, "at": now()}
+    s.save(sid, st, TRIED)
+    print(f"URL: {url}\nSandbox: {sandbox}")
+    print(f"Stop it when you are done: {shlex.join(str(x) for x in stop)}")
+    return 0
 
 
 def cmd_accept(s: Stip, a) -> None:
@@ -1917,6 +1966,9 @@ def main() -> None:
     x.add_argument("--only", nargs="+", help="Build only these specs"); x.add_argument("--dry-run", action="store_true", help="Show what would start")
     x = sub.add_parser("check", help="Run a spec's acceptance tests now"); x.add_argument("id")
     x = sub.add_parser("try", help="HUMAN: show (or --run) the try kit"); x.add_argument("id"); x.add_argument("--run", action="store_true")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--local", action="store_true", help="run the command on this machine, never in a sandbox")
+    g.add_argument("--sandbox", action="store_true", help="require the burner sandbox, or exit 1")
     x = sub.add_parser("accept", help="HUMAN: merge the PR"); x.add_argument("id")
     x.add_argument("--untried", metavar="REASON", help="Merge without trying it, and keep the reason in the history")
     x = sub.add_parser("status", help="State of every spec")
