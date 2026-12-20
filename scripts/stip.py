@@ -2095,6 +2095,8 @@ def try_kit(s: Stip, sid: str, st: dict) -> tuple[Path, dict]:
     """Where a spec is tried and its try kit: the worktree's copy of the spec once it has one."""
     wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
     spec = s.spec_json(sid, wt if (wt / ".stip" / "specs" / sid).exists() else None)
+    if not isinstance(spec, dict):
+        raise StipError(f"Cannot read the spec.json of {sid}: it is not a JSON object.")
     t = spec.get("try")
     return wt, t if isinstance(t, dict) else {}
 
@@ -2104,7 +2106,7 @@ def try_checks(scenarios: list, st: dict) -> list[dict]:
     scenario still has the text it was made on, so a changed scenario is untried again."""
     marks = st.get("try_checks") if isinstance(st.get("try_checks"), dict) else {}
     out = []
-    for n, scenario in enumerate(scenarios or [], 1):
+    for n, scenario in enumerate(scenarios if isinstance(scenarios, list) else [], 1):
         m = marks.get(str(n))
         if not (isinstance(m, dict) and m.get("scenario") == scenario and m.get("state") in ("ok", "failed")):
             m = {}
@@ -2113,10 +2115,27 @@ def try_checks(scenarios: list, st: dict) -> list[dict]:
     return out
 
 
+def kit_checks(s: Stip, sid: str, st: dict) -> list[dict]:
+    """The checklist of a spec, read strictly: a try kit that cannot be read, or that is
+    not shaped as one, is an error and never an empty checklist."""
+    wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
+    spec = s.spec_json(sid, wt if (wt / ".stip" / "specs" / sid).exists() else None)
+    if not isinstance(spec, dict):
+        raise StipError(f"The spec.json of {sid} is not a JSON object.")
+    t = spec.get("try")
+    if t is not None and not isinstance(t, dict):
+        raise StipError(f"The try kit of {sid} is not a JSON object.")
+    scenarios = (t or {}).get("scenarios")
+    if scenarios is not None and not isinstance(scenarios, list):
+        raise StipError(f"The try scenarios of {sid} are not a list.")
+    return try_checks(scenarios, st)
+
+
 def spec_checks(s: Stip, sid: str, st: dict) -> list[dict]:
-    """The checklist of a spec, or nothing when its try kit cannot be read."""
+    """The checklist of a spec, or nothing when its try kit cannot be read: for the
+    commands that must go on without it (reject). accept reads it with kit_checks."""
     try:
-        return try_checks(try_kit(s, sid, st)[1].get("scenarios"), st)
+        return kit_checks(s, sid, st)
     except StipError:
         return []
 
@@ -2275,7 +2294,14 @@ def cmd_accept(s: Stip, a) -> None:
     if st["status"] != "pr":
         raise StipError(f"{a.id} has no PR to accept (status {st['status']}).")
     reason = (a.reason or "").strip()
-    checks = spec_checks(s, a.id, st)  # a kit that cannot be read has nothing to tick
+    try:
+        checks, unreadable = kit_checks(s, a.id, st), ""
+    except StipError as e:  # no checklist to go by: that is not "nothing to tick"
+        checks, unreadable = [], str(e)
+    if unreadable and not reason:
+        raise StipError(
+            f"{a.id} is not merged: its try kit cannot be read, so its try scenarios cannot be checked.\n  {unreadable}"
+            + f'\nRepair its spec.json, or merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
     not_ok = [c for c in checks if c["state"] != "ok"]
     if not_ok and not reason:
         lines = [check_line(c) + (" (untried)" if c["state"] == "untried" else " (failed)") for c in not_ok]
@@ -2319,9 +2345,11 @@ def cmd_accept(s: Stip, a) -> None:
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
     git(s.root, "branch", "-D", st["branch"], check=False)
     st["status"] = "merged"
-    if not_ok:
+    if unreadable:
+        s.save(a.id, st, f"{NO_KIT}{reason}")
+    elif checks and reason:  # with every scenario ok too: the checklist was used, so "without a try" would be false
         s.save(a.id, st, f"{NOT_OK_PREFIX}{len(not_ok)} try checks not ok: {reason}")
-    elif reason:
+    elif reason:  # no scenario to tick
         s.save(a.id, st, f"{UNTRIED}{reason}")
     s.save(a.id, st, "merged by the human")
     print(f"{a.id} merged into {target}.")
@@ -2580,6 +2608,7 @@ TRIED = "tried by the human"
 UNTRIED = "merged without a try: "
 NOT_OK_PREFIX = "merged with "  # then `<k> try checks not ok: <reason>`
 NOT_OK = re.compile(r"merged with \d+ try checks not ok: ")
+NO_KIT = "merged with an unreadable try kit: "
 NO_TRY = "no try record"
 
 
@@ -2591,7 +2620,7 @@ def try_record(s: Stip, sid: str) -> str:
         return NO_TRY
     for entry in reversed(history):
         event = str(entry.get("event", "")) if isinstance(entry, dict) else ""
-        if event == TRIED or event.startswith(UNTRIED) or NOT_OK.match(event):
+        if event == TRIED or event.startswith((UNTRIED, NO_KIT)) or NOT_OK.match(event):
             return event
     return NO_TRY
 

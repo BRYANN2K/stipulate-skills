@@ -197,8 +197,10 @@ def tests_dir(s, sid: str, st: dict) -> Path:
 
 
 def spec_try(s, engine, sid: str, st: dict) -> dict:
-    t = read_json(contract_dir(s, sid, st) / "spec.json").get("try") or {}
-    scenarios = list(t.get("scenarios") or [])
+    spec = read_json(contract_dir(s, sid, st) / "spec.json")
+    t = spec.get("try") if isinstance(spec, dict) else None
+    t = t if isinstance(t, dict) else {}  # a kit that is not shaped as one shows as empty; accept refuses it
+    scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
     return {"command": t.get("command", ""), "scenarios": scenarios,
             "checks": engine.try_checks(scenarios, st), "last_try": st.get("last_try")}
 
