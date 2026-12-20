@@ -255,15 +255,89 @@ PYTEST_AC = re.compile(r"(AC[-_]\d+)\S*\s+(PASSED|FAILED|ERROR)", re.I)
 GO_AC = re.compile(r"--- (PASS|FAIL): \S*?(AC_?\d+)", re.I)
 
 
-def contract_criteria(text: str) -> list[dict]:
-    """The acceptance criteria of a contract: lines such as `- AC-1: When ...`."""
-    out, seen = [], set()
+PLAN_HEADING = re.compile(r"^##\s+how it is tested\s*$", re.I)
+PLAN_STEP = re.compile(r"^\s*\d+[.)]\s+(.*)$")
+PLAN_EXPECT = re.compile(r"^\s*(?:→|->)\s*(.*)$")
+TEST_NAME_AC = re.compile(r"\b(test_?ac[-_]?(\d+)(?!\d)\w*)", re.I)
+TEST_TITLE_AC = re.compile(r"""\b(?:test|it|describe|Run)\s*\(\s*(["'`])(AC-(\d+)\b.*?)\1""")
+NO_PLAN = {"title": "", "steps": [], "expect": []}
+
+
+def contract_lines(text: str):
+    """Each line of a contract with whether it belongs to its `## How it is tested` section.
+    A heading inside a fenced code block is an example, not the section."""
+    fenced = plan = False
     for line in text.splitlines():
-        m = AC_LINE.match(line)
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and line.startswith("## "):
+            plan = bool(PLAN_HEADING.match(line))
+            continue
+        yield line, plan
+
+
+def contract_criteria(text: str) -> list[dict]:
+    """The acceptance criteria of a contract: lines such as `- AC-1: When ...`.
+    The entries of `## How it is tested` say how a criterion is tested: they never add one."""
+    out, seen = [], set()
+    for line, plan in contract_lines(text):
+        m = None if plan else AC_LINE.match(line)
         if m and m.group(1) not in seen:
             seen.add(m.group(1))
             out.append({"id": m.group(1), "text": m.group(2).strip()})
     return out
+
+
+def test_plan(text: str) -> dict[str, dict]:
+    """The `## How it is tested` section of a contract, by criterion: a title, the numbered
+    steps and the expected results (`→` lines). A step or a result that goes on over indented
+    lines is one string. What cannot be read is left out: a bad section never fails."""
+    plan: dict[str, dict] = {}
+    entry = parts = None  # the entry being read, and the words of its item still open
+    for line, inside in contract_lines(text):
+        if not inside:
+            continue
+        ac, step, expect = AC_LINE.match(line), PLAN_STEP.match(line), PLAN_EXPECT.match(line)
+        if ac:
+            entry, parts = {"title": [ac.group(2)], "steps": [], "expect": []}, None
+            plan.setdefault(ac.group(1), entry)  # the first entry of a criterion wins
+            parts = entry["title"]
+        elif entry is not None and (step or expect):
+            parts = [(step or expect).group(1)]
+            entry["steps" if step else "expect"].append(parts)
+        elif parts is not None and line.strip() and line[:1].isspace():
+            parts.append(line)
+        else:
+            parts = None
+    join = lambda words: " ".join(" ".join(words).split())
+    return {k: {"title": join(v["title"]), "steps": [join(x) for x in v["steps"]],
+                "expect": [join(x) for x in v["expect"]]} for k, v in plan.items()}
+
+
+def criterion_tests(tests_dir: Path) -> dict[str, list[str]]:
+    """The tests of a folder named after a criterion, by criterion: `test_ac13_...`,
+    `TestAC13...`, or a test whose name starts with `AC-13`."""
+    found: dict[str, list[str]] = {}
+    files = sorted(p for p in tests_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts) \
+        if tests_dir.is_dir() else []
+    for p in files:
+        try:
+            text = p.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        hits = [(m.start(1), m.group(2), m.group(1)) for m in TEST_NAME_AC.finditer(text)]
+        hits += [(m.start(2), m.group(3), m.group(2)) for m in TEST_TITLE_AC.finditer(text)]
+        for _, n, name in sorted(hits):
+            names = found.setdefault(f"AC-{int(n)}", [])
+            if name not in names:
+                names.append(name)
+    return found
+
+
+def planned_criteria(criteria: list[dict], contract: str, tests_dir: Path) -> list[dict]:
+    """Criteria with how each is tested: `title`, `steps`, `expect` and `tests`, empty when unwritten."""
+    plan, tests = test_plan(contract), criterion_tests(tests_dir)
+    return [{**c, **plan.get(c["id"], NO_PLAN), "tests": tests.get(c["id"], [])} for c in criteria]
 
 
 def criteria_results(output: str, code: int, ids: list[str]) -> dict[str, bool]:
@@ -774,6 +848,15 @@ CONTRACT_TEMPLATE = """# {sid}: {title}
 - AC-1: When <trigger>, the system shall <observable response>.
 - AC-2: If <failure condition>, then the system shall <response>.
 
+## How it is tested
+- AC-1: <a short title>
+  1. <a step of the test, in plain words>
+  2. <the next step>
+  → <a result the test expects>
+- AC-2: <a short title>
+  1. <a step>
+  → <an expected result>
+
 ## Builders' latitude
 - Decide alone: <naming, internal structure, reversible choices inside the owned files>
 - Park: <scope, public API, data migration, new dependency, security>
@@ -806,6 +889,12 @@ def cmd_draft_test(s: Stip, a) -> None:
     r, cmd = run_draft_tests(s, a.id)
     print(tail(r.out + r.err))
     print(f"\n[draft-test] {cmd} -> exit {r.code}")
+    contract = s.draft(a.id) / "contract.md"
+    text = contract.read_text() if contract.exists() else ""
+    plan = test_plan(text)
+    for c in contract_criteria(text):
+        if c["id"] not in plan:
+            print(f"{c['id']} has no entry in How it is tested")
     sys.exit(r.code)
 
 
