@@ -1,0 +1,43 @@
+{
+  "id": "revise",
+  "title": "The tech lead comments a draft, the LLM revises it, and the change shows as a diff",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "try-checklist"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "skills/stip-build/scripts/stip.py",
+    "skills/stip-build/scripts/stip_tui.py",
+    "skills/stip-define/scripts/stip.py",
+    "skills/stip-define/scripts/stip_tui.py",
+    "tests/test_stip3_engine.py",
+    "tests/test_stip3_status_json.py",
+    "tests/fixtures/stip3_fake_agent.py",
+    "skills/stip-define/SKILL.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "high",
+  "max_attempts": 6,
+  "max_cost_usd": 12.0,
+  "questions": [],
+  "try": {
+    "command": "python3 .stip/stip.py status --json | python3 -c \"import json,sys; d=json.load(sys.stdin); [print(x['id'], len(x.get('comments') or []), 'comments', (x.get('revision') or {}).get('changes')) for x in d['drafts']]\"",
+    "scenarios": [
+      "Copy a draft to a scratch id, comment two of its lines with stip.py comment, then status --json shows both open.",
+      "stip.py revise <scratch>: the real define agent rewrites the draft; each comment says applied or not, with what the LLM did.",
+      "status --json shows the revision's cost, tokens and the diff of the contract; read it against the file.",
+      "stip.py revise <scratch> --undo: the draft is back as before and the comments are open again.",
+      "Failure case: revise with no comment exits 1 and calls no agent."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#contract-comment",
+    "DESIGN.md#contract-revised"
+  ]
+}

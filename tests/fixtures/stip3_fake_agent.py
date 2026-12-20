@@ -5,6 +5,10 @@ The plan file (env FAKE_PLAN) maps a spec id to the list of builder actions,
 one per call, and "review:<id>" to the reviewer's verdict. The agent works in
 its current directory (the spec's worktree) and answers like `claude -p
 --output-format json`. FAKE_USAGE (env, JSON) is the `usage` its result carries.
+
+Given the prompt of `stip.py revise`, it plays the define agent instead, in the
+project root: "define:<id>" in the plan is its action (default "apply"; "wait"
+keeps it working until the file define.go appears beside the plan).
 """
 import json
 import os
@@ -57,6 +61,27 @@ def write_code(value, docs=True, commit=True):
         git("add", "-A")
         git("commit", "-q", "-m", f"feat({sid}): answer {value}")
 
+
+if "You are revising the draft" in prompt:  # the define agent of `stip.py revise`
+    import re
+    action = plan.get(f"define:{sid}", "apply")
+    draft = Path(".stip/drafts") / sid
+    with (draft / "contract.md").open("a") as f:
+        f.write("- AC-9: revised.\n")
+    (draft / "tests" / "extra_test.py").write_text("raise SystemExit('not built yet')\n")
+    if action == "outside":  # also touches the checkout: a clean tracked file, a new staged one, a file with the human's work
+        Path("README.md").write_text("# rewritten by the agent\n")
+        Path("new.txt").write_text("new\n")
+        git("add", "new.txt")
+        Path("wip.txt").write_text("the agent's words\n")
+    if action == "wait":  # a long revision: says it started, then works until the test lets it end
+        plan_path.with_name("define.started").write_text("")
+        deadline = time.time() + 60
+        while not plan_path.with_name("define.go").exists() and time.time() < deadline:
+            time.sleep(0.05)
+    ids = sorted(set(re.findall(r"^- (c\d+) \(", prompt, re.M)), key=lambda c: int(c[1:]))
+    answer = {"comments": [{"id": c, "applied": True, "outcome": f"did {c}"} for c in ids]}
+    reply("Revised.", None if action == "nojson" else answer)
 
 if role == "reviewer":
     verdict = plan.get(f"review:{sid}", "ok")

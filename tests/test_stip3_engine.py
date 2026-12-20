@@ -470,7 +470,8 @@ class EngineTest(unittest.TestCase):
         settings = json.loads(argv[argv.index("--settings") + 1])
         self.assertEqual("claudeMdExcludes" in settings, isolate and own is None)
         deny = settings["permissions"]["deny"]
-        for word in ("stip.py approve", "stip.py answer", "stip.py reject", "stip.py accept", "gh pr merge"):
+        for word in ("stip.py approve", "stip.py answer", "stip.py reject", "stip.py accept", "gh pr merge",
+                     "stip.py comment", "stip.py revise"):
             self.assertTrue([r for r in deny if word in r], f"{word}: {deny}")
         return settings
 
@@ -495,6 +496,181 @@ class EngineTest(unittest.TestCase):
         lab.stip("run")
         self.assertEqual(lab.state("alpha")["status"], "changed")
         self.assertIn("approve it again", lab.stip("status").stdout)
+
+
+class ReviseTest(unittest.TestCase):
+    """Comments on a draft and its revision by the define agent (here the builder: no agents.define)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.lab = Lab(Path(self._tmp.name))
+        self.lab.spec("alpha", approve=False)
+        self.draft = self.lab.root / ".stip/drafts/alpha"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def view(self) -> dict:
+        model = json.loads(self.lab.stip("status", "--json").stdout)
+        return next(x for x in model["drafts"] + model["specs"] if x["id"] == "alpha")
+
+    def states(self) -> list[tuple[str, str]]:
+        return [(c["id"], c["state"]) for c in self.view()["comments"]]
+
+    def test_delete_removes_an_open_comment_and_ids_are_never_reused(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "4", "one")
+        lab.stip("comment", "alpha", "--line", "7", "two")
+        lab.stip("comment", "alpha", "--delete", "c1")
+        lab.stip("comment", "alpha", "--line", "1", "three")
+        self.assertEqual(self.states(), [("c2", "open"), ("c3", "open")])
+        self.assertEqual(lab.stip("comment", "alpha", "--delete", "c1", check=False).returncode, 1)
+        self.assertEqual(lab.stip("comment", "alpha", "--line", "4", check=False).returncode, 1)
+        self.assertEqual(lab.stip("comment", "alpha", "--line", "4", "  ", check=False).returncode, 1)
+        self.assertEqual(lab.stip("comment", "nope", "--line", "1", "x", check=False).returncode, 1)
+        lab.stip("revise", "alpha")
+        p = lab.stip("comment", "alpha", "--delete", "c2", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.states(), [("c2", "applied"), ("c3", "applied")])
+
+    def test_without_agents_define_the_builder_revises(self):
+        self.lab.stip("comment", "alpha", "--line", "7", "one")
+        self.lab.stip("revise", "alpha")
+        self.assertIn("AC-9", (self.draft / "contract.md").read_text())
+        v = self.view()
+        self.assertEqual(v["comments"][0]["outcome"], "did c1")
+        self.assertEqual((v["revision"]["n"], v["revision"]["comments"]), (1, ["c1"]))
+        self.assertIn("tests/extra_test.py", v["revision"]["files"])
+        step = self.lab.root / ".stip/state/alpha/steps/01-revise"
+        self.assertIn("one", (step / "prompt.md").read_text())
+
+    def test_an_answer_nobody_can_read_keeps_the_draft_and_the_revision_before_it(self):
+        lab = self.lab
+        original = (self.draft / "contract.md").read_text()
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.stip("revise", "alpha")
+        revised = (self.draft / "contract.md").read_text()
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        lab.plan(**{"define:alpha": "nojson"})
+        p = lab.stip("revise", "alpha", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no answer", p.stderr)
+        self.assertEqual((self.draft / "contract.md").read_text(), revised)
+        self.assertEqual(sorted(x.name for x in (self.draft / "tests").iterdir()), ["alpha_test.py", "extra_test.py"])
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+        self.assertEqual(self.view()["revision"]["n"], 1)
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual((self.draft / "contract.md").read_text(), original)
+        self.assertEqual(self.states(), [("c1", "open"), ("c2", "open")])
+
+    def test_undo_goes_back_one_revision_only(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.stip("revise", "alpha")
+        revised = (self.draft / "contract.md").read_text()
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        lab.stip("revise", "alpha")
+        self.assertEqual(self.view()["revision"]["n"], 2)
+        self.assertEqual(self.view()["revision"]["changes"], 1)
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual((self.draft / "contract.md").read_text(), revised)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+        self.assertIsNone(self.view()["revision"])
+        self.assertEqual(lab.stip("revise", "alpha", "--undo", check=False).returncode, 1)
+        lab.stip("revise", "alpha")
+        self.assertEqual(self.view()["revision"]["n"], 2)
+
+    def test_outside_the_draft_clean_files_are_restored_and_the_humans_work_is_left(self):
+        lab = self.lab
+        (lab.root / "wip.txt").write_text("my work in progress\n")
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.plan(**{"define:alpha": "outside"})
+        p = lab.stip("revise", "alpha")
+        self.assertEqual((lab.root / "README.md").read_text(), "# lab\n")
+        self.assertFalse((lab.root / "new.txt").exists())
+        self.assertEqual(lab.git("status", "--porcelain"), "?? wip.txt")
+        self.assertEqual((lab.root / "wip.txt").read_text(), "the agent's words\n")
+        for name in ("README.md", "new.txt", "wip.txt"):
+            self.assertIn(name, p.stdout + p.stderr)
+        self.assertEqual(self.view()["revision"]["n"], 1)
+        kept = lab.root / ".stip/state/alpha/steps/01-revise/outside"  # nothing the engine removes is lost
+        self.assertEqual((kept / "README.md").read_text(), "# rewritten by the agent\n")
+        self.assertEqual((kept / "new.txt").read_text(), "new\n")
+        self.assertFalse((kept / "wip.txt").exists())
+        self.assertIn(".stip/state/alpha/steps/01-revise/outside", p.stdout)
+        self.assertEqual(lab.git("status", "--porcelain"), "?? wip.txt")
+
+    def slow_revision(self) -> subprocess.Popen:
+        """Start `revise alpha` with a define agent that works until define.go appears."""
+        lab = self.lab
+        lab.plan(**{"define:alpha": "wait"})
+        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "revise", "alpha"], cwd=lab.root,
+                             env=lab.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
+        started, deadline = lab.plan_path.with_name("define.started"), time.time() + 30
+        while not started.exists():
+            self.assertIsNone(p.poll(), "revise ended before its agent started")
+            self.assertLess(time.time(), deadline, "the define agent never started")
+            time.sleep(0.05)
+        return p
+
+    def end_revision(self, p: subprocess.Popen) -> str:
+        self.lab.plan_path.with_name("define.go").write_text("")
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out + err)
+        return out
+
+    def test_a_comment_added_while_a_revision_runs_is_kept_open(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        p = self.slow_revision()
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        self.end_revision(p)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+        v = self.view()
+        self.assertEqual(v["revision"]["comments"], ["c1"])
+        self.assertEqual((v["comments"][1]["text"], v["comments"][1]["outcome"]), ("two", ""))
+        lab.stip("comment", "alpha", "--line", "1", "three")
+        self.assertEqual(self.states()[-1], ("c3", "open"))
+
+    def test_while_a_revision_runs_a_second_one_an_undo_and_a_delete_are_refused(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.stip("revise", "alpha")
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        p = self.slow_revision()
+        for args in (("revise", "alpha"), ("revise", "alpha", "--undo"), ("comment", "alpha", "--delete", "c2")):
+            r = lab.stip(*args, check=False)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("is running", r.stderr, args)
+        self.end_revision(p)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "applied")])
+        self.assertEqual(self.view()["revision"]["n"], 2)
+        self.assertEqual(len(list((lab.root / ".stip/state/alpha/steps").iterdir())), 2)  # the refused one started no agent
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+
+    def test_undoing_the_revision_of_an_approved_spec_brings_its_approval_back(self):
+        lab = self.lab
+        lab.stip("approve", "alpha")
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        self.assertIn("approve alpha again", lab.stip("revise", "alpha").stdout)
+        self.assertEqual(self.view()["status"], "changed")
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual(self.view()["status"], "approved")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["status"], "pr")
+        p = lab.stip("revise", "alpha", "--undo", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("locked", p.stderr)
+
+    def test_revise_waits_for_a_run_to_end(self):
+        self.lab.stip("comment", "alpha", "--line", "7", "one")
+        (self.lab.root / ".stip/run.lock").write_text(str(os.getpid()))
+        p = self.lab.stip("revise", "alpha", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("run", p.stderr)
+        self.assertEqual(self.states(), [("c1", "open")])
 
 
 class MonitorTest(unittest.TestCase):

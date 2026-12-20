@@ -11,7 +11,7 @@ check once, then has a builder fix it within the spec's budget.
 Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
 
-Human commands: init, approve, answer, reject, try, accept, protect, status, tui.
+Human commands: init, approve, comment, revise, answer, reject, try, accept, protect, status, tui.
 For tools and bots: status --json, log, events.
 For CI: verify.
 Promotion (opens or updates a pull request, never merges): promote.
@@ -21,7 +21,9 @@ Build: run.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
+import difflib
 import fnmatch
 import hashlib
 import json
@@ -51,7 +53,7 @@ EVENTS_SCHEMA = "1"  # bump when a field of an events.ndjson line changes meanin
 EVENTS_LOCK = threading.Lock()
 FOLLOW_SECONDS = 0.5
 BAD_DEP = {"parked", "rejected", "error", "changed"}
-HUMAN_ONLY = {"approve", "answer", "reject", "accept", "protect"}
+HUMAN_ONLY = {"approve", "answer", "reject", "accept", "protect", "comment", "revise"}
 TEST_SUFFIXES = (".test.js", ".test.mjs", ".test.ts", "_test.py", "_test.go", ".spec.ts", ".spec.js")
 
 # Builders run isolated from the user's personal settings, hooks and MCP servers,
@@ -87,7 +89,9 @@ CLAUDE_DENY = [
 # The human may approve or reject by saying so in the chat, so the project no longer denies these two:
 # `init` removes them where an older version wrote them. Agents started by the engine still get them.
 CHAT_DECISIONS = ["Bash(*stip.py approve*)", "Bash(*stip.py reject*)"]
-AGENT_DENY = CHAT_DECISIONS + [r for r in CLAUDE_DENY if r.startswith("Bash(")]
+# Comments and revisions are the human's too: asked for in the chat or the cockpit, never by an agent the engine starts.
+DRAFT_REVIEW = ["Bash(*stip.py comment*)", "Bash(*stip.py revise*)"]
+AGENT_DENY = CHAT_DECISIONS + DRAFT_REVIEW + [r for r in CLAUDE_DENY if r.startswith("Bash(")]
 
 GITIGNORE = [".stip/state/", ".stip/drafts/", ".stip/worktrees/", ".stip/run.lock", ".stip/__pycache__/"]
 
@@ -1036,6 +1040,453 @@ def cmd_reject(s: Stip, a) -> None:
     st.pop("try_checks", None)  # the next build is other code: its scenarios are untried again
     s.save(a.id, st, "rejected", a.said)
     print(f"{a.id} sent back to the contract: {st['rejection']}")
+
+
+# ---------- revise ---------------------------------------------------------------
+
+# Before a spec starts, the tech lead comments the lines of its contract and the define agent revises
+# the draft from them. All of it lives in the draft, outside the approval hash:
+#   .stip/drafts/<id>/review.json   the comments and the last revision
+#   .stip/drafts/<id>/before/       the draft as it was before the last revision, for the diff and the undo
+#   .stip/drafts/<id>/review.lock   held for each read-change-write of review.json
+#   .stip/drafts/<id>/revise.lock   held by `revise` from its start to its end: one revision of a draft at a time
+REVISABLE = {None, "approved", "changed", "rejected"}  # any other status: the spec has started, its contract is locked
+DRAFT_PARTS = ("contract.md", "spec.json")
+SECTION = re.compile(r"^##\s+(.+?)\s*$")
+
+DEFINE_PROMPT = """You are revising the draft of a Stip spec. The tech lead read its contract, commented some of its lines and asked for this revision. Nobody answers a question while you work: decide, and say what you did.
+
+Spec: {sid} ({title})
+Draft: {draft}/ (contract.md, spec.json, tests/), in the repository you are in. Its files are copied below as they are now.
+
+What to do:
+1. Read each comment against the line it is on. Apply it when it makes the contract clearer, more correct or easier to test. When you do not apply one (it contradicts another comment or a project input, it is a question only the tech lead can answer, it widens the scope without a decision), change nothing for it and say why: the tech lead reads your reason.
+2. Change only what the comments ask for. Keep the contract's sections, the EARS form of the acceptance criteria and their numbers, unless a comment asks otherwise.
+3. Keep the draft coherent: when a criterion changes, update its entry in "How it is tested" and its acceptance tests in tests/, each test named after its criterion. The tests must still fail today for the right reason: nothing is built yet.
+4. The project inputs that spec.json lists in `inputs` are the tech lead's: read them where a comment touches them, and follow them.
+5. Edit only files inside {draft}/, and leave review.json, before/ and the .lock files alone. Never touch the code, the docs or the project inputs, never commit, and never approve, comment or revise a spec: those are the tech lead's commands.
+
+The tech lead's comments ({count}):
+{comments}
+
+{files}===== end of the draft =====
+
+End your reply with this JSON object, alone on the last lines, with one entry for each comment:
+{{"comments": [{{"id": "{first}", "applied": true or false, "outcome": "one line: what you changed, or why you changed nothing"}}]}}
+"""
+
+
+def review_path(s: Stip, sid: str) -> Path:
+    return s.draft(sid) / "review.json"
+
+
+def load_review(s: Stip, sid: str, strict: bool = False) -> dict:
+    """The comments on a draft and its last revision. A file that cannot be read shows as no
+    comment in `status`; a command that would write over it refuses instead (`strict`)."""
+    path, data = review_path(s, sid), {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text())
+            if not isinstance(data, dict) or not isinstance(data.get("comments", []), list):
+                raise ValueError("it is not a review file")
+        except (OSError, ValueError) as e:
+            if strict:
+                raise StipError(f"Cannot read {path.relative_to(s.root)}: {e}. Fix it or delete it.") from e
+            data = {}
+    comments = [c for c in data.get("comments") or [] if isinstance(c, dict) and c.get("id")]
+    revision = data.get("revision") if isinstance(data.get("revision"), dict) else None
+    return {"seq": whole(data.get("seq")), "revisions": whole(data.get("revisions")),
+            "comments": comments, "revision": revision}
+
+
+class Busy(StipError):
+    """Another process holds the lock."""
+
+
+@contextlib.contextmanager
+def draft_lock(s: Stip, sid: str, name: str, wait: bool = True):
+    """Hold one of a draft's two locks, across processes. `review` covers a read-change-write of
+    review.json and is held for an instant. `revise` is held for a whole revision and never waited
+    for: it raises Busy when another process has it. The order is always revise, then review.
+    The kernel drops a lock when its process dies, so a killed revision leaves nothing to clean.
+    Without fcntl (Windows) nothing is locked."""
+    fd = os.open(s.draft(sid) / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o644)  # not inherited by the agent
+    try:
+        if fcntl:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError as e:
+                raise Busy(f"A revision of {sid} is running: wait until it has ended.") from e
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def revisable_draft(s: Stip, sid: str) -> Path:
+    """The draft, if its contract may still change: refused once the spec has started."""
+    d = s.draft(sid)
+    if not (d / "contract.md").is_file():
+        raise StipError(f"No draft for {sid}.")
+    status = s.load(sid, must=False).get("status")
+    if status not in REVISABLE:
+        raise StipError(f"{sid} is {status}: its contract is locked once the spec has started. "
+                        f"To change it, send the spec back first: stip.py reject {sid} \"<why>\"")
+    return d
+
+
+def run_pid(s: Stip) -> int | None:
+    """The pid of the run in progress, if there is one."""
+    try:
+        pid = int((s.dir / "run.lock").read_text().strip() or 0)
+        if pid > 0:
+            os.kill(pid, 0)
+            return pid
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def no_run(s: Stip, sid: str) -> None:
+    pid = run_pid(s)
+    if pid:  # a run copies approved drafts into worktrees: a draft must not move under it
+        raise StipError(f"A run is active (pid {pid}): it reads the drafts. Revise {sid} when it has ended.")
+
+
+def section_of(lines: list[str], n: int) -> str:
+    """The `##` heading above line n (numbered from 1), or the line itself when it is one."""
+    fenced = fenced_lines(lines)
+    for i in range(n - 1, -1, -1):
+        m = None if i in fenced else SECTION.match(lines[i])
+        if m:
+            return m.group(1)
+    return ""
+
+
+def comment_place(c: dict) -> str:
+    return f"{c.get('section') or 'the top'}, line {c.get('line')}"
+
+
+def cmd_comment(s: Stip, a) -> None:
+    d = revisable_draft(s, a.id)
+    with draft_lock(s, a.id, "review"):
+        comment(s, a, d)
+
+
+def comment(s: Stip, a, d: Path) -> None:
+    review = load_review(s, a.id, strict=True)
+    if a.delete:
+        if a.line is not None or a.text is not None:
+            raise StipError("Give --delete <comment-id> alone, or --line <n> \"<text>\".")
+        try:  # the agent of a running revision already holds the open comments
+            with draft_lock(s, a.id, "revise", wait=False):
+                pass
+        except Busy as e:
+            raise StipError(f"A revision of {a.id} is running and may hold {a.delete}: "
+                            "delete it when the revision has ended.") from e
+        c = next((c for c in review["comments"] if c["id"] == a.delete), None)
+        if c is None:
+            raise StipError(f"{a.id} has no comment {a.delete}.")
+        if c.get("state") != "open":
+            raise StipError(f"{a.delete} went into a revision ({c.get('state')}): only an open comment is deleted. "
+                            f"To open it again: stip.py revise {a.id} --undo")
+        review["comments"].remove(c)
+        write_json(review_path(s, a.id), review)
+        print(f"Comment {a.delete} deleted from {a.id}.")
+        return
+    text = (a.text or "").strip()
+    if a.line is None or not text:
+        raise StipError(f"Usage: stip.py comment {a.id} --line <n> \"<text>\"  (or --delete <comment-id>)")
+    lines = (d / "contract.md").read_text().splitlines()
+    try:
+        n = int(a.line)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= len(lines):
+        raise StipError(f"{a.line} is not a line of {a.id}'s contract.md (it has {len(lines)} lines).")
+    seq = max([review["seq"]] + [int(c["id"][1:]) for c in review["comments"] if str(c["id"])[1:].isdigit()]) + 1
+    c = {"id": f"c{seq}", "line": n, "section": section_of(lines, n), "quote": lines[n - 1], "text": text,
+         "state": "open", "outcome": "", "at": now()}
+    review["seq"] = seq
+    review["comments"].append(c)
+    write_json(review_path(s, a.id), review)
+    print(f"{c['id']} on {a.id}, {comment_place(c)}: {c['quote'].strip()}")
+
+
+def draft_tree(d: Path) -> dict[str, bytes]:
+    """The files of a draft that make the contract (the ones the approval hash covers), by name."""
+    out = {name: (d / name).read_bytes() for name in DRAFT_PARTS if (d / name).is_file()}
+    tests = d / "tests"
+    for p in sorted(tests.rglob("*")) if tests.is_dir() else []:
+        if p.is_file() and "__pycache__" not in p.parts:
+            out[f"tests/{p.relative_to(tests).as_posix()}"] = p.read_bytes()
+    return out
+
+
+def copy_draft(d: Path, dest: Path) -> None:
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    for name, data in draft_tree(d).items():
+        (dest / name).parent.mkdir(parents=True, exist_ok=True)
+        (dest / name).write_bytes(data)
+
+
+def restore_draft(d: Path, src: Path) -> None:
+    """Make the draft's contract, spec.json and tests exactly what the copy holds."""
+    kept = draft_tree(src)
+    for name in DRAFT_PARTS:
+        (d / name).unlink(missing_ok=True)
+    shutil.rmtree(d / "tests", ignore_errors=True)
+    (d / "tests").mkdir(parents=True, exist_ok=True)
+    for name, data in kept.items():
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_bytes(data)
+
+
+def dirty_files(s: Stip, sid: str) -> dict[str, str]:
+    """What git sees as changed or untracked in the main checkout, outside the draft and the
+    engine's own state: path -> a hash of its content."""
+    r = run(["git", "status", "--porcelain", "--no-renames", "-z", "--untracked-files=all"], s.root)
+    if r.code != 0:
+        raise StipError(f"git status failed:\n{r.err.strip()}")
+    skipped = (f".stip/drafts/{sid}/", ".stip/state/", ".stip/run.lock", ".stip/__pycache__/")
+    out = {}
+    for entry in r.out.split("\0"):
+        rel = entry[3:]
+        if not rel or rel.startswith(skipped):
+            continue
+        path = s.root / rel
+        out[rel] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "<no file>"
+    return out
+
+
+def keep_copy(path: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_dir() and not path.is_symlink():
+        shutil.copytree(path, dest, symlinks=True, dirs_exist_ok=True)
+    else:
+        shutil.copy2(path, dest, follow_symlinks=False)
+
+
+def undo_outside(s: Stip, sid: str, before: dict[str, str], head: str, keep: Path) -> list[str]:
+    """After the define agent: put back every file outside the draft that was clean before it
+    ran, and name what was found. A file that already held the human's changes is never touched.
+    The engine cannot tell the agent's change from one the human made while the agent worked, so
+    it first copies what it is about to remove into `keep`: nothing is lost."""
+    notes = []
+    now_head = git(s.root, "rev-parse", "-q", "--verify", "HEAD", check=False)
+    if now_head != head:
+        notes.append(f"the agent committed on this checkout ({head[:8]}..{now_head[:8]}): the engine does not "
+                     "rewrite your history, look at it with git log")
+    after = dirty_files(s, sid)
+    for rel in sorted(set(before) | set(after)):
+        if rel in before:
+            if after.get(rel) != before[rel]:
+                notes.append(f"{rel} held your own changes before the revision and the agent changed it: "
+                             "left as it is, check it")
+            continue
+        path = s.root / rel
+        kept = ""
+        if path.exists() or path.is_symlink():
+            try:
+                keep_copy(path, keep / rel)
+            except OSError as e:  # no copy: removing it could lose somebody's work
+                notes.append(f"{rel} is outside the draft, and no copy of it could be kept ({e}): left as it is, check it")
+                continue
+            kept = f" (what was there is kept in {(keep / rel).relative_to(s.root)})"
+        if head and run(["git", "cat-file", "-e", f"{head}:{rel}"], s.root).code == 0:
+            git(s.root, "checkout", "-q", head, "--", rel)
+        else:
+            git(s.root, "rm", "-q", "-r", "--cached", "--ignore-unmatch", "--", rel)
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+            for parent in path.parents:  # the directories the agent made for it
+                if parent == s.root or s.root not in parent.parents or not parent.is_dir() or any(parent.iterdir()):
+                    break
+                parent.rmdir()
+        notes.append(f"{rel} is outside the draft: restored{kept}")
+    return notes
+
+
+def define_prompt(s: Stip, sid: str, opened: list[dict]) -> str:
+    d = s.draft(sid)
+    rel = d.relative_to(s.root).as_posix()
+    files = ""
+    for name, data in draft_tree(d).items():
+        body = data.decode(errors="replace") if len(data) <= TEST_FILE_MAX else "(too large to copy here: read the file)"
+        files += f"===== {rel}/{name} =====\n{body.rstrip()}\n\n"
+    comments = "\n".join(f"- {c['id']} ({comment_place(c)}), on the line: {c.get('quote', '')}\n"
+                         f"  The tech lead says: {c.get('text', '')}" for c in opened)
+    try:
+        title = s.spec_json(sid).get("title", sid)
+    except StipError:
+        title = sid
+    return DEFINE_PROMPT.format(sid=sid, title=title, draft=rel, count=len(opened), comments=comments,
+                                files=files, first=opened[0]["id"])
+
+
+def cmd_revise(s: Stip, a) -> None:
+    sid = a.id
+    d = revisable_draft(s, sid)
+    with draft_lock(s, sid, "revise", wait=False):  # a second revise, or an undo, is refused while one runs
+        if a.undo:
+            with draft_lock(s, sid, "review"):
+                undo_revision(s, sid, d, load_review(s, sid, strict=True))
+        else:
+            revise(s, sid, d)
+
+
+def revise(s: Stip, sid: str, d: Path) -> None:
+    with draft_lock(s, sid, "review"):
+        review = load_review(s, sid, strict=True)
+    opened = [c for c in review["comments"] if c.get("state") == "open"]
+    if not opened:
+        raise StipError(f"{sid} has no open comment: there is nothing to revise. "
+                        f"Add one with: stip.py comment {sid} --line <n> \"<text>\"")
+    no_run(s, sid)
+    role = "define" if s.cfg["agents"].get("define") else "builder"
+    approved = s.load(sid, must=False)
+    head = git(s.root, "rev-parse", "-q", "--verify", "HEAD", check=False)
+    before = dirty_files(s, sid)
+    pending = d / "before.new"
+    copy_draft(d, pending)
+    try:
+        res = s.agent(role, define_prompt(s, sid, opened), s.root, sid, "revise")
+        notes = undo_outside(s, sid, before, head, s.state_dir / sid / "steps" / res["step"] / "outside")
+    except BaseException:  # also an interrupt: the draft goes back before the engine leaves
+        restore_draft(d, pending)
+        shutil.rmtree(pending, ignore_errors=True)
+        raise
+    answer = last_json(res["text"], "comments")
+    why = ""
+    if res["timed_out"]:
+        why = f"timed out after {round(res['seconds'])} s (step_timeout_s)"
+    elif res["code"] != 0:
+        why = f"exited {res['code']}" + (f": {tail(res['err'].strip(), 600)}" if res["err"].strip() else "")
+    elif not answer or not isinstance(answer["comments"], list):
+        why = "gave no answer the engine can read (its reply must end with {\"comments\": [...]})"
+    elif not (d / "contract.md").is_file():
+        why = "left the draft without its contract.md"
+    else:
+        try:
+            s.spec_json(sid)
+        except StipError as e:
+            why = f"left a spec.json nobody can read ({e})"
+    if why:
+        restore_draft(d, pending)
+        shutil.rmtree(pending, ignore_errors=True)
+        raise StipError("\n".join(
+            [f"Revision of {sid} failed: the define agent (agents.{role}) {why}",
+             "The draft and its comments are as they were; no revision is recorded."]
+            + ([f"It cost ${res['cost']:.2f}."] if res["cost"] else [])
+            + [f"- {n}" for n in notes]
+            + [f"Its record: {(s.state_dir / sid / 'steps' / res['step']).relative_to(s.root)}"]))
+    said = {str(x.get("id")): x for x in answer["comments"] if isinstance(x, dict)}
+    sent = {c["id"] for c in opened}
+    with draft_lock(s, sid, "review"):
+        try:  # read again: a comment added while the agent worked stays, open, for the next revision
+            review = load_review(s, sid, strict=True)
+        except StipError:
+            restore_draft(d, pending)
+            shutil.rmtree(pending, ignore_errors=True)
+            raise
+        opened = [c for c in review["comments"] if c["id"] in sent and c.get("state") == "open"]
+        n = review["revisions"] + 1
+        for c in opened:
+            mine = said.get(c["id"], {})
+            c.update(state="applied" if mine.get("applied") is True else "not_applied",
+                     outcome=str(mine.get("outcome") or "").strip(), revision=n)
+        shutil.rmtree(d / "before", ignore_errors=True)
+        pending.rename(d / "before")
+        review.update(revisions=n, revision={
+            "n": n, "at": now(), "cost_usd": res["cost"], "seconds": round(res["seconds"], 1), "tokens": res["tokens"],
+            "comments": [c["id"] for c in opened], "agent": role, "step": res["step"]})
+        write_json(review_path(s, sid), review)
+    view = revision_view(d, review["revision"])
+    others = [f for f in view["files"] if f != "contract.md"]
+    tokens = " · ".join(f"{format_tokens(res['tokens'][k])} {k}" for k in TOKEN_KEYS)
+    print(f"{sid} revised (revision {n}): {view['changes']} change(s) in the contract"
+          + (f", also {', '.join(others)}" if others else "")
+          + f" · ${res['cost']:.2f} · {duration_text(res['seconds'])} · tokens {tokens}")
+    for c in opened:
+        mark = "✓" if c["state"] == "applied" else "✗"
+        print(f"{mark} {c['id']} {comment_place(c)}: {c['text']}\n  → {c['outcome'] or 'the LLM gave no answer for it'}")
+    for note in notes:
+        print(f"- {note}")
+    if not view["files"]:
+        print("The LLM changed nothing: see its reasons above.")
+    elif approved.get("status") == "approved" and approved.get("hash") != s.digest(s.contract_files(sid)):
+        print(f"The previous approval no longer holds: read the diff, then approve {sid} again.")
+    print(f"Read it: stip.py status --json (revision.diff). Undo it: stip.py revise {sid} --undo")
+
+
+def undo_revision(s: Stip, sid: str, d: Path, review: dict) -> None:
+    rev = review["revision"]
+    if not rev:
+        raise StipError(f"{sid} has no revision to undo.")
+    if not (d / "before" / "contract.md").is_file():
+        raise StipError(f"{sid}: the copy from before revision {rev.get('n')} is missing "
+                        f"({(d / 'before').relative_to(s.root)}): nothing to put back.")
+    no_run(s, sid)
+    restore_draft(d, d / "before")
+    shutil.rmtree(d / "before", ignore_errors=True)
+    again = [c for c in review["comments"] if c.get("revision") == rev.get("n")]
+    for c in again:
+        c.update(state="open", outcome="")
+        c.pop("revision", None)
+    review.update(revision=None, revisions=max(0, whole(rev.get("n")) - 1))
+    write_json(review_path(s, sid), review)
+    print(f"Revision {rev.get('n')} of {sid} undone: the contract, spec.json and the tests are as they were before it; "
+          f"{len(again)} comment(s) open again.")
+
+
+def duration_text(seconds: float) -> str:
+    return f"{round(seconds)} s" if seconds < 90 else f"{round(seconds / 60)} min"
+
+
+def contract_diff(before: str, after: str) -> tuple[list[dict], int]:
+    """Every line of the contract before and after, in order, and the number of changed blocks."""
+    a, b = before.splitlines(), after.splitlines()
+    diff, changes = [], 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            diff += [{"op": " ", "text": x} for x in a[i1:i2]]
+            continue
+        changes += 1
+        diff += [{"op": "-", "text": x} for x in a[i1:i2]] + [{"op": "+", "text": x} for x in b[j1:j2]]
+    return diff, changes
+
+
+def revision_view(d: Path, rev: dict) -> dict:
+    """The last revision as `status --json` shows it: what it cost, and the draft now against
+    the copy from before it."""
+    old, new = draft_tree(d / "before"), draft_tree(d)
+    diff, changes = contract_diff(old.get("contract.md", b"").decode(errors="replace"),
+                                  new.get("contract.md", b"").decode(errors="replace"))
+    tokens = rev.get("tokens") if isinstance(rev.get("tokens"), dict) else {}
+    return {"n": whole(rev.get("n")), "at": rev.get("at", ""), "cost_usd": float(rev.get("cost_usd") or 0),
+            "seconds": float(rev.get("seconds") or 0), "tokens": {k: whole(tokens.get(k)) for k in TOKEN_KEYS},
+            "comments": list(rev.get("comments") or []), "agent": rev.get("agent", ""),
+            "files": sorted(name for name in set(old) | set(new) if old.get(name) != new.get(name)),
+            "changes": changes, "diff": diff}
+
+
+def review_view(s: Stip, sid: str, status: str | None) -> dict:
+    """`comments` and `revision` for `status --json`: empty once the spec has started."""
+    d = s.draft(sid)
+    if status not in REVISABLE or not d.is_dir():
+        return {"comments": [], "revision": None}
+    try:
+        review = load_review(s, sid)
+        comments = [{"id": str(c["id"]), "line": whole(c.get("line")), "section": str(c.get("section") or ""),
+                     "quote": str(c.get("quote") or ""), "text": str(c.get("text") or ""),
+                     "state": str(c.get("state") or "open"), "outcome": str(c.get("outcome") or ""),
+                     "at": str(c.get("at") or ""), **({"revision": c["revision"]} if "revision" in c else {})}
+                    for c in review["comments"]]
+        return {"comments": comments, "revision": revision_view(d, review["revision"]) if review["revision"] else None}
+    except (OSError, ValueError, TypeError):  # the status must keep showing what it can
+        return {"comments": [], "revision": None}
 
 
 # ---------- schedule -----------------------------------------------------------
@@ -2835,6 +3286,12 @@ def main() -> None:
     x = sub.add_parser("new", help="Create a spec draft"); x.add_argument("id"); x.add_argument("--title", required=True)
     x = sub.add_parser("draft-test", help="Run a draft's acceptance tests (they must fail before the build)"); x.add_argument("id")
     x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
+    x = sub.add_parser("comment", help="HUMAN: comment a line of a draft's contract, for the next revise")
+    x.add_argument("id"); x.add_argument("text", nargs="?", help="The comment, with --line")
+    x.add_argument("--line", metavar="N", help="The line of the draft's contract.md, numbered from 1")
+    x.add_argument("--delete", metavar="COMMENT", help="Remove an open comment by its id (c1, c2...)")
+    x = sub.add_parser("revise", help="HUMAN: the define agent revises a draft from its open comments")
+    x.add_argument("id"); x.add_argument("--undo", action="store_true", help="Put the draft back as it was before the last revision")
     x = sub.add_parser("answer", help="HUMAN: answer a parked spec"); x.add_argument("id"); x.add_argument("text")
     x = sub.add_parser("reject", help="HUMAN: send a spec back to the contract"); x.add_argument("id"); x.add_argument("reason"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
     x = sub.add_parser("run", help="Build every ready spec, in parallel, until nothing is left")
@@ -2860,7 +3317,13 @@ def main() -> None:
     x.add_argument("--follow", action="store_true", help="Keep printing new lines until interrupted")
     x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
     x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
-    a = p.parse_args()
+    # Before Python 3.15 argparse gives an optional positional its (empty) value as soon
+    # as it meets it, so `comment <id> --line N <text>` leaves the text over: take it here.
+    a, extra = p.parse_known_args()
+    if a.cmd == "comment" and a.text is None and len(extra) == 1 and not extra[0].startswith("-"):
+        a.text, extra = extra[0], []
+    if extra:
+        p.error("unrecognized arguments: " + " ".join(extra))
     try:
         if a.cmd in HUMAN_ONLY and os.environ.get("STIP_AGENT"):
             raise StipError(f"'{a.cmd}' is the human's command; an agent started by Stip cannot run it.")

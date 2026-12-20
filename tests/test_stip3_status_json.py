@@ -39,6 +39,21 @@ class StatusJsonTest(unittest.TestCase):
             self.assertIn(key, alpha)
         self.assertTrue(Path(alpha["contract_path"]).is_file())
 
+    def test_comments_and_revision_show_until_the_spec_starts(self):
+        lab = self.lab
+        lab.spec("alpha")
+        lab.spec("beta", approve=False)
+        lab.stip("comment", "alpha", "--line", "4", "why?")
+        m = self.model()
+        self.assertEqual([c["id"] for c in m["specs"][0]["comments"]], ["c1"])
+        self.assertIsNone(m["specs"][0]["revision"])
+        self.assertEqual((m["drafts"][0]["comments"], m["drafts"][0]["revision"]), ([], None))
+        (lab.root / ".stip/drafts/beta/review.json").write_text("not json")
+        self.assertEqual(self.model()["drafts"][0]["comments"], [])
+        lab.stip("run")
+        alpha = self.model()["specs"][0]
+        self.assertEqual((alpha["status"], alpha["comments"], alpha["revision"]), ("pr", [], None))
+
     def test_needs_you_puts_questions_first_then_reviews_then_drafts(self):
         lab = self.lab
         lab.spec("alpha")
