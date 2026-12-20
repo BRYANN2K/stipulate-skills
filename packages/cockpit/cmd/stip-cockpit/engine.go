@@ -207,6 +207,7 @@ type Spec struct {
 	Cost           float64     `json:"cost"`
 	Tokens         *Tokens     `json:"tokens"`
 	Elapsed        *float64    `json:"elapsed"`
+	Time           *SpecTime   `json:"time"`
 	DiffLines      int         `json:"diff_lines"`
 	PR             string      `json:"pr"`
 	PRLabel        string      `json:"pr_label"`
@@ -443,3 +444,10 @@ func readLines(path string) []string {
 }
 
 func expandTabs(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+
+// SpecTime is the two durations of a started spec: the agents' own seconds,
+// and the seconds from its start until it was ready for the human.
+type SpecTime struct {
+	Agents float64 `json:"agents"`
+	Total  float64 `json:"total"`
+}

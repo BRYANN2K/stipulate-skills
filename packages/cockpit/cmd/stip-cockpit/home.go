@@ -514,7 +514,9 @@ func (m model) detail(w int) string {
 	}
 	add(kv("stage", stageLine(s.Stage), w, sText)...)
 	tries := fmt.Sprintf("try %d/%d", s.Attempts, s.MaxAttempts)
-	if s.Elapsed != nil {
+	if s.Time != nil {
+		tries += " · agents " + minutes(s.Time.Agents) + " · total " + minutes(s.Time.Total)
+	} else if s.Elapsed != nil { // an older engine: one duration
 		tries += " · " + minutes(*s.Elapsed)
 	}
 	if s.Cost > 0 {
