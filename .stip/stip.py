@@ -77,9 +77,12 @@ DEFAULT_CONFIG = {
 CLAUDE_DENY = [
     "Edit(**/tests/acceptance/**)", "Write(**/tests/acceptance/**)",
     "Edit(**/.stip/specs/**)", "Write(**/.stip/specs/**)",
-    "Bash(*stip.py approve*)", "Bash(*stip.py answer*)", "Bash(*stip.py reject*)",
-    "Bash(*stip.py accept*)", "Bash(gh pr merge*)", "Bash(*stip.py protect*)",
+    "Bash(*stip.py answer*)", "Bash(*stip.py accept*)", "Bash(gh pr merge*)", "Bash(*stip.py protect*)",
 ]
+# The human may approve or reject by saying so in the chat, so the project no longer denies these two:
+# `init` removes them where an older version wrote them. Agents started by the engine still get them.
+CHAT_DECISIONS = ["Bash(*stip.py approve*)", "Bash(*stip.py reject*)"]
+AGENT_DENY = CHAT_DECISIONS + [r for r in CLAUDE_DENY if r.startswith("Bash(")]
 
 GITIGNORE = [".stip/state/", ".stip/drafts/", ".stip/worktrees/", ".stip/run.lock", ".stip/__pycache__/"]
 
@@ -493,8 +496,9 @@ class Stip:
             return {}
         return json.loads(p.read_text())
 
-    def save(self, sid: str, st: dict, event: str) -> None:
-        st.setdefault("history", []).append({"at": now(), "event": event})
+    def save(self, sid: str, st: dict, event: str, said: str | None = None) -> None:
+        """Add one history entry and write the state. `said` keeps the human's own words behind a decision."""
+        st.setdefault("history", []).append({"at": now(), "event": event, **({"said": said} if said else {})})
         write_json(self.state_path(sid), st)
         self.emit("spec", id=sid, event=event, status=st.get("status"))
 
@@ -619,8 +623,10 @@ class Stip:
         sdir = steps / f"{len(list(steps.iterdir())) + 1:02d}-{kind}"
         sdir.mkdir()
         (sdir / "prompt.md").write_text(prompt)
-        if Path(cmd[0]).name == "claude" and self.cfg.get("isolate", True) and "--settings" not in cmd:
-            cmd += ["--settings", json.dumps({"claudeMdExcludes": outside_instructions(self.root)})]
+        if Path(cmd[0]).name == "claude":
+            # an agent never decides for the human: denied here, and refused again under STIP_AGENT
+            cmd = with_agent_deny(cmd, cwd, role,
+                                  outside_instructions(self.root) if self.cfg.get("isolate", True) else None)
         via_file = any("{prompt_file}" in c for c in cmd)
         cmd = [c.replace("{prompt_file}", str(sdir / "prompt.md")) for c in cmd]
         (sdir / "command.txt").write_text(shlex.join(cmd) + ("" if via_file else " < prompt.md") + "\n")
@@ -664,6 +670,32 @@ class Stip:
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
         return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost,
                 "seconds": r.seconds, "err": r.err, "step": sdir.name}
+
+
+def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | None) -> list[str]:
+    """The claude command with the deny rules for the human's commands in its
+    `--settings`. Settings the command already carries (JSON or a file, as
+    `--settings X` or `--settings=X`) are kept and the rules are added to
+    them, so an agent with its own settings is no less blocked. `excludes`
+    is only set when the engine writes the settings itself."""
+    at = next((i for i, c in enumerate(cmd) if c == "--settings" or c.startswith("--settings=")), None)
+    if at is None:
+        settings: dict = {"permissions": {"deny": list(AGENT_DENY)}}
+        if excludes is not None:
+            settings["claudeMdExcludes"] = excludes
+        return cmd + ["--settings", json.dumps(settings)]
+    split = cmd[at] == "--settings"
+    value = (cmd[at + 1] if at + 1 < len(cmd) else "") if split else cmd[at].split("=", 1)[1]
+    why = f"agents.{role} in .stip/config.json: cannot add the deny rules for the human's commands to --settings"
+    try:
+        settings = json.loads(value if value.lstrip().startswith("{") else (cwd / value).read_text())
+    except (OSError, ValueError) as e:
+        raise StipError(f"{why} {value!r} ({e}). Give it as JSON or as a readable JSON file.")
+    perms = settings.setdefault("permissions", {}) if isinstance(settings, dict) else None
+    if not isinstance(perms, dict) or not isinstance(perms.setdefault("deny", []), list):
+        raise StipError(f"{why} {value!r}: it must be a JSON object whose permissions.deny is a list.")
+    perms["deny"] += [r for r in AGENT_DENY if r not in perms["deny"]]
+    return cmd[:at] + ["--settings", json.dumps(settings)] + cmd[at + (2 if split else 1):]
 
 
 # ---------- define ------------------------------------------------------------
@@ -775,7 +807,7 @@ def cmd_approve(s: Stip, a) -> None:
                "criteria": contract_criteria(contract), "group": spec.get("group") or a.id,
                "inputs": recorded})
     st.pop("changed_inputs", None)
-    s.save(a.id, st, "approved")
+    s.save(a.id, st, "approved", a.said)
     alone = "" if spec.get("files") else " It lists no files, so it will be built alone."
     print(f"Contract {a.id} approved. The next run builds it.{alone}")
     if recorded:
@@ -795,7 +827,7 @@ def cmd_reject(s: Stip, a) -> None:
     st = s.load(a.id)
     st["status"] = "rejected"
     st["rejection"] = a.reason
-    s.save(a.id, st, "rejected")
+    s.save(a.id, st, "rejected", a.said)
     print(f"{a.id} sent back to the contract: {a.reason}")
 
 
@@ -1992,6 +2024,7 @@ def cmd_init(a) -> None:
         sp.parent.mkdir(exist_ok=True)
         settings = json.loads(sp.read_text()) if sp.exists() else {}
         deny = settings.setdefault("permissions", {}).setdefault("deny", [])
+        deny[:] = [r for r in deny if r not in CHAT_DECISIONS]
         deny += [r for r in CLAUDE_DENY if r not in deny]
         sp.write_text(json.dumps(settings, indent=2) + "\n")
     cfg = json.loads(cfg_path.read_text())
@@ -2035,9 +2068,9 @@ def main() -> None:
     x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
     x = sub.add_parser("new", help="Create a spec draft"); x.add_argument("id"); x.add_argument("--title", required=True)
     x = sub.add_parser("draft-test", help="Run a draft's acceptance tests (they must fail before the build)"); x.add_argument("id")
-    x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id")
+    x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
     x = sub.add_parser("answer", help="HUMAN: answer a parked spec"); x.add_argument("id"); x.add_argument("text")
-    x = sub.add_parser("reject", help="HUMAN: send a spec back to the contract"); x.add_argument("id"); x.add_argument("reason")
+    x = sub.add_parser("reject", help="HUMAN: send a spec back to the contract"); x.add_argument("id"); x.add_argument("reason"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
     x = sub.add_parser("run", help="Build every ready spec, in parallel, until nothing is left")
     x.add_argument("--only", nargs="+", help="Build only these specs"); x.add_argument("--dry-run", action="store_true", help="Show what would start")
     x = sub.add_parser("check", help="Run a spec's acceptance tests now"); x.add_argument("id")
