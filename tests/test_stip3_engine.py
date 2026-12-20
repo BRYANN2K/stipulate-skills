@@ -406,33 +406,37 @@ class EngineTest(unittest.TestCase):
             self.assertIn(rule, deny)
         self.assertEqual((settings["model"], settings["permissions"]["allow"]), ("opus", ["Bash(ls*)"]))
 
-    def test_a_claude_agent_is_denied_the_human_commands_even_without_isolation(self):
-        for isolate in (True, False):
-            with self.subTest(isolate=isolate):
-                lab = self.lab()
-                bin_dir = lab.root.parent / f"bin-{isolate}"
-                bin_dir.mkdir()
-                log = bin_dir / "argv.jsonl"
-                fake = bin_dir / "claude"
-                fake.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
-                                "open(os.environ['FAKE_CLAUDE_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
-                                "sys.stdin.read()\n")
-                fake.chmod(0o755)
-                lab.env.update(PATH=f"{bin_dir}{os.pathsep}{lab.env['PATH']}", FAKE_CLAUDE_LOG=str(log))
-                cfg_path = lab.root / ".stip" / "config.json"
-                cfg = json.loads(cfg_path.read_text())
-                cfg.update(agents={"builder": ["claude", "-p"], "reviewer": ["claude", "-p"]}, isolate=isolate)
-                cfg_path.write_text(json.dumps(cfg, indent=2))
-                lab.git("add", "-A")
-                lab.git("commit", "-q", "-m", "chore: fake claude agents")
-                lab.spec("alpha", max_attempts=1)
-                lab.stip("run", check=False)
-                argv = json.loads(log.read_text().splitlines()[0])
-                settings = json.loads(argv[argv.index("--settings") + 1])
-                self.assertEqual("claudeMdExcludes" in settings, isolate)
-                deny = settings["permissions"]["deny"]
-                for word in ("stip.py approve", "stip.py answer", "stip.py reject", "stip.py accept", "gh pr merge"):
-                    self.assertTrue([r for r in deny if word in r], f"{word}: {deny}")
+    def test_a_claude_agent_is_denied_the_human_commands(self):
+        self.claude_agent_settings(isolate=True)
+
+    def test_a_claude_agent_is_denied_the_human_commands_without_isolation(self):
+        self.claude_agent_settings(isolate=False)
+
+    def claude_agent_settings(self, isolate: bool) -> None:
+        lab = self.lab()
+        bin_dir = lab.root.parent / f"bin-{isolate}"
+        bin_dir.mkdir()
+        log = bin_dir / "argv.jsonl"
+        fake = bin_dir / "claude"
+        fake.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
+                        "open(os.environ['FAKE_CLAUDE_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                        "sys.stdin.read()\n")
+        fake.chmod(0o755)
+        lab.env.update(PATH=f"{bin_dir}{os.pathsep}{lab.env['PATH']}", FAKE_CLAUDE_LOG=str(log))
+        cfg_path = lab.root / ".stip" / "config.json"
+        cfg = json.loads(cfg_path.read_text())
+        cfg.update(agents={"builder": ["claude", "-p"], "reviewer": ["claude", "-p"]}, isolate=isolate)
+        cfg_path.write_text(json.dumps(cfg, indent=2))
+        lab.git("add", "-A")
+        lab.git("commit", "-q", "-m", "chore: fake claude agents")
+        lab.spec("alpha", max_attempts=1)
+        lab.stip("run", check=False)
+        argv = json.loads(log.read_text().splitlines()[0])
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual("claudeMdExcludes" in settings, isolate)
+        deny = settings["permissions"]["deny"]
+        for word in ("stip.py approve", "stip.py answer", "stip.py reject", "stip.py accept", "gh pr merge"):
+            self.assertTrue([r for r in deny if word in r], f"{word}: {deny}")
 
     def test_approval_refuses_template_open_questions_and_tests_that_already_pass(self):
         lab = self.lab()
