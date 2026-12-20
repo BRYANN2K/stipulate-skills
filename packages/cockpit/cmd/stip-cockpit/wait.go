@@ -33,8 +33,32 @@ func (w *waitModel) why() []string {
 		return []string{"The engine sends the spec back to its contract, with your reason."}
 	case "accept":
 		return []string{"The engine merges the PR and removes its worktree."}
+	case "revise":
+		if w.undo() {
+			return []string{"The engine puts the contract and its tests back as they were before the revision."}
+		}
+		return []string{
+			"stip-define reads the contract and your comments, then rewrites the draft",
+			"and its tests. This is an LLM run: it can take a few minutes.",
+			"The contract comes back as a diff: what changed, and what became of each comment.",
+		}
+	case "comment":
+		return []string{"The engine keeps your comment with the draft, until s sends it to the LLM."}
 	}
 	return nil
+}
+
+// undo: the decision is `revise <id> --undo`.
+func (w *waitModel) undo() bool {
+	return w.verb() == "revise" && len(w.run.argv) > 4 && w.run.argv[4] == "--undo"
+}
+
+// home names the screen that comes back when the decision ends.
+func (w *waitModel) home() string {
+	if w.run.back == scrSpec {
+		return "the contract"
+	}
+	return "Home"
 }
 
 func (w *waitModel) verb() string {
@@ -57,13 +81,23 @@ func (w *waitModel) title() string {
 	if v, ok := verbs[w.verb()]; ok {
 		return v + " " + w.id()
 	}
+	if w.verb() == "revise" || w.verb() == "comment" {
+		return w.run.busy // "the LLM revises <id> from your N comments"
+	}
 	return w.run.line
 }
 
 // failure is the heading of a failed decision.
 func (w *waitModel) failure() string {
-	if w.verb() == "approve" {
+	switch {
+	case w.verb() == "approve":
 		return "Approval of " + w.id() + " refused"
+	case w.undo():
+		return "The revision of " + w.id() + " was not undone"
+	case w.verb() == "revise":
+		return "The revision of " + w.id() + " failed"
+	case w.verb() == "comment":
+		return "The comment on " + w.id() + " was not saved"
 	}
 	return w.run.line + " failed"
 }
@@ -75,7 +109,11 @@ func (m model) updateWait(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.wait != nil && !m.wait.done && k.String() != "esc" {
 				return m, nil // while it runs, only esc leaves (and it keeps running)
 			}
-			m.scr, m.wait = scrHome, nil
+			back := scrHome
+			if m.wait != nil {
+				back = m.wait.run.back
+			}
+			m.scr, m.wait = back, nil
 		}
 	}
 	return m, nil
@@ -102,7 +140,8 @@ func (m model) viewWait() string {
 		for _, l := range w.why() {
 			body = append(body, "  "+sSoft.Render(l))
 		}
-		body = append(body, "", "  "+sDim.Render(fmt.Sprintf("Running for %d s. Home comes back by itself when it ends.", secs)))
+		body = append(body, "", "  "+sDim.Render(fmt.Sprintf("Running for %d s. %s comes back by itself when it ends.", secs,
+			strings.ToUpper(w.home()[:1])+w.home()[1:])))
 	} else {
 		body = append(body, "", "  "+sRed.Render("✗ ")+sBold.Render(w.failure()), "")
 		for _, r := range w.reasons {
@@ -115,16 +154,19 @@ func (m model) viewWait() string {
 			}
 		}
 		body = append(body, "", "  "+sDim.Render("Nothing changed. Fix the draft, then approve it again."))
-		if w.verb() != "approve" {
+		switch {
+		case w.verb() == "revise" && !w.undo():
+			body[len(body)-1] = "  " + sDim.Render("Your comments are kept and the draft is unchanged. s sends them again.")
+		case w.verb() != "approve":
 			body[len(body)-1] = "  " + sDim.Render("The engine stopped at the step above. Fix the cause, then try again.")
 		}
 	}
 	bodyH := max(6, m.h-3)
 	b.WriteString(col(m.w, bodyH, strings.Join(body, "\n"), "only") + "\n")
 	if w.done {
-		b.WriteString(keyBar(m.w, "back", "enter", "back to Home") + "\n")
+		b.WriteString(keyBar(m.w, "back", "enter", "back to "+w.home()) + "\n")
 	} else {
-		b.WriteString(keyBar(m.w, "back", "esc", "back to Home (it keeps running)") + "\n")
+		b.WriteString(keyBar(m.w, "back", "esc", "back to "+w.home()+" (it keeps running)") + "\n")
 	}
 	b.WriteString(m.statusLine())
 	return b.String()

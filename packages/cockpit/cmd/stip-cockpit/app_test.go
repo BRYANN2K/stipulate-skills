@@ -138,7 +138,7 @@ func TestApprovalWaitsUntilTheContractAndTestsAreReadToTheEnd(t *testing.T) {
 		t.Fatalf("enter on a draft should open its contract, got screen %d spec %q", m.scr, m.spec.id)
 	}
 	m, ran := press(t, m, "a")
-	if ran != nil || !strings.Contains(m.View(), "read both to the end") {
+	if ran != nil || strings.Contains(m.View(), "read to the end") || !strings.Contains(m.View(), " %") {
 		t.Fatalf("approved before reading: ran %v", ran)
 	}
 	_, ran = press(t, m, "G", "a") // the contract read; the short tests fit on screen

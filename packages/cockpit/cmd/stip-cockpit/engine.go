@@ -61,6 +61,42 @@ type Criterion struct {
 	Text  string `json:"text"`
 	OK    bool   `json:"ok"`
 	Known bool   `json:"known"`
+	// The test plan, in plain words; empty with an engine older than it.
+	Steps  []string `json:"steps"`
+	Expect []string `json:"expect"`
+	Tests  []string `json:"tests"`
+}
+
+// Comment is one comment of the tech lead on a line of contract.md. State is
+// open until a revision reads it, then applied or not_applied, with what the
+// LLM did (or why it did nothing) in Outcome.
+type Comment struct {
+	ID      string  `json:"id"`
+	Line    float64 `json:"line"`
+	Section string  `json:"section"`
+	Quote   string  `json:"quote"`
+	Text    string  `json:"text"`
+	State   string  `json:"state"`
+	Outcome string  `json:"outcome"`
+}
+
+func (c Comment) open() bool { return c.State == "" || c.State == "open" }
+
+// Revision is the LLM's last rewrite of a contract from its comments: what
+// it cost, and the whole base contract as a diff.
+type Revision struct {
+	N       float64    `json:"n"`
+	Cost    float64    `json:"cost_usd"`
+	Seconds float64    `json:"seconds"`
+	Tokens  *Tokens    `json:"tokens"`
+	Changes float64    `json:"changes"`
+	Diff    []DiffLine `json:"diff"`
+}
+
+// DiffLine is one line of a revision's diff: Op is "-", "+" or " ".
+type DiffLine struct {
+	Op   string `json:"op"`
+	Text string `json:"text"`
 }
 
 type Decision struct {
@@ -159,6 +195,8 @@ type Spec struct {
 	Try            TryKit      `json:"try"`
 	History        []Event     `json:"history"`
 	CI             CI          `json:"ci"`
+	Comments       []Comment   `json:"comments"` // none with an engine older than comments
+	Revision       *Revision   `json:"revision"` // nil unless the LLM revised the contract
 }
 
 // CI is the CI of the spec's PR, as the engine follows it. State is pass,
@@ -192,6 +230,8 @@ type Draft struct {
 	ContractPath string      `json:"contract_path"`
 	TestsPath    string      `json:"tests_path"`
 	Rejected     string      `json:"rejected"`
+	Comments     []Comment   `json:"comments"`
+	Revision     *Revision   `json:"revision"`
 }
 
 // Need is one thing that waits for the tech lead, with the engine commands that settle it.
