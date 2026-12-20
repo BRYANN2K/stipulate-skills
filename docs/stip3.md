@@ -247,7 +247,7 @@ A spec's `try` in `spec.json` holds:
 burner preview <folder> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --runs-dir .stip/state/<id>/previews --json
 ```
 
-`<folder>` is the spec's worktree, or the main checkout once the worktree is gone. `burner preview` starts the app in a disposable sandbox and publishes it on 127.0.0.1 only. Stip prints the scenarios, then the URL and the command that stops the sandbox (not the command line: it does not run on your machine). The preview keeps running, and keeps its memory, until you run that stop command.
+`<folder>` is the spec's worktree, or the main checkout once the worktree is gone. `burner preview` starts the app in a disposable sandbox and publishes it on 127.0.0.1 only. Stip prints the scenarios, then the URL and the command that stops the sandbox (not the command line: it does not run on your machine). The preview keeps running, and keeps its memory, until you run that stop command. The stop command is printed before the try is recorded, so it is shown even when the state cannot be written (exit 1, no try recorded). If burner exits 0 with an answer Stip cannot read, Stip exits 1, records no try, warns that a sandbox may still be running and prints what it could read: the sandbox name and the stop command, or else the `previews` folder to look in.
 
 - **`--local`** runs the command on your machine, as for a try without a port, and never calls burner.
 - **`--sandbox`** requires the sandbox: when burner is missing or the try has no `port`, `try` exits 1, says why, and runs nothing.

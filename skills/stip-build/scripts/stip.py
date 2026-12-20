@@ -1421,7 +1421,8 @@ def try_in_sandbox(s: Stip, sid: str, st: dict, wt: Path, t: dict, burner: str) 
     cmd = [burner, "preview", str(wt), "--app-cmd", t["command"], "--app-port", str(t["port"])]
     if t.get("health"):
         cmd += ["--app-health", str(t["health"])]
-    cmd += ["--runs-dir", str(s.state_dir / sid / "previews"), "--json"]
+    runs = s.state_dir / sid / "previews"
+    cmd += ["--runs-dir", str(runs), "--json"]
     print("\n--- starting the sandbox (burner preview) ---", flush=True)
     r = subprocess.run(cmd, cwd=str(s.root), stdout=subprocess.PIPE, text=True)  # burner's stderr goes to ours
     if r.returncode != 0:
@@ -1429,19 +1430,35 @@ def try_in_sandbox(s: Stip, sid: str, st: dict, wt: Path, t: dict, burner: str) 
             print(r.stdout.strip(), file=sys.stderr)
         print(f"stip: burner preview failed (exit {r.returncode}): no try recorded.", file=sys.stderr)
         return r.returncode
+    out = None
     try:
         out = json.loads(r.stdout)
         url, sandbox, stop = out["url"], out["sandbox"], out["stop"]
         if not (isinstance(url, str) and url and isinstance(sandbox, str) and isinstance(stop, list)):
             raise ValueError("url, sandbox or stop has the wrong type")
     except (ValueError, KeyError, TypeError) as e:
+        # burner exited 0: a preview may be up, so say everything known about how to stop it
         print(f"stip: burner preview answered something unreadable ({e}): no try recorded.\n{tail(r.stdout)}",
               file=sys.stderr)
+        known = out if isinstance(out, dict) else {}
+        print("A sandbox may still be running.", file=sys.stderr)
+        if isinstance(known.get("sandbox"), str) and known["sandbox"]:
+            print(f"Sandbox: {known['sandbox']}", file=sys.stderr)
+        if isinstance(known.get("stop"), list) and known["stop"]:
+            print(f"Stop it: {shlex.join(str(x) for x in known['stop'])}", file=sys.stderr)
+        else:
+            print(f"burner gave no stop command: look for the preview in {runs}", file=sys.stderr)
         return 1
-    st["last_try"] = {"where": "sandbox", "url": url, "sandbox": sandbox, "at": now()}
-    s.save(sid, st, TRIED)
+    # the stop command goes out before the state is written: a failed save must not hide it
     print(f"URL: {url}\nSandbox: {sandbox}")
-    print(f"Stop it when you are done: {shlex.join(str(x) for x in stop)}")
+    print(f"Stop it when you are done: {shlex.join(str(x) for x in stop)}", flush=True)
+    st["last_try"] = {"where": "sandbox", "url": url, "sandbox": sandbox, "at": now()}
+    try:
+        s.save(sid, st, TRIED)
+    except OSError as e:
+        print(f"stip: the try was not recorded ({e}). The sandbox is running: stop it with the command above.",
+              file=sys.stderr)
+        return 1
     return 0
 
 

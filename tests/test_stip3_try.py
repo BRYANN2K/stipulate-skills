@@ -56,6 +56,33 @@ class TryEdgesTest(unittest.TestCase):
         self.assertEqual(self.tries(), [])
         self.assertNotIn("last_try", self.lab.state("alpha"))
 
+    def test_an_unreadable_answer_still_shows_how_to_stop_what_it_can(self):
+        half = json.dumps({"sandbox": "burner-x1", "stop": ["burner", "stop", "burner-x1"]})  # no url
+        p = self.lab.stip("try", "alpha", "--run", check=False, env={**self.env, "FAKE_BURNER_OUT": half})
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("burner stop burner-x1", p.stderr)
+        p = self.lab.stip("try", "alpha", "--run", check=False, env={**self.env, "FAKE_BURNER_OUT": "not json"})
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("may still be running", p.stderr)
+        self.assertIn(str(Path(".stip/state/alpha/previews")), p.stderr)
+        self.assertEqual(self.tries(), [])
+
+    def test_an_unwritable_state_dir_still_prints_the_stop_command(self):
+        good = json.dumps({"schema_version": "1", "sandbox": "burner-x1", "url": "http://127.0.0.1:4321",
+                           "stop": ["burner", "stop", "burner-x1"], "run_dir": "x"})
+        state_dir = self.lab.root / ".stip/state"
+        state_dir.chmod(0o555)
+        try:
+            p = self.lab.stip("try", "alpha", "--run", check=False, env={**self.env, "FAKE_BURNER_OUT": good})
+        finally:
+            state_dir.chmod(0o755)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("http://127.0.0.1:4321", p.stdout)
+        self.assertIn("burner stop burner-x1", p.stdout)
+        self.assertIn("not recorded", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertEqual(self.tries(), [])
+
     def test_local_and_sandbox_cannot_be_combined(self):
         p = self.lab.stip("try", "alpha", "--run", "--local", "--sandbox", check=False, env=self.env)
         self.assertNotEqual(p.returncode, 0)
