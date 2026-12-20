@@ -23,9 +23,11 @@ Do not build, fix or review the specs yourself during a run. The engine owns the
 
 When the run ends, read `python3 .stip/stip.py status`. Present each spec in one line, by status:
 
-- **PR**: link, attempts, cost, diff size, whether it is proven, and its CI (`CI pass`, `CI pending`, or `CI fail` with the red checks). For a NOT PROVEN or oversized PR, or a red CI, say so first. A red CI with the budget spent is the user's: they fix it on the PR's branch or send the spec back, and the next run reads the CI again. Do not rerun or fix the CI yourself.
+- **PR**: link, title, attempts, cost, diff size, whether it is proven, and its CI (`CI pass`, `CI pending`, or `CI fail` with the red checks). For a NOT PROVEN or oversized PR, or a red CI, say so first. A red CI with the budget spent is the user's: they fix it on the PR's branch or send the spec back, and the next run reads the CI again. Do not rerun or fix the CI yourself.
 - **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
 - **Waiting or error**: the reason the engine gives. A spec that waits for the CI of its dependency starts on a later run, once that CI is green.
+
+The PR's description is public: why, what changes, how to test and the risk. The engine's own notes on the spec (evidence, decisions made without the user and their why, the fresh review, cost) are in `.stip/state/<id>/notes.md`, which `status --json` gives as `notes_path`: read them there, and tell the user the decisions and the review findings that matter.
 
 Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and ticks each scenario themselves with `! python3 .stip/stip.py try <id> --ok <n>` or `try <id> --failed <n> --note "<what they saw>"`: never tick one for them. They merge with `! python3 .stip/stip.py accept <id>`, which needs every scenario ok or `--reason "<why>"`, or send it back; a rejection carries the failed scenarios and their notes. Merging a PR can unblock waiting specs, so offer another run afterwards.
 

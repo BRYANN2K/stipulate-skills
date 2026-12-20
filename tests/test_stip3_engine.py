@@ -125,9 +125,68 @@ class EngineTest(unittest.TestCase):
         steps = sorted(p.name for p in (lab.root / ".stip/state/alpha/steps").iterdir())
         self.assertEqual(steps, ["01-build-1", "02-build-2", "03-review"])
         body = (lab.root / st["pr"]).read_text()
-        self.assertIn("| answer() returns 42 | the contract asks for it |", body)
         self.assertNotIn("NOT PROVEN", body)
-        self.assertIn("2 attempt(s)", body)
+        self.assertNotIn("the contract asks for it", body)  # the engine's notes are not the PR's description
+        notes = (lab.root / ".stip/state/alpha/notes.md").read_text()
+        self.assertIn("| answer() returns 42 | the contract asks for it |", notes)
+        self.assertIn("2 attempt(s)", notes)
+        self.assertEqual(st["pr_title"], "feat(alpha): answer alpha")
+
+    def test_notes_that_cannot_be_written_are_kept_as_an_error_in_the_state(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        (lab.root / ".stip/state/alpha/notes.md").mkdir(parents=True)  # a directory: the notes cannot be written
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["status"], "pr", "the notes are a record, never a gate")
+        self.assertIn("notes.md", st["notes_error"])
+        self.assertTrue(any(h["event"].startswith("notes not written") for h in st["history"]), st["history"])
+
+    def test_the_pr_title_defaults_and_marks_a_breaking_change(self):
+        e = stip
+        self.assertEqual(e.pr_title({"title": "add  the\nanswer"}, "alpha"), "feat(alpha): add the answer")
+        self.assertEqual(e.pr_title({"type": "fix", "scope": "api", "breaking": "x", "title": "t"}, "alpha"), "fix(api)!: t")
+        self.assertEqual(e.pr_title({"scope": "", "breaking": " "}, "alpha", "from the state"), "feat(alpha): from the state")
+        self.assertEqual(e.pr_title_problems({"title": "t"}, "alpha"), [])  # the fields are optional
+        self.assertEqual(len(e.pr_title_problems({"type": "feature", "scope": "a b", "title": "t" * 80}, "alpha")), 3)
+        self.assertEqual(len(e.pr_title_problems({"scope": "api\n", "title": "t"}, "alpha")), 1)
+        self.assertEqual(e.pr_number("https://github.com/o/r/pull/12"), "12")
+        self.assertEqual(e.pr_number(".stip/state/alpha/PR.md"), "")
+
+    def test_evidence_from_before_the_docs_were_listed_shows_the_missing_ones(self):
+        ev = stip.monitor().evidence_view({"head": "abc", "acceptance": {"cmd": "t", "code": 1, "tail": "x"},
+                                     "check": {"cmd": "c", "code": 0, "tail": "y"}, "docs_missing": ["docs/a.md"]})
+        self.assertEqual(ev, {"head": "abc", "acceptance": {"cmd": "t", "code": 1},
+                              "check": {"cmd": "c", "code": 0}, "docs": [{"path": "docs/a.md", "ok": False}]})
+
+    def test_a_contract_section_is_read_up_to_the_next_heading_and_not_from_a_fence(self):
+        e = stip
+        text = "# t\n\n```\n## Why\nan example\n```\n\n## Why\nthe reason\n\n### detail\nmore\n\n## Scope\n- one\n"
+        self.assertEqual(e.contract_section(text, "Why"), "the reason\n\n### detail\nmore")
+        self.assertEqual(e.contract_section(text, "scope"), "- one")
+        self.assertEqual(e.contract_section(text, "Risks and rollback"), "")
+
+    def test_a_contract_without_sections_gives_a_body_without_them_and_a_local_stack_names_the_branch(self):
+        lab = self.lab()
+        lab.spec("alpha", files=["src/alpha.py"])
+        lab.spec("beta", files=["src/beta.py"], depends_on=["alpha"])
+        lab.stip("run")
+        body = (lab.root / lab.state("beta")["pr"]).read_text()
+        self.assertIn("## How to test", body)
+        self.assertNotIn("## What changes", body)
+        self.assertNotIn("## Breaking change", body)
+        self.assertIn("Stacked on `bot/alpha`", body)
+
+    def test_a_pr_opened_before_titles_were_kept_merges_under_its_spec_title(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        del st["pr_title"]
+        (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
+        lab.stip("accept", "alpha")
+        self.assertEqual(lab.git("log", "-1", "--format=%s", "dev"), "feat(alpha): answer alpha")
 
     def test_changed_acceptance_tests_are_restored_and_cost_an_attempt(self):
         lab = self.lab()
@@ -207,7 +266,7 @@ class EngineTest(unittest.TestCase):
         self.assertIn("review changes: 1 medium", events)
         self.assertIn("review fix undone: it broke the checks", events)
         self.assertIn("return 42", (Path(st["worktree"]) / "src/alpha.py").read_text())
-        self.assertIn("magic number", (lab.root / st["pr"]).read_text())
+        self.assertIn("magic number", (lab.root / ".stip/state/alpha/notes.md").read_text())
 
     def test_a_good_review_fix_is_kept(self):
         lab = self.lab()
@@ -265,8 +324,8 @@ class EngineTest(unittest.TestCase):
         lab.stip("accept", "alpha")
         lab.stip("accept", "beta")
         log = lab.git("log", "--format=%s", "dev")
-        self.assertIn("merge(alpha)", log)
-        self.assertIn("merge(beta)", log)
+        self.assertIn("feat(alpha): answer alpha", log)
+        self.assertIn("feat(beta): answer beta", log)
         self.assertEqual(lab.state("beta")["base"], "dev")
 
     def test_a_chain_of_stacked_specs_sharing_files_builds_in_one_run(self):
@@ -966,6 +1025,10 @@ class CiTest(unittest.TestCase):
         self.assertNotIn("# ci ok", self.on_origin("alpha", "src/alpha.py"))
         self.assertNotIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text())
         self.assertEqual(st["review"]["verdict"], "ok", "the PR's own review was replaced by the fix's review")
+        notes = (lab.root / ".stip/state/alpha/notes.md").read_text()
+        self.assertIn("2 attempt(s)", notes, "the notes still count the attempts as the PR was opened")
+        self.assertIn("## CI fix", notes)
+        self.assertIn("Attempt 2: undone", notes)
 
     def test_a_fix_that_only_touches_other_files_changes_nothing_and_is_undone(self):
         lab = self.lab([RED])

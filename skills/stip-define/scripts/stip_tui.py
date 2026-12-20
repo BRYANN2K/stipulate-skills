@@ -92,6 +92,19 @@ def run_state(s) -> dict:
     return {"state": "interrupted", "label": f"run interrupted · last sign of life {ago(age)}"}
 
 
+def evidence_view(last: dict) -> dict | None:
+    """The spec's last evidence, as the engine measured it: the commit, the acceptance
+    command and the repository check with their exit codes, and each listed doc."""
+    if not last:
+        return None
+    part = lambda r: {"cmd": r.get("cmd", ""), "code": r.get("code")} if isinstance(r, dict) else None
+    docs = last.get("docs")
+    if not isinstance(docs, list):  # evidence from before the docs were listed: only the missing ones are known
+        docs = [{"path": d, "ok": False} for d in last.get("docs_missing") or []]
+    return {"head": last.get("head", ""), "acceptance": part(last.get("acceptance")) or {"cmd": "", "code": None},
+            "check": part(last.get("check")), "docs": docs}
+
+
 def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
     sid, status = st["id"], st["status"]
     contract = s.contract_text(sid, st)
@@ -124,6 +137,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         finished = next((parse_time(h["at"]) for h in st.get("history", []) if h.get("event") == "draft pr"), None)
     elapsed = (finished or now) - started if started and status in {"building", "pr", "parked", "error"} else None
     pr = st.get("pr", "")
+    notes = engine.notes_path(s, sid)
     pr_label = f"#{pr.rstrip('/').rsplit('/', 1)[-1]}" if pr.startswith("http") else ("PR.md" if pr and status == "pr" else "")
     if status == "pr":
         detail = f"{pr_label} {'proven' if st.get('proven') else 'NOT PROVEN: ' + st.get('unproven_reason', '')}"
@@ -166,6 +180,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "inputs": sorted(st.get("inputs") or {}), "changed_inputs": st.get("changed_inputs") or [],
         "contract_path": str(contract_dir(s, sid, st) / "contract.md"), "tests_path": str(tests_dir(s, sid, st)),
         "acceptance_tail": ((last.get("acceptance") or {}).get("tail") or "") if last else "",
+        "notes_path": str(notes) if notes.is_file() else None, "evidence": evidence_view(last),
         "try": spec_try(s, engine, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
         **engine.review_view(s, sid, status),
     }

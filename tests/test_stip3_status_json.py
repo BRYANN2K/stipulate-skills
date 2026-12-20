@@ -38,6 +38,9 @@ class StatusJsonTest(unittest.TestCase):
         for key in ("status", "criteria", "contract_path", "tests_path", "inputs", "try", "review", "history"):
             self.assertIn(key, alpha)
         self.assertTrue(Path(alpha["contract_path"]).is_file())
+        # nothing was built yet: no notes, no evidence
+        self.assertIsNone(alpha["notes_path"])
+        self.assertIsNone(alpha["evidence"])
 
     def test_comments_and_revision_show_until_the_spec_starts(self):
         lab = self.lab

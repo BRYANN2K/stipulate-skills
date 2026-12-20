@@ -208,6 +208,53 @@ For the base and each `promotion` branch, `protect` prints one `gh api --method 
 
 **The `promotion` key** in `.stip/config.json` lists the branches above the base, in promotion order. Its default is `["staging", "main"]`, so with the base `dev` the workflow and the rules cover `dev`, `staging` and `main`. Set it to `[]` when the base is your only long-lived branch. A branch listed twice, or equal to the base, counts once.
 
+## The PR
+
+The engine opens each spec's PR in the format a reviewer who does not use Stip expects, and keeps its own notes out of it.
+
+**The title** is `<type>(<scope>): <title>`, after Conventional Commits. It is built from three fields of `spec.json`, which `new` writes:
+
+| Field | Value | When absent or empty |
+|---|---|---|
+| `type` | One of `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`. | `feat` |
+| `scope` | The part of the project the spec changes: lowercase letters, digits and dashes. | The spec id |
+| `breaking` | What breaks for callers and how to migrate, in a sentence or two. | No breaking change |
+
+```json
+{"id": "answer-api", "title": "return 42 from answer", "type": "fix", "scope": "api", "breaking": ""}
+```
+
+This spec's PR is titled `fix(api): return 42 from answer`. With a `breaking` text the title is `fix(api)!: return 42 from answer` and the body gains a `## Breaking change` section holding that text. Write `title` short and imperative. `approve` exits 1 and approves nothing when `type` is not in the list, when `scope` holds anything but lowercase letters, digits and dashes, or when the whole PR title is over 72 characters; it names the problem. A spec approved before these fields existed is not checked again: it builds as `feat(<id>): <title>`, even when that is over 72 characters.
+
+**The body**, also written to `.stip/state/<id>/PR.md`, comes from the contract and the spec:
+
+| Section | Taken from |
+|---|---|
+| `## Why` | The contract's `## Why`. |
+| `## What changes` | The contract's `## Scope`. |
+| `## Breaking change` | `breaking` in `spec.json`; left out when it is empty. |
+| `## How to test` | The try kit's command and its numbered scenarios, then the acceptance command. |
+| `## Risk` | `risk` in `spec.json`, then the contract's `## Risks and rollback`. |
+| Footer | `Spec: .stip/specs/<id>/contract.md`, and `Stacked on #<n>` when the PR is based on the branch of another spec's PR (the branch's name when that PR is local). |
+
+A section the contract does not have is left out. A spec that is not proven keeps its title, and its body starts with `> **NOT PROVEN**:` and the reason; a diff over `max_diff_lines` is flagged the same way, as `> **Large diff**:`. The body is written once, when the PR opens.
+
+**The engine's notes** are private: they go to `.stip/state/<id>/notes.md`, which git ignores. They hold what the PR body used to: the evidence (commit, acceptance command, repository check, docs, the end of the acceptance output), the decisions the builders made without you with their why, the fresh review and its findings, the try kit, the cost, and the contract. They are written when the PR opens and again after each CI fix, pushed or undone, with what the fix's own review found. The notes are a record, never a gate: when they cannot be written, the spec goes on, and the reason is kept in the spec's state as `notes_error` and in its history. `status --json` gives, on each spec:
+
+- `notes_path`: the path of `notes.md`, or `null` before the spec has one;
+- `evidence`: the engine's last measurement, or `null` before the first one:
+
+  ```json
+  {"head": "<commit>", "acceptance": {"cmd": "...", "code": 0},
+   "check": {"cmd": "...", "code": 0}, "docs": [{"path": "docs/answer.md", "ok": true}]}
+  ```
+
+  `check` is `null` when the project has no repository check. `docs` lists the spec's docs and whether each one changed; for evidence recorded before this list existed, it holds only the docs that were missing.
+
+**The merge subject** is conventional too, so the history of the base reads like the PRs. On GitHub with the `merge` or `squash` method, `accept` calls `gh pr merge` with `--subject "<PR title> (#<n>)"` and `--body` the contract's Why. With `rebase` it passes neither: the branch's own commits land as they are. For a local PR, the merge commit's subject is the PR title and its body is the contract's Why.
+
+PRs written by hand get the same sections from `.github/pull_request_template.md`. The promotion PR of `promote` keeps its own title and body (see [Promotion](#promotion)).
+
 ## CI on the PR
 
 The engine proves a spec on your machine, then opens a draft PR. On GitHub the PR's CI runs next, and it can be red where the build was green: a linter the repository checks never ran, a commit message rule, another operating system. The engine owns that CI the way it owns the acceptance tests. Nothing here needs a command from you: it is part of `run`.
@@ -291,7 +338,7 @@ python3 .stip/stip.py promote staging --json      # the result, for a tool
   specs/<id>/      # the approved contract, committed on the spec's branch
   drafts/<id>/     # contracts being written (ignored by git)
   state/<id>.json  # status, attempts, cost, tokens, evidence, decisions (ignored)
-  state/<id>/      # PR.md, live.json (the agent's current action), one record per step (ignored)
+  state/<id>/      # PR.md (the PR's description), notes.md (the engine's notes), live.json (the agent's current action), one record per step (ignored)
   state/run.beat   # the running engine's heartbeat (ignored)
   state/events.ndjson  # the event stream, one line per state change (ignored)
   worktrees/<id>/  # one worktree per spec under construction (ignored)
@@ -306,14 +353,14 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - what builders may decide alone;
    - the files and docs the spec owns;
    - its dependencies and a try kit.
-2. **Approve** (you). `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. Approval is refused while questions are open, while the template is still there, or when the tests already pass. You can also approve in the chat: name the spec ("I approve events-log", "je valide events-log") and the agent runs `approve <id> --said "<your words>"`. The engine keeps your words under `said` in the `approved` entry of the spec's history, shown by `status --json`. The agent only does this on your explicit word naming the spec. To change a draft first, comment its lines and have the LLM revise it: see [Revising a draft](#revising-a-draft).
+2. **Approve** (you). `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. Approval is refused while questions are open, while the template is still there, when the tests already pass, or when the PR title would not be conventional (see [The PR](#the-pr)). You can also approve in the chat: name the spec ("I approve events-log", "je valide events-log") and the agent runs `approve <id> --said "<your words>"`. The engine keeps your words under `said` in the `approved` entry of the spec's history, shown by `status --json`. The agent only does this on your explicit word naming the spec. To change a draft first, comment its lines and have the LLM revise it: see [Revising a draft](#revising-a-draft).
 3. **Build** (`stip-build`, or `python3 .stip/stip.py run`, run directly or from a schedule). For each ready spec, the engine:
    - creates a branch `bot/<id>` and a worktree with the approved contract committed;
    - starts one fresh builder process per attempt;
    - after each attempt, restores the contract and the project inputs if they changed, commits leftovers, and runs the acceptance tests, the repository checks and the docs check itself;
    - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
-   - opens a draft PR, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub;
+   - opens a draft PR with a conventional title and a public description, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub, and keeps its own notes in `.stip/state/<id>/notes.md` (see [The PR](#the-pr));
    - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
 4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok, or `--reason "<why>"`), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
 
