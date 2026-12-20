@@ -74,7 +74,7 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
 
 ## For tools and bots
 
-- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)). A field only changes meaning or goes away with a new `schema_version`.
 - `python3 .stip/stip.py log <id> [--step N]` prints a spec's latest step (or step N), readable: the agent's messages and tool calls.
 - `.stip/state/events.ndjson` is the engine's event stream: one JSON line per state change, appended by the engine, so a tool follows a run without polling `status --json` and comparing. `python3 .stip/stip.py events` prints it, oldest first.
 
@@ -165,6 +165,49 @@ For the base and each `promotion` branch, `protect` prints one `gh api --method 
 
 **The `promotion` key** in `.stip/config.json` lists the branches above the base, in promotion order. Its default is `["staging", "main"]`, so with the base `dev` the workflow and the rules cover `dev`, `staging` and `main`. Set it to `[]` when the base is your only long-lived branch. A branch listed twice, or equal to the base, counts once.
 
+## CI on the PR
+
+The engine proves a spec on your machine, then opens a draft PR. On GitHub the PR's CI runs next, and it can be red where the build was green: a linter the repository checks never ran, a commit message rule, another operating system. The engine owns that CI the way it owns the acceptance tests. Nothing here needs a command from you: it is part of `run`.
+
+**It follows the CI.** After opening the draft PR, the spec's worker stays on it. It reads the PR's checks with `gh pr checks <pr> --json name,state,bucket,link,workflow` every `ci_poll_s` seconds (60 by default), until no counted check is pending or `ci_wait_s` seconds have passed (1800 by default). The other specs keep building meanwhile; the spec keeps its place among the `max_parallel` while it waits. When `ci_wait_s` runs out first, the CI stays `pending` and the next run reads it again.
+
+**Only the required checks count.** The checks that count are the ones the base branch's rules require, read with `gh pr checks <pr> --required`. When gh reports no required check, every check counts. A check that does not count is recorded and shown with `required: false`, and never triggers a rerun or a fix. When the same check name appears twice (a job run for a push and for a pull request), the worst result wins.
+
+**A red check is rerun once, for free.** When a counted check fails, the engine first reruns its GitHub Actions run with `gh run rerun <run-id> --failed`, taking the run id from the check's link (`/actions/runs/<run-id>/`), then waits again. This happens once per pushed commit, so a flaky job never costs a builder. A check without such a link (an external service) cannot be rerun.
+
+**Then a builder fixes it, within the spec's budget.** When a counted check is still red after the rerun, and the spec is proven and has attempts and cost left, the engine starts a builder in the spec's worktree. Its prompt names the failed checks and holds the end of their failed logs (`gh run view <run-id> --log-failed`). There is no separate budget: the attempt counts in the spec's `max_attempts` and `max_cost_usd`. After the builder, the engine:
+
+- restores the contract, the acceptance tests and the project inputs, and undoes every change outside the spec's `files` and `docs`, so `.github/`, linter settings and other specs' files stay as they were (the fix is then rewritten as one commit, and the undone change never reaches the PR). A spec that lists no files claims the whole repository, so only the locked files are restored;
+- runs the acceptance tests, the repository checks and the docs check itself, as for any attempt;
+- has a fresh reviewer read the diff of the fix alone, not the whole PR.
+
+A fix that is green with no high or medium finding is pushed to the PR's branch, and the engine follows the CI again. A fix that is red, draws a high or medium finding, changes a locked file, or changes nothing in the spec's files is undone: it counts as a used attempt, and the next attempt is told why.
+
+**It stops with an explanation.** When the builder judges that no change to the spec's files can fix the failure (a commit message, a missing secret, a broken runner), it parks with its question, as in a build: the spec becomes `parked`, the PR stays as it was pushed, and the question shows in `needs_you`. `answer <id> "<answer>"` sends the next run back to the CI fix, on the same PR.
+
+**Out of budget, it is yours.** When the CI is still red and the budget is spent, the spec stays `pr` with `ci.state` `fail`, and `needs_you` gets an item of kind `ci` that names the failed checks. Fix it on the PR's branch or reject the spec. The next run reads that CI again, so a CI you turned green by hand is seen. An unproven PR is followed and rerun, and never fixed.
+
+**Dependents wait for a green CI.** On a repository with CI, a dependency is ready when its PR is proven and its `ci.state` is `pass`, or when it is merged. `run --dry-run` says so: `waits for the CI of <id> (pending)`, or `blocked by the CI of <id> (fail, budget spent)` when no run will move it.
+
+**A later run picks it up.** A run starts by reading the CI of every open PR whose `ci.state` is `pending` or `fail`, and acts on it as above, while it builds new specs. With `--only`, it does so for the named specs.
+
+**What is recorded.** The spec's state keeps `ci`, and `status --json` shows it on every spec:
+
+| Field | Meaning |
+|---|---|
+| `state` | `pending`, `pass`, `fail`, or `none` when there is no CI to follow. |
+| `checks` | Each check with its `name`, its `bucket` as gh gives it (`pass`, `fail`, `pending`, `skipping`, `cancel`), `required` and `link`. |
+| `counted` | `required` when the base branch requires checks, `all` when every check counts. |
+| `failed` | The names of the counted checks that are red. |
+| `reruns`, `fixes` | The runs rerun and the fixes pushed so far. |
+| `at` | When the checks were last read. |
+| `budget_left` | Whether the spec still has attempts and cost for a fix. |
+| `error` | What gh said when the checks could not be read, or why a fix was not pushed. |
+
+`ci.state` is `none` when the repository is not on GitHub, and when the PR shows no check at all two minutes after it was opened (a repository without CI, or a stacked PR whose base no workflow listens to): such a spec never waits and blocks no dependent. When gh cannot list the checks at all (a gh too old for `gh pr checks --json`, or logged out), the engine gives up after those two minutes, keeps `ci.state` `pending` with the reason in `ci.error`, and the next run tries again.
+
+For the CI, the engine uses `gh pr checks`, `gh run rerun` and `gh run view`, and no other `gh` command. It never merges a PR and never marks it ready for review. Other CI providers are not followed.
+
 ## Promotion
 
 A spec ends merged on the base. From there the code climbs a chain of branches, one pull request per step: base → `staging` → `main` (the base, then the `promotion` branches of `.stip/config.json`, in order). `stip.py promote` writes that pull request for you, so a promotion is one informed decision instead of an inventory.
@@ -225,7 +268,8 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - after each attempt, restores the contract and the project inputs if they changed, commits leftovers, and runs the acceptance tests, the repository checks and the docs check itself;
    - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
-   - opens a draft PR, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub.
+   - opens a draft PR, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub;
+   - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
 4. **Morning review** (you). Use `status`, `try <id> [--run]`, then `accept <id>` to merge, `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
 
 ## Trying a PR
@@ -273,7 +317,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 - **Evidence is the engine's, not the agent's.** "Green" means the acceptance tests and the repository checks passed and every listed doc changed, all measured by the engine on the PR's commit.
 - **The contract cannot drift.** Any change to the contract, the acceptance tests or the project inputs is reverted and costs an attempt. A draft edited after approval, or a cited text changed on the base branch, needs a new approval.
 - **Only the human approves, answers, rejects, merges (a spec or a promotion) and sets the branch rules.** Builders and reviewers are blocked twice. Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. The engine also passes every agent it starts with the `claude` command deny rules for `approve`, `answer`, `reject`, `accept`, `protect` and `gh pr merge`, in its `--settings`, merged into the command's own `--settings` when it has some. The deny rules are a Claude Code feature: an agent command that is not named `claude` (another CLI, or a wrapper script around `claude`) gets none, and only `STIP_AGENT` blocks it. To keep both guards with a wrapper, name it `claude` and let it forward `--settings`, or put the rules in a settings file the wrapped agent reads. The agent of your own conversation is different: it may run `approve` and `reject` when you say so in the chat, with your words recorded by `--said`, so `init` writes project deny rules in `.claude/settings.json` only for `answer`, `accept`, `protect` and `gh pr merge` (and for edits to approved specs and acceptance tests). Run again, `init` removes the `approve` and `reject` rules an older version wrote and keeps every other rule. To keep your own agent from approving, add `"Bash(*stip.py approve*)"` and `"Bash(*stip.py reject*)"` back to `permissions.deny` and do not run `init` again, or put them in `.claude/settings.local.json`, which `init` never touches.
-- **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files runs alone.
+- **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR whose CI, if it has one, is green. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files runs alone.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, session).
 
@@ -290,6 +334,8 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `max_diff_lines` | 400 | Above this, the PR says the diff is large. |
 | `merge_method` | allowed by the repository | How `accept` merges a PR on GitHub: `merge`, `squash` or `rebase`. Without it, the engine asks GitHub and takes the first one the repository allows, in that order. |
 | `step_timeout_s`, `test_timeout_s` | 1800, 600 | Time limits for one agent step and for one test run. |
+| `ci_poll_s` | 60 | Seconds between two readings of a PR's checks. See [CI on the PR](#ci-on-the-pr). |
+| `ci_wait_s` | 1800 | The longest a run waits for one PR's CI before it leaves it `pending` for the next run. |
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
 
@@ -317,6 +363,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - promotion (`tests/test_stip3_promote.py`, `tests/acceptance/promote/`): the carried specs and their try records, the chain, origin refs after a fetch, a PR created or updated through a fake `gh`, the `promotion` event, the refusals, `promote --json`. Not observed yet: a promotion PR opened on GitHub;
   - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
+  - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
