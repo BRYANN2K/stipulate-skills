@@ -147,26 +147,26 @@ func TestApprovalWaitsUntilTheContractAndTestsAreReadToTheEnd(t *testing.T) {
 	}
 }
 
-func TestAMergeWithoutATryAsksWhyAndKeepsTheReason(t *testing.T) {
+// beta comes from an engine older than the checklist: scenarios, no checks.
+func TestAMergeWithAScenarioNotOkAsksWhyAndKeepsTheReason(t *testing.T) {
 	m := fixture(t, 5)
 	m, _ = press(t, m, "right", "down", "enter") // beta, a proven PR
 	if m.scr != scrPR {
 		t.Fatalf("enter on a review should open the PR, got %d", m.scr)
 	}
 	m, ran := press(t, m, "m")
-	if m.ask == nil || m.ask.kind != "untried" || ran != nil {
-		t.Fatalf("m without a try should ask why, ran %v", ran)
+	if m.ask == nil || m.ask.kind != "reason" || ran != nil {
+		t.Fatalf("m with an untried scenario should ask why, ran %v", ran)
 	}
 	_, ran = press(t, m, "o", "k", "enter")
-	if strings.Join(ran, "|") != "accept|beta|--untried|ok" {
+	if strings.Join(ran, "|") != "accept|beta|--reason|ok" {
 		t.Fatalf("ran %v", ran)
 	}
 }
 
-func TestATriedPRMergesAtOnce(t *testing.T) {
+func TestAPRWithEveryScenarioOkMergesAtOnce(t *testing.T) {
 	m := fixture(t, 5)
-	beta := m.m.spec("beta")
-	beta.History = append(beta.History, Event{Event: "tried by the human"})
+	m.m.spec("beta").Try.Checks = []TryCheck{{N: 1, Scenario: "it runs", State: "ok"}}
 	_, ran := press(t, m, "right", "down", "enter", "m")
 	if strings.Join(ran, " ") != "accept beta" {
 		t.Fatalf("ran %v", ran)
@@ -334,6 +334,27 @@ func TestEscLeavesTheWaitScreenAndTheDecisionRunsOn(t *testing.T) {
 		w := nm.(model)
 		if n := len(strings.Split(w.View(), "\n")); n != w.h {
 			t.Errorf("%dx%d wait screen: %d lines", w.w, w.h, n)
+		}
+	}
+}
+
+// A reason or an answer is free text: one that starts with a dash must reach
+// the engine as text, not as an option, so it goes after the end-of-options
+// marker.
+func TestARejectReasonOrAnAnswerStartingWithADashIsSentAsText(t *testing.T) {
+	for _, c := range []struct{ kind, id, text, want string }{
+		{"reject", "beta", "-1 is wrong", "reject beta -- -1 is wrong"},
+		{"reject", "beta", "--said", "reject beta -- --said"},
+		{"reject", "beta", "not ready - yet", "reject beta not ready - yet"},
+		{"answer", "alpha", "-1", "answer alpha -- -1"},
+		{"answer", "alpha", "42", "answer alpha 42"},
+	} {
+		m := fixture(t, 5)
+		m.ask = newAsk(c.kind, c.id, "?")
+		m.ask.input.SetValue(c.text)
+		_, ran := press(t, m, "enter")
+		if got := strings.Join(ran, " "); got != c.want {
+			t.Errorf("%s %q ran %q, want %q", c.kind, c.text, got, c.want)
 		}
 	}
 }

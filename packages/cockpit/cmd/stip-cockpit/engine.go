@@ -138,6 +138,19 @@ type TryCheck struct {
 	Note     string `json:"note"`
 }
 
+// list is the checklist: the engine's checks, or, with an engine older than
+// them, its scenarios, all untried.
+func (t TryKit) list() []TryCheck {
+	if len(t.Checks) > 0 || len(t.Scenarios) == 0 {
+		return t.Checks
+	}
+	out := make([]TryCheck, len(t.Scenarios))
+	for i, sc := range t.Scenarios {
+		out[i] = TryCheck{N: i + 1, Scenario: sc, State: "untried"}
+	}
+	return out
+}
+
 // tally counts the checks marked ok and failed; the rest are untried.
 func (t TryKit) tally() (ok, failed int) {
 	for _, c := range t.Checks {
@@ -258,19 +271,6 @@ func (m *Model) draft(id string) *Draft {
 		}
 	}
 	return nil
-}
-
-// tried reports whether the human ran the spec's try kit since its PR opened.
-func (s *Spec) tried() bool {
-	for i := len(s.History) - 1; i >= 0; i-- {
-		switch s.History[i].Event {
-		case "tried by the human":
-			return true
-		case "draft pr":
-			return false
-		}
-	}
-	return false
 }
 
 // Engine runs the project's stip.py. Every action of the cockpit is one of its commands.

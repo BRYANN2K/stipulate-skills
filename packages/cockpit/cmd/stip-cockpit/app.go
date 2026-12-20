@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -312,6 +313,10 @@ func busyText(args []string) string {
 		return "sending " + args[1] + " back"
 	case "accept":
 		return "merging " + args[1]
+	case "try":
+		if len(args) > 3 && (args[2] == "--ok" || args[2] == "--failed") {
+			return "marking scenario " + args[3] + " of " + args[1] + " " + args[2][2:]
+		}
 	}
 	return args[0] + " " + args[1]
 }
@@ -390,16 +395,36 @@ func (m model) openPR(s *Spec) tea.Cmd {
 	return m.say("No PR yet for "+s.ID+".", false)
 }
 
-// merge accepts a PR: after a try, or with a reason kept in the spec's history.
+// merge accepts a PR: at once when every try scenario is ok or the spec has
+// none, with a reason otherwise. The engine keeps the reason and enforces the rule.
 func (m model) merge(s *Spec) (model, tea.Cmd) {
 	if s.Status != "pr" {
 		return m, m.say(s.ID+" has no PR to merge (status "+s.Status+").", false)
 	}
-	if !s.tried() {
-		m.ask = newAsk("untried", s.ID, "You have not tried "+s.ID+" (t). Why merge it untried? It stays in its history.")
+	n := len(s.Try.list())
+	if ok, _ := s.Try.tally(); ok < n {
+		m.ask = newAsk("reason", s.ID, fmt.Sprintf("%d of %d try scenarios are ok. Why merge %s anyway? It stays in its history.", ok, n, s.ID))
 		return m, nil
 	}
 	return m, m.engineCmd("accept", s.ID)
+}
+
+// option is a flag and its free text. A text that starts with a dash is
+// joined to the flag, or the engine would read it as another option.
+func option(flag, text string) []string {
+	if strings.HasPrefix(text, "-") {
+		return []string{flag + "=" + text}
+	}
+	return []string{flag, text}
+}
+
+// freeText is a positional free text. One that starts with a dash goes after
+// the end-of-options marker, or the engine would read it as an option.
+func freeText(text string) []string {
+	if strings.HasPrefix(text, "-") {
+		return []string{"--", text}
+	}
+	return []string{text}
 }
 
 func (m model) reject(id string) (model, tea.Cmd) {
@@ -426,7 +451,7 @@ type noteMsg struct {
 
 type askModel struct {
 	kind, id, prompt string
-	line             int // the line of contract.md a comment is about
+	line             int // the line of contract.md a comment is about, or the try scenario a note is about
 	input            textinput.Model
 }
 
@@ -455,21 +480,18 @@ func (m model) updateAsk(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ask = nil
 		switch a.kind {
 		case "answer":
-			return m, m.engineCmd("answer", a.id, text)
+			return m, m.engineCmd(append([]string{"answer", a.id}, freeText(text)...)...)
 		case "reject":
-			return m, m.engineCmd("reject", a.id, text)
-		case "untried":
-			return m, m.engineCmd("accept", a.id, "--untried", text)
+			return m, m.engineCmd(append([]string{"reject", a.id}, freeText(text)...)...)
+		case "reason":
+			return m, m.engineCmd(append([]string{"accept", a.id}, option("--reason", text)...)...)
+		case "failed":
+			return m, m.engineRun(bgRunMsg{back: scrPR, quiet: true},
+				append([]string{"try", a.id, "--failed", itoa(a.line)}, option("--note", text)...)...)
 		case "comment":
-			// A comment is free text: one that starts with a dash goes after the
-			// end-of-options marker, or the engine would read it as an option.
-			args := []string{"comment", a.id, "--line", itoa(a.line)}
-			if strings.HasPrefix(text, "-") {
-				args = append(args, "--")
-			}
 			return m, m.engineRun(bgRunMsg{back: scrSpec, quiet: true,
 				busy: "saving your comment on line " + itoa(a.line) + " of " + a.id},
-				append(args, text)...)
+				append([]string{"comment", a.id, "--line", itoa(a.line)}, freeText(text)...)...)
 		}
 		return m, nil
 	}
