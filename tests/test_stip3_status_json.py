@@ -102,7 +102,7 @@ class StatusJsonTest(unittest.TestCase):
         self.assertIn("tried by the human", events)
         lab.stip("accept", "alpha", "--untried", "a one-line change")
         events = [h["event"] for h in lab.state("alpha")["history"]]
-        self.assertEqual(events[-2:], ["merged without a try: a one-line change", "merged by the human"])
+        self.assertEqual(events[-2:], ["merged with 1 try checks not ok: a one-line change", "merged by the human"])
 
     def test_every_spec_shows_its_ci_and_a_red_one_reaches_needs_you(self):
         lab = self.lab

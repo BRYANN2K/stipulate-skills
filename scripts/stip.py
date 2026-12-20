@@ -1027,10 +1027,15 @@ def cmd_answer(s: Stip, a) -> None:
 
 def cmd_reject(s: Stip, a) -> None:
     st = s.load(a.id)
+    failed = [c for c in spec_checks(s, a.id, st) if c["state"] == "failed"]
     st["status"] = "rejected"
     st["rejection"] = a.reason
+    if failed:  # what the tech lead saw goes back with the reason
+        st["rejection"] += "\nFailed try scenarios:\n" + "\n".join(
+            f"- {c['n']}. {c['scenario']}: {c['note']}" for c in failed)
+    st.pop("try_checks", None)  # the next build is other code: its scenarios are untried again
     s.save(a.id, st, "rejected", a.said)
-    print(f"{a.id} sent back to the contract: {a.reason}")
+    print(f"{a.id} sent back to the contract: {st['rejection']}")
 
 
 # ---------- schedule -----------------------------------------------------------
@@ -2083,11 +2088,100 @@ def cmd_check(s: Stip, a) -> None:
     sys.exit(0 if r.code == 0 else 2)
 
 
+CHECK_SIGNS = {"ok": "✓", "failed": "✗", "untried": "·"}
+
+
+def try_kit(s: Stip, sid: str, st: dict) -> tuple[Path, dict]:
+    """Where a spec is tried and its try kit: the worktree's copy of the spec once it has one."""
+    wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
+    spec = s.spec_json(sid, wt if (wt / ".stip" / "specs" / sid).exists() else None)
+    if not isinstance(spec, dict):
+        raise StipError(f"Cannot read the spec.json of {sid}: it is not a JSON object.")
+    t = spec.get("try")
+    return wt, t if isinstance(t, dict) else {}
+
+
+def try_checks(scenarios: list, st: dict) -> list[dict]:
+    """The try checklist: one item per scenario, in order. A mark counts only while the
+    scenario still has the text it was made on, so a changed scenario is untried again."""
+    marks = st.get("try_checks") if isinstance(st.get("try_checks"), dict) else {}
+    out = []
+    for n, scenario in enumerate(scenarios if isinstance(scenarios, list) else [], 1):
+        m = marks.get(str(n))
+        if not (isinstance(m, dict) and m.get("scenario") == scenario and m.get("state") in ("ok", "failed")):
+            m = {}
+        out.append({"n": n, "scenario": scenario, "state": m.get("state", "untried"),
+                    "note": str(m.get("note") or ""), "at": m.get("at")})
+    return out
+
+
+def kit_checks(s: Stip, sid: str, st: dict) -> list[dict]:
+    """The checklist of a spec, read strictly: a try kit that cannot be read, or that is
+    not shaped as one, is an error and never an empty checklist."""
+    wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
+    spec = s.spec_json(sid, wt if (wt / ".stip" / "specs" / sid).exists() else None)
+    if not isinstance(spec, dict):
+        raise StipError(f"The spec.json of {sid} is not a JSON object.")
+    t = spec.get("try")
+    if t is not None and not isinstance(t, dict):
+        raise StipError(f"The try kit of {sid} is not a JSON object.")
+    scenarios = (t or {}).get("scenarios")
+    if scenarios is not None and not isinstance(scenarios, list):
+        raise StipError(f"The try scenarios of {sid} are not a list.")
+    return try_checks(scenarios, st)
+
+
+def spec_checks(s: Stip, sid: str, st: dict) -> list[dict]:
+    """The checklist of a spec, or nothing when its try kit cannot be read: for the
+    commands that must go on without it (reject). accept reads it with kit_checks."""
+    try:
+        return kit_checks(s, sid, st)
+    except StipError:
+        return []
+
+
+def check_line(c: dict) -> str:
+    tail = f" — {c['note']}" if c["state"] == "failed" and c["note"] else ""
+    return f"{CHECK_SIGNS[c['state']]} {c['n']}. {c['scenario']}{tail}"
+
+
+def mark_scenario(s: Stip, a, st: dict, scenarios: list) -> None:
+    """`try <id> --ok <n>` or `--failed <n> --note <text>`: the tech lead's mark on one scenario."""
+    note = (a.note or "").strip()
+    if os.environ.get("STIP_AGENT"):
+        raise StipError("Ticking a try scenario is the human's decision; an agent started by Stip cannot do it.")
+    if a.run or a.local or a.sandbox:
+        raise StipError("Mark a scenario or run the try, one at a time.")
+    if a.ok is not None and a.failed is not None:
+        raise StipError("Give --ok or --failed, not both: one scenario per command.")
+    if a.ok is None and a.failed is None:
+        raise StipError("--note goes with --failed <n>.")
+    if a.ok is not None and a.note is not None:
+        raise StipError("--note goes with --failed <n>; an ok scenario has no note.")
+    if a.failed is not None and not note:
+        raise StipError(f'A failed scenario needs what you saw: try {a.id} --failed {a.failed} --note "<text>".')
+    if st.get("status") != "pr":
+        raise StipError(f"{a.id} has no PR to try (status {st.get('status')}).")
+    raw = a.ok if a.ok is not None else a.failed
+    n = int(raw) if raw.isascii() and raw.isdigit() else 0
+    if not 1 <= n <= len(scenarios):
+        has = f"its scenarios are numbered 1 to {len(scenarios)}" if scenarios else "its try kit has no scenario"
+        raise StipError(f"{a.id} has no try scenario {raw}: {has}.")
+    state = "ok" if a.ok is not None else "failed"
+    marks = st.get("try_checks") if isinstance(st.get("try_checks"), dict) else {}
+    marks[str(n)] = {"scenario": scenarios[n - 1], "state": state, "note": note, "at": now()}
+    st["try_checks"] = marks
+    s.save(a.id, st, f"try check {n} {state}" + (f": {note}" if note else ""))
+
+
 def cmd_try(s: Stip, a) -> None:
     st = s.load(a.id)
-    wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
-    spec = s.spec_json(a.id, wt if (wt / ".stip" / "specs" / a.id).exists() else None)
-    t = spec.get("try", {})
+    wt, t = try_kit(s, a.id, st)
+    if a.ok is not None or a.failed is not None or a.note is not None:
+        mark_scenario(s, a, st, list(t.get("scenarios") or []))
+        for c in try_checks(t.get("scenarios"), st):
+            print(check_line(c))
+        return
     agent = bool(os.environ.get("STIP_AGENT"))
     port, burner = t.get("port"), shutil.which("burner")
     if a.sandbox:  # the sandbox or nothing: say why it cannot happen and run nothing
@@ -2101,8 +2195,8 @@ def cmd_try(s: Stip, a) -> None:
     print(f"# Try {a.id}: {st.get('title', a.id)}\nFolder: {wt}")
     if t.get("command") and not sandboxed:  # a sandboxed try shows the URL instead
         print(f"Command: {t['command']}")
-    for i, sc in enumerate(t.get("scenarios", []), 1):
-        print(f"{i}. {sc}")
+    for c in try_checks(t.get("scenarios"), st):
+        print(check_line(c))
     if not run:
         return
     if sandboxed:
@@ -2199,6 +2293,23 @@ def cmd_accept(s: Stip, a) -> None:
     st = s.load(a.id)
     if st["status"] != "pr":
         raise StipError(f"{a.id} has no PR to accept (status {st['status']}).")
+    reason = (a.reason or "").strip()
+    try:
+        checks, unreadable = kit_checks(s, a.id, st), ""
+    except StipError as e:  # no checklist to go by: that is not "nothing to tick"
+        checks, unreadable = [], str(e)
+    if unreadable and not reason:
+        raise StipError(
+            f"{a.id} is not merged: its try kit cannot be read, so its try scenarios cannot be checked.\n  {unreadable}"
+            + f'\nRepair its spec.json, or merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
+    not_ok = [c for c in checks if c["state"] != "ok"]
+    if not_ok and not reason:
+        lines = [check_line(c) + (" (untried)" if c["state"] == "untried" else " (failed)") for c in not_ok]
+        raise StipError(
+            f"{a.id} is not merged: {len(not_ok)} of its {len(checks)} try scenarios are not ok.\n  "
+            + "\n  ".join(lines)
+            + f"\nTick each one with: try {a.id} --ok <n>"
+            + f'\nOr merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
     target = st["base"]
     stacked = target.startswith("bot/")
     if stacked:  # a stacked spec lands on the base once the spec below is merged
@@ -2234,8 +2345,12 @@ def cmd_accept(s: Stip, a) -> None:
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
     git(s.root, "branch", "-D", st["branch"], check=False)
     st["status"] = "merged"
-    if a.untried:
-        s.save(a.id, st, f"merged without a try: {a.untried}")
+    if unreadable:
+        s.save(a.id, st, f"{NO_KIT}{reason}")
+    elif checks and reason:  # with every scenario ok too: the checklist was used, so "without a try" would be false
+        s.save(a.id, st, f"{NOT_OK_PREFIX}{len(not_ok)} try checks not ok: {reason}")
+    elif reason:  # no scenario to tick
+        s.save(a.id, st, f"{UNTRIED}{reason}")
     s.save(a.id, st, "merged by the human")
     print(f"{a.id} merged into {target}.")
 
@@ -2491,6 +2606,9 @@ def cmd_protect(s: Stip, a) -> None:
 PROMOTE_SCHEMA = 1  # bump when a field of `promote --json` changes meaning or goes away
 TRIED = "tried by the human"
 UNTRIED = "merged without a try: "
+NOT_OK_PREFIX = "merged with "  # then `<k> try checks not ok: <reason>`
+NOT_OK = re.compile(r"merged with \d+ try checks not ok: ")
+NO_KIT = "merged with an unreadable try kit: "
 NO_TRY = "no try record"
 
 
@@ -2502,7 +2620,7 @@ def try_record(s: Stip, sid: str) -> str:
         return NO_TRY
     for entry in reversed(history):
         event = str(entry.get("event", "")) if isinstance(entry, dict) else ""
-        if event == TRIED or event.startswith(UNTRIED):
+        if event == TRIED or event.startswith((UNTRIED, NO_KIT)) or NOT_OK.match(event):
             return event
     return NO_TRY
 
@@ -2723,11 +2841,15 @@ def main() -> None:
     x.add_argument("--only", nargs="+", help="Build only these specs"); x.add_argument("--dry-run", action="store_true", help="Show what would start")
     x = sub.add_parser("check", help="Run a spec's acceptance tests now"); x.add_argument("id")
     x = sub.add_parser("try", help="HUMAN: show (or --run) the try kit"); x.add_argument("id"); x.add_argument("--run", action="store_true")
+    x.add_argument("--ok", metavar="N", help="HUMAN: mark scenario N ok (numbered from 1, as `try <id>` prints them)")
+    x.add_argument("--failed", metavar="N", help="HUMAN: mark scenario N failed; needs --note")
+    x.add_argument("--note", metavar="TEXT", help="What you saw, with --failed")
     g = x.add_mutually_exclusive_group()
     g.add_argument("--local", action="store_true", help="run the command on this machine, never in a sandbox")
     g.add_argument("--sandbox", action="store_true", help="require the burner sandbox, or exit 1")
     x = sub.add_parser("accept", help="HUMAN: merge the PR"); x.add_argument("id")
-    x.add_argument("--untried", metavar="REASON", help="Merge without trying it, and keep the reason in the history")
+    x.add_argument("--reason", "--untried", dest="reason", metavar="REASON",
+                   help="Merge although a try scenario is not ok, or without a try, and keep the reason in the history")
     x = sub.add_parser("status", help="State of every spec")
     x.add_argument("--json", action="store_true", help="The full model, as versioned JSON (schema_version)")
     x = sub.add_parser("log", help="The latest step of a spec, readable: agent messages and tool calls")

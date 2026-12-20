@@ -1,0 +1,43 @@
+{
+  "id": "try-checklist",
+  "title": "The tech lead ticks the try scenarios, and accept needs them all ok or a reason",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "test-plan"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "skills/stip-build/scripts/stip.py",
+    "skills/stip-build/scripts/stip_tui.py",
+    "skills/stip-define/scripts/stip.py",
+    "skills/stip-define/scripts/stip_tui.py",
+    "tests/test_stip3_engine.py",
+    "tests/test_stip3_status_json.py",
+    "tests/test_stip3_try.py",
+    "tests/fixtures/stip3_fake_agent.py",
+    "skills/stip-build/SKILL.md",
+    "skills/stip-define/SKILL.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 5,
+  "max_cost_usd": 8.0,
+  "questions": [],
+  "try": {
+    "command": "python3 .stip/stip.py try try-checklist",
+    "scenarios": [
+      "try try-checklist --ok 1, then try try-checklist: scenario 1 shows ✓, the others ·.",
+      "try try-checklist --failed 2 --note \"<what you saw>\": status --json shows it failed with the note.",
+      "accept a PR with a scenario untried: it is refused and names the scenario and --reason.",
+      "Failure case: try try-checklist --failed 3 without a note is refused, exit 1, nothing recorded."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#pr-checklist"
+  ]
+}
