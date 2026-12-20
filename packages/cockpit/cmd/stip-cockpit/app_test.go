@@ -147,26 +147,26 @@ func TestApprovalWaitsUntilTheContractAndTestsAreReadToTheEnd(t *testing.T) {
 	}
 }
 
-func TestAMergeWithoutATryAsksWhyAndKeepsTheReason(t *testing.T) {
+// beta comes from an engine older than the checklist: scenarios, no checks.
+func TestAMergeWithAScenarioNotOkAsksWhyAndKeepsTheReason(t *testing.T) {
 	m := fixture(t, 5)
 	m, _ = press(t, m, "right", "down", "enter") // beta, a proven PR
 	if m.scr != scrPR {
 		t.Fatalf("enter on a review should open the PR, got %d", m.scr)
 	}
 	m, ran := press(t, m, "m")
-	if m.ask == nil || m.ask.kind != "untried" || ran != nil {
-		t.Fatalf("m without a try should ask why, ran %v", ran)
+	if m.ask == nil || m.ask.kind != "reason" || ran != nil {
+		t.Fatalf("m with an untried scenario should ask why, ran %v", ran)
 	}
 	_, ran = press(t, m, "o", "k", "enter")
-	if strings.Join(ran, "|") != "accept|beta|--untried|ok" {
+	if strings.Join(ran, "|") != "accept|beta|--reason|ok" {
 		t.Fatalf("ran %v", ran)
 	}
 }
 
-func TestATriedPRMergesAtOnce(t *testing.T) {
+func TestAPRWithEveryScenarioOkMergesAtOnce(t *testing.T) {
 	m := fixture(t, 5)
-	beta := m.m.spec("beta")
-	beta.History = append(beta.History, Event{Event: "tried by the human"})
+	m.m.spec("beta").Try.Checks = []TryCheck{{N: 1, Scenario: "it runs", State: "ok"}}
 	_, ran := press(t, m, "right", "down", "enter", "m")
 	if strings.Join(ran, " ") != "accept beta" {
 		t.Fatalf("ran %v", ran)

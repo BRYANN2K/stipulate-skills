@@ -104,8 +104,11 @@ func cells(s string, from, to int) string {
 // withHelp draws the screen's help over a fitted view, when it is open.
 func (m model) withHelp(view string) string {
 	lines := helpLines(m.scr)
-	if m.scr == scrSpec && m.m != nil {
+	switch {
+	case m.scr == scrSpec && m.m != nil:
 		lines = contractHelp(m.m.contract(m.spec.id).rev != nil)
+	case m.scr == scrPR:
+		lines = prHelp()
 	}
 	if !m.help || lines == nil {
 		return view

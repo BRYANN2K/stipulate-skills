@@ -55,8 +55,11 @@ func (w *waitModel) undo() bool {
 
 // home names the screen that comes back when the decision ends.
 func (w *waitModel) home() string {
-	if w.run.back == scrSpec {
+	switch w.run.back {
+	case scrSpec:
 		return "the contract"
+	case scrPR:
+		return "the PR"
 	}
 	return "Home"
 }
