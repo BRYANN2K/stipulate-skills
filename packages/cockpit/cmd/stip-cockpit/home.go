@@ -243,6 +243,9 @@ func (m model) runLabel() string {
 		return ""
 	}
 	cost := sDim.Render(fmt.Sprintf("  ·  $%.2f", m.m.Cost))
+	if t := m.m.Tokens; t != nil {
+		cost += sDim.Render("  ·  tokens ") + tokenLine(*t, " ")
+	}
 	switch m.m.Run.State {
 	case "running":
 		return sAmber.Render(m.spin()) + " " + sText.Render(m.m.Run.Label) + cost
@@ -496,13 +499,17 @@ func (m model) detail(w int) string {
 	}
 	add(kv("stage", stageLine(s.Stage), w, sText)...)
 	tries := fmt.Sprintf("try %d/%d", s.Attempts, s.MaxAttempts)
-	if s.Cost > 0 {
-		tries += fmt.Sprintf("  ·  $%.2f", s.Cost)
-	}
 	if s.Elapsed != nil {
-		tries += "  ·  " + clock(time.Duration(*s.Elapsed)*time.Second)
+		tries += " · " + minutes(*s.Elapsed)
 	}
-	add(kv("budget", tries, w, sText)...)
+	if s.Cost > 0 {
+		add(kv("COST", fmt.Sprintf("$%.2f · ", s.Cost)+tries, w, sText)...)
+	} else {
+		add(kv("budget", tries, w, sText)...)
+	}
+	if s.Tokens != nil {
+		add(tokenRow(*s.Tokens, w)...)
+	}
 	if s.Live.Activity != "" {
 		add(kv("agent", m.spin()+" "+s.Live.Activity, w, sAmber)...)
 	} else if s.Detail != "" {
@@ -521,24 +528,95 @@ func (m model) detail(w int) string {
 	if s.Warning != "" {
 		add(kv("inputs", s.Warning, w, sAmber)...)
 	}
-	if s.Try.Command != "" {
-		state := "not tried yet"
-		if s.tried() {
-			state = "tried"
-		}
-		add(kv("try", "$ "+s.Try.Command+"  ·  "+state, w, sText)...)
-	}
 	if s.PR != "" {
 		add(kv("PR", s.PR, w, sBlue)...)
 	}
 	if v, style := ciRow(s.CI); v != "" {
 		add(kv("CI", v, w, style)...)
 	}
-	add("", sDim.Render(fmt.Sprintf("criteria  %d/%d  ", s.Passing, s.Total))+dots(s.Passing, s.Total, 20))
-	for _, c := range s.Criteria {
-		add(kvMark(critMark(c), c.ID+" "+c.Text, w)...)
+	add(tryRow(s.Try, w)...)
+	if len(s.Criteria) > 0 {
+		add("", sDim.Render(fmt.Sprintf("ACCEPTANCE CRITERIA  %d/%d  ", s.Passing, s.Total))+dots(s.Passing, s.Total, 20))
+		for _, c := range s.Criteria {
+			add(kvMark(critSign(c), c.ID+" "+c.name(), w)...)
+		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// tryRow is where the manual try of the PR stands, from the engine's
+// checklist: nothing tried, a failure, or every check ok. A spec without
+// checks (no scenario, or an older engine) has no try row.
+func tryRow(t TryKit, w int) []string {
+	n := len(t.Checks)
+	if n == 0 {
+		return nil
+	}
+	ok, failed := t.tally()
+	const open = " · p opens the checklist"
+	sign, text := sFaint.Render("·"), fmt.Sprintf("not tried 0/%d checks", n)+open
+	switch {
+	case failed > 0:
+		sign, text = sRed.Render("✗"), fmt.Sprintf("%d failed · %d/%d ok", failed, ok, n)+open
+	case ok == n:
+		sign, text = sGreen.Render("✓"), fmt.Sprintf("tried %d/%d ok", ok, n)
+	case ok > 0:
+		text = fmt.Sprintf("tried %d/%d checks", ok, n) + open
+	}
+	var out []string
+	for i, l := range wrap(text, max(10, w-12)) {
+		key, lead := "", "  "
+		if i == 0 {
+			key, lead = "try", sign+" "
+		}
+		out = append(out, sDim.Render(padRight(key, 10))+lead+sText.Render(l))
+	}
+	return out
+}
+
+// tokenRow is the detail's TOKENS row: one line, or one figure per line
+// when the column is too narrow for the three.
+func tokenRow(t Tokens, w int) []string {
+	key := sDim.Render(padRight("TOKENS", 10))
+	if line := tokenLine(t, "  ·  "); lipgloss.Width(line) <= w-10 {
+		return []string{key + line}
+	}
+	blank := strings.Repeat(" ", 10)
+	return []string{key + tokenPart(t.In, "in"), blank + tokenPart(t.Out, "out"), blank + tokenPart(t.Cache, "cache")}
+}
+
+// tokenLine is "<in> in <out> out <cache> cache": numbers in soft, words in dim.
+func tokenLine(t Tokens, sep string) string {
+	return tokenPart(t.In, "in") + sDim.Render(sep) + tokenPart(t.Out, "out") + sDim.Render(sep) + tokenPart(t.Cache, "cache")
+}
+
+func tokenPart(n float64, word string) string {
+	return sSoft.Render(tokens(n)) + sDim.Render(" "+word)
+}
+
+// tokens writes a token count as DESIGN.md#typography says: the plain number
+// under 1,000, rounded thousands under a million (186k), then millions with
+// two decimals and no trailing zero (2.41M, 1.1M).
+func tokens(n float64) string {
+	if n < 0 {
+		n = 0
+	}
+	if n < 999.5 {
+		return strconv.Itoa(int(n + 0.5))
+	}
+	if k := int(n/1000 + 0.5); k < 1000 {
+		return strconv.Itoa(k) + "k"
+	}
+	return strconv.FormatFloat(float64(int(n/10000+0.5))/100, 'f', -1, 64) + "M"
+}
+
+// minutes is a duration in a detail: "28 min", "2 h 05 min".
+func minutes(seconds float64) string {
+	min := int(seconds/60 + 0.5)
+	if min >= 60 {
+		return fmt.Sprintf("%d h %02d min", min/60, min%60)
+	}
+	return fmt.Sprintf("%d min", min)
 }
 
 // ciRow is the value of the detail's CI row and its colour; "" when the PR
@@ -624,6 +702,26 @@ func critMark(c Criterion) string {
 		return sRed.Render("✗")
 	}
 	return sFaint.Render("·")
+}
+
+// critSign is a criterion's sign on the home: ✓ proven in green, ✗ failed
+// in red, · not run yet.
+func critSign(c Criterion) string {
+	switch {
+	case c.OK:
+		return sGreen.Render("✓")
+	case c.Known:
+		return sRed.Render("✗")
+	}
+	return sFaint.Render("·")
+}
+
+// name is the criterion's title, or its text when it has none.
+func (c Criterion) name() string {
+	if strings.TrimSpace(c.Title) != "" {
+		return c.Title
+	}
+	return c.Text
 }
 
 func stageLine(stage int) string {

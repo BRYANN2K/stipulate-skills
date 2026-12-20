@@ -37,7 +37,16 @@ type Model struct {
 	Merged         int     `json:"merged"`
 	Count          int     `json:"count"`
 	Cost           float64 `json:"cost"`
+	Tokens         *Tokens `json:"tokens"` // every spec's tokens; nil with an engine that does not count them
 	Events         []Event `json:"events"`
+}
+
+// Tokens are what the agents read (in), wrote (out) and read again from the
+// cache. Floats, so a number the engine prints as 1.0 still parses.
+type Tokens struct {
+	In    float64 `json:"in"`
+	Out   float64 `json:"out"`
+	Cache float64 `json:"cache"`
 }
 
 type Run struct {
@@ -48,6 +57,7 @@ type Run struct {
 
 type Criterion struct {
 	ID    string `json:"id"`
+	Title string `json:"title"` // the readable name; empty with an older engine
 	Text  string `json:"text"`
 	OK    bool   `json:"ok"`
 	Known bool   `json:"known"`
@@ -79,8 +89,30 @@ type Live struct {
 }
 
 type TryKit struct {
-	Command   string   `json:"command"`
-	Scenarios []string `json:"scenarios"`
+	Command   string     `json:"command"`
+	Scenarios []string   `json:"scenarios"`
+	Checks    []TryCheck `json:"checks"` // the manual try, one check per scenario; none with an older engine
+}
+
+// TryCheck is one scenario of the manual try: untried, ok or failed.
+type TryCheck struct {
+	N        int    `json:"n"`
+	Scenario string `json:"scenario"`
+	State    string `json:"state"`
+	Note     string `json:"note"`
+}
+
+// tally counts the checks marked ok and failed; the rest are untried.
+func (t TryKit) tally() (ok, failed int) {
+	for _, c := range t.Checks {
+		switch c.State {
+		case "ok":
+			ok++
+		case "failed":
+			failed++
+		}
+	}
+	return ok, failed
 }
 
 type Event struct {
@@ -103,6 +135,7 @@ type Spec struct {
 	Passing        int         `json:"passing"`
 	Total          int         `json:"total"`
 	Cost           float64     `json:"cost"`
+	Tokens         *Tokens     `json:"tokens"`
 	Elapsed        *float64    `json:"elapsed"`
 	DiffLines      int         `json:"diff_lines"`
 	PR             string      `json:"pr"`

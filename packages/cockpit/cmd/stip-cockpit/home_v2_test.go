@@ -1,0 +1,82 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var ansiTestRE = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// v2 is a home, 150 by 44, on beta: a PR with a cost, tokens, titled
+// criteria and a try checklist in the given states.
+func v2(t *testing.T, top string, states ...string) model {
+	t.Helper()
+	var checks []string
+	for _, st := range states {
+		checks = append(checks, `{"n": 1, "scenario": "it runs", "state": "`+st+`"}`)
+	}
+	raw := `{"schema_version": 1, "engine": "3", "project": "lab", "base": "dev",
+ "run": {"state": "idle", "label": "run ended"}, "cost": 8.94, ` + top + `
+ "specs": [{"id": "beta", "title": "answer beta", "status": "pr", "proven": true, "stage": 3,
+   "attempts": 1, "max_attempts": 6, "cost": 2.56, "elapsed": 1680, "passing": 2, "total": 2,
+   "tokens": {"in": 612000, "out": 41000, "cache": 498000},
+   "criteria": [{"id": "AC-1", "title": "Every change appends a line", "text": "When a state changes", "ok": true, "known": true},
+                {"id": "AC-2", "title": "", "text": "When no file exists", "ok": true, "known": true}],
+   "try": {"command": "true", "scenarios": ["it runs"], "checks": [` + strings.Join(checks, ",") + `]}}],
+ "needs_you": [{"kind": "review", "id": "beta", "text": "#8", "commands": ["accept beta"]}]}`
+	mod, err := parseModel([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(Engine{Python: "python3", Path: "/x/stip.py", Root: t.TempDir()})
+	m.m, m.w, m.h = mod, 150, 44
+	return m
+}
+
+func plain(m model) string { return ansiTestRE.ReplaceAllString(m.View(), "") }
+
+func TestTokensAreWrittenAsTheDesignSays(t *testing.T) {
+	for n, want := range map[float64]string{0: "0", 999: "999", 1000: "1k", 186000: "186k", 185600: "186k",
+		999600: "1M", 1100000: "1.1M", 2410000: "2.41M", 2000000: "2M", 1920000: "1.92M"} {
+		if got := tokens(n); got != want {
+			t.Errorf("tokens(%v) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestTheHeaderShowsTheRunsTokensAfterItsCost(t *testing.T) {
+	view := plain(v2(t, `"tokens": {"in": 2410000, "out": 186000, "cache": 1920000},`))
+	if !regexp.MustCompile(`\$8\.94\s+·\s+tokens 2\.41M in 186k out 1\.92M cache`).MatchString(view) {
+		t.Fatalf("no token figures after the cost:\n%s", view)
+	}
+	if old := plain(v2(t, "")); strings.Contains(old, "tokens ") || !strings.Contains(old, "$8.94") {
+		t.Fatalf("a status without tokens should show the cost alone:\n%s", old)
+	}
+}
+
+func TestTheDetailShowsCostTokensAndCriteriaTitles(t *testing.T) {
+	view := plain(v2(t, "", "untried"))
+	for _, want := range []string{"COST      $2.56 · try 1/6 · 28 min", "TOKENS    612k in  ·  41k out  ·  498k cache",
+		"ACCEPTANCE CRITERIA  2/2", "✓ AC-1 Every change appends a line", "✓ AC-2 When no file exists"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the detail lacks %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestTheTryRowFollowsTheChecklist(t *testing.T) {
+	for want, states := range map[string][]string{
+		"· not tried 0/3 checks · p opens the checklist": {"untried", "untried", "untried"},
+		"· tried 1/3 checks · p opens the checklist":     {"ok", "untried", "untried"},
+		"✗ 1 failed · 1/3 ok · p opens the checklist":    {"ok", "failed", "untried"},
+		"✓ tried 3/3 ok": {"ok", "ok", "ok"},
+	} {
+		if view := plain(v2(t, "", states...)); !strings.Contains(view, "try       "+want) {
+			t.Errorf("%v: no %q in:\n%s", states, want, view)
+		}
+	}
+	if view := plain(v2(t, "")); strings.Contains(view, "tried") {
+		t.Errorf("a spec without checks has no try row:\n%s", view)
+	}
+}

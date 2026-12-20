@@ -26,6 +26,7 @@ var (
 	colBlue   = lipgloss.Color("#7aa2f7")
 	colRed    = lipgloss.Color("#e06c75")
 	colViolet = lipgloss.Color("#a98bf5")
+	colGreen  = lipgloss.Color("#5fd787")
 )
 
 var (
@@ -37,6 +38,7 @@ var (
 	sBlue   = lipgloss.NewStyle().Foreground(colBlue)
 	sRed    = lipgloss.NewStyle().Foreground(colRed)
 	sViolet = lipgloss.NewStyle().Foreground(colViolet)
+	sGreen  = lipgloss.NewStyle().Foreground(colGreen)
 	sBold   = lipgloss.NewStyle().Foreground(colText).Bold(true)
 	sSel    = lipgloss.NewStyle().Background(colSel).Foreground(colText)
 
