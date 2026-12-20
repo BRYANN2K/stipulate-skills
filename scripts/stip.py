@@ -1256,7 +1256,21 @@ def on_github(s: Stip) -> bool:
     return bool(shutil.which("gh")) and run(["gh", "repo", "view", "--json", "name"], s.root).code == 0
 
 
+def prs_based_on(s: Stip, branch: str) -> list[str]:
+    """URLs of the open PRs whose base is branch."""
+    p = run(["gh", "pr", "list", "--base", branch, "--state", "open", "--json", "url"], s.root)
+    if p.code != 0:
+        raise StipError(f"gh pr list --base {branch} failed:\n{p.err.strip()}")
+    try:
+        return [x["url"] for x in json.loads(p.out or "[]")]
+    except (ValueError, TypeError, KeyError) as e:
+        raise StipError(f"gh pr list --base {branch} gave unreadable output: {e}") from e
+
+
 def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
+    below = st["base"][len("bot/"):] if st["base"].startswith("bot/") else ""
+    if below and s.load(below, must=False).get("status") == "merged":
+        st["base"] = s.base  # the spec below was merged while this one built: its branch is gone
     wt = Path(st["worktree"])
     commit_leftovers(wt, sid, "the end of the build")
     body = pr_body(s, sid, st, ev, proven)
@@ -1457,6 +1471,8 @@ def cmd_accept(s: Stip, a) -> None:
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
         steps = ([["gh", "pr", "edit", pr, "--base", target]] if stacked else []) + (
             [["gh", "pr", "ready", pr]] if pr_is_draft(s, pr) else []) + [
+            # GitHub closes an open PR whose base branch is deleted: move the PRs stacked on this one first
+            ["gh", "pr", "edit", url, "--base", target] for url in prs_based_on(s, st["branch"])] + [
             ["gh", "pr", "merge", pr, f"--{merge_method(s)}", "--delete-branch"]]
         for args in steps:
             p = run(args, s.root)

@@ -67,6 +67,11 @@ actions = plan.get(sid, ["right"])
 action = actions[min(n, len(actions) - 1)]
 time.sleep(float(plan.get("delay", 0)))
 
+if action.startswith("merged-below:"):  # builds it right while the human merges the spec below
+    below = Path.cwd().parents[1] / "state" / f"{action.split(':', 1)[1]}.json"
+    below.write_text(json.dumps({**json.loads(below.read_text()), "status": "merged"}))
+    action = "right"
+
 if action == "right":
     write_code(42)
     reply("Built it.", {"status": "done", "decisions": [{"decision": "answer() returns 42", "why": "the contract asks for it"}]})

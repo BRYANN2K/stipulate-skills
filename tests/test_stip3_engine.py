@@ -305,6 +305,59 @@ class EngineTest(unittest.TestCase):
         self.assertEqual([c for c in calls if c[:2] == ["pr", "ready"]], [], "a PR already ready was marked again")
         self.assertEqual(lab.state("alpha")["status"], "merged")
 
+    def fake_gh(self, prs_on=None) -> tuple[dict, Path]:
+        """A gh that logs its calls and answers like GitHub. prs_on maps a base branch to its open PR URLs."""
+        bin_dir, log = self.tmp / "bin", self.tmp / "gh.jsonl"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "a = sys.argv[1:]\n"
+            "open(os.environ['GH_LOG'], 'a').write(json.dumps(a) + '\\n')\n"
+            f"prs_on = {json.dumps(prs_on or {})}\n"
+            "if a[:2] == ['repo', 'view']:\n"
+            "    print(json.dumps({'name': 'lab', 'mergeCommitAllowed': True}))\n"
+            "if a[:2] == ['pr', 'view']:\n"
+            "    print(json.dumps({'isDraft': True}))\n"
+            "if a[:2] == ['pr', 'list']:\n"
+            "    print(json.dumps([{'url': u} for u in prs_on.get(a[a.index('--base') + 1], [])]))\n"
+            "if a[:2] == ['pr', 'create']:\n"
+            "    print('https://github.com/o/lab/pull/' + a[a.index('--head') + 1].split('/')[-1])\n")
+        gh.chmod(0o755)
+        return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(log)}, log
+
+    def test_accept_moves_the_prs_stacked_on_a_spec_before_gh_deletes_its_branch(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        st["pr"] = "https://github.com/o/lab/pull/1"
+        (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
+        env, log = self.fake_gh({"bot/alpha": ["https://github.com/o/lab/pull/2"]})
+        lab.stip("accept", "alpha", env={**lab.env, **env})
+        calls = [json.loads(x) for x in log.read_text().splitlines()]
+        moved = ["pr", "edit", "https://github.com/o/lab/pull/2", "--base", st["base"]]
+        self.assertIn(moved, calls, "the PR stacked on alpha was left on a branch gh deletes")
+        merge = next(i for i, c in enumerate(calls) if c[:2] == ["pr", "merge"])
+        self.assertLess(calls.index(moved), merge)
+        self.assertEqual(lab.state("alpha")["status"], "merged")
+
+    def test_a_stacked_spec_whose_base_was_merged_opens_its_pr_on_the_base(self):
+        lab = self.lab()
+        origin = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        lab.git("remote", "add", "origin", str(origin))
+        lab.git("push", "-q", "origin", "main", "dev")
+        lab.spec("alpha")
+        lab.spec("beta", depends_on=["alpha"])
+        lab.plan(alpha=["right"], beta=["merged-below:alpha"])
+        env, log = self.fake_gh()
+        lab.stip("run", env={**lab.env, **env})
+        calls = [json.loads(x) for x in log.read_text().splitlines()]
+        create = next(c for c in calls if c[:2] == ["pr", "create"] and "bot/beta" in c)
+        self.assertEqual(create[create.index("--base") + 1], "dev", "beta's PR targets the deleted bot/alpha")
+        self.assertEqual(lab.state("beta")["base"], "dev")
+
     def test_a_step_timeout_stops_the_agent_and_its_children(self):
         lab = self.lab(step_timeout_s=3)
         lab.spec("alpha")

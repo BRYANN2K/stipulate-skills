@@ -9,13 +9,17 @@ attempts, has a fresh reviewer read the diff, and opens a draft pull request
 with the evidence. Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
 
-Human commands: init, approve, answer, reject, try, accept, status, tui.
+Human commands: init, approve, answer, reject, try, accept, protect, status, tui.
+For tools and bots: status --json, log, events.
+For CI: verify.
+Promotion (opens or updates a pull request, never merges): promote.
 Define step (an agent may run these): new, draft-test, check.
 Build: run.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -30,13 +34,21 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # not POSIX: appends are still serialized inside one process
+    fcntl = None
+
 VERSION = "3.0.0-preview"
 TAIL = 4000
 DIFF_LIMIT = 60_000
 PRINT_LOCK = threading.Lock()
 BEAT_SECONDS = 3
+EVENTS_SCHEMA = "1"  # bump when a field of an events.ndjson line changes meaning or goes away
+EVENTS_LOCK = threading.Lock()
+FOLLOW_SECONDS = 0.5
 BAD_DEP = {"parked", "rejected", "error", "changed"}
-HUMAN_ONLY = {"approve", "answer", "reject", "accept"}
+HUMAN_ONLY = {"approve", "answer", "reject", "accept", "protect"}
 TEST_SUFFIXES = (".test.js", ".test.mjs", ".test.ts", "_test.py", "_test.go", ".spec.ts", ".spec.js")
 
 # Builders run isolated from the user's personal settings, hooks and MCP servers,
@@ -49,6 +61,7 @@ DEFAULT_INPUTS = ["PRODUCT.md", "DESIGN.md", "ARCHITECTURE.md", "AGENTS.md", "CL
 
 DEFAULT_CONFIG = {
     "base": "dev",
+    "promotion": ["staging", "main"],
     "project_inputs": DEFAULT_INPUTS,
     "acceptance": "node --test {tests}",
     "check": "",
@@ -65,7 +78,7 @@ CLAUDE_DENY = [
     "Edit(**/tests/acceptance/**)", "Write(**/tests/acceptance/**)",
     "Edit(**/.stip/specs/**)", "Write(**/.stip/specs/**)",
     "Bash(*stip.py approve*)", "Bash(*stip.py answer*)", "Bash(*stip.py reject*)",
-    "Bash(*stip.py accept*)", "Bash(gh pr merge*)",
+    "Bash(*stip.py accept*)", "Bash(gh pr merge*)", "Bash(*stip.py protect*)",
 ]
 
 GITIGNORE = [".stip/state/", ".stip/drafts/", ".stip/worktrees/", ".stip/run.lock", ".stip/__pycache__/"]
@@ -167,6 +180,14 @@ def main_root() -> Path:
         if line.startswith("worktree "):
             return Path(line[len("worktree "):])
     raise StipError("Repository not found.")
+
+
+def checkout_root() -> Path:
+    """The checkout the command is called from: a worktree is its own checkout."""
+    r = run(["git", "rev-parse", "--show-toplevel"], Path.cwd())
+    if r.code != 0 or not r.out.strip():
+        raise StipError("Not inside a git repository.")
+    return Path(r.out.strip())
 
 
 def now() -> str:
@@ -284,6 +305,64 @@ def write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+# ---------- event stream -------------------------------------------------------
+# .stip/state/events.ndjson: one JSON line per state change, in sbx-burner's
+# envelope (schema_version, type, seq, ts, run_id). `seq` counts the lines from
+# 0 and serves as a cursor.
+
+def event_of(line: bytes | str) -> dict | None:
+    """The event on one line of the stream, or None when the line is not one (torn, empty, not an object)."""
+    try:
+        obj = json.loads(line)
+    except ValueError:  # includes bytes that are not UTF-8
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def event_seq(event: dict | None) -> int | None:
+    seq = (event or {}).get("seq")
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+
+
+def next_seq(fd: int, size: int) -> int:
+    """The seq after the last valid line, read from the end of the file."""
+    chunk = 8192
+    while size:
+        start = max(0, size - chunk)
+        data = os.pread(fd, size - start, start)
+        lines = data.split(b"\n")
+        if start:  # the first piece may be the end of a line cut by the chunk
+            lines = lines[1:]
+        for line in reversed(lines):
+            seq = event_seq(event_of(line)) if line.strip() else None
+            if seq is not None:
+                return seq + 1
+        if not start:
+            break
+        chunk *= 4
+    return 0
+
+
+def append_event(path: Path, run_id: str | None, kind: str, **fields) -> dict:
+    """Append one line to the event stream. The file lock keeps `seq`
+    consecutive across threads and processes, and the line goes out in a
+    single write, on a new line even when a crash left a torn one behind."""
+    with EVENTS_LOCK:
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            size = os.fstat(fd).st_size
+            event = {"schema_version": EVENTS_SCHEMA, "type": kind, "seq": next_seq(fd, size),
+                     "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                     "run_id": run_id, **fields}
+            torn = bool(size) and os.pread(fd, 1, size - 1) != b"\n"
+            os.write(fd, (("\n" if torn else "") + json.dumps(event, ensure_ascii=False) + "\n").encode())
+            return event
+        finally:
+            os.close(fd)  # closing releases the lock
+
+
 def outside_instructions(root: Path) -> list[str]:
     """Instruction files Claude Code would load from the folders above the
     repository (a home folder's .claude/CLAUDE.md, for instance). A night run
@@ -378,8 +457,10 @@ def changed_note(stale: list[str], base: str) -> str:
 # ---------- project ----------------------------------------------------------
 
 class Stip:
-    def __init__(self) -> None:
-        self.root = main_root()
+    def __init__(self, root: Path | None = None, state: bool = True) -> None:
+        """`root` is the main checkout unless given. `state=False` leaves
+        .stip/state alone, for commands that run in a fresh clone."""
+        self.root = root or main_root()
         self.dir = self.root / ".stip"
         cfg_path = self.dir / "config.json"
         if not cfg_path.exists():
@@ -390,7 +471,10 @@ class Stip:
         self.base = self.cfg["base"]
         self.max_parallel = int(self.cfg["max_parallel"])
         self.state_dir = self.dir / "state"
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        if state:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.events_path = self.state_dir / "events.ndjson"
+        self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
 
     def draft(self, sid: str) -> Path:
         return self.dir / "drafts" / sid
@@ -412,6 +496,15 @@ class Stip:
     def save(self, sid: str, st: dict, event: str) -> None:
         st.setdefault("history", []).append({"at": now(), "event": event})
         write_json(self.state_path(sid), st)
+        self.emit("spec", id=sid, event=event, status=st.get("status"))
+
+    def emit(self, kind: str, **fields) -> None:
+        """One line on the event stream. The stream reports the state, it never
+        decides it: a failed append is reported and the engine goes on."""
+        try:
+            append_event(self.events_path, self.run_id, kind, **fields)
+        except OSError as e:
+            print(f"stip: event not written to {self.events_path}: {e}", file=sys.stderr)
 
     def contract_text(self, sid: str, st: dict | None = None) -> str:
         """The contract as approved: from the spec's worktree, the base branch, or the draft."""
@@ -508,6 +601,13 @@ class Stip:
         rel = lambda p: shlex.quote(os.path.relpath(p, cwd))
         return (cmd.replace("{tests}", " ".join(rel(p) for p in files or [tests_dir]))
                    .replace("{dir}", rel(tests_dir)))
+
+    def branches(self) -> list[str]:
+        """The base, then the promotion branches above it, each once."""
+        promotion = self.cfg.get("promotion")
+        if isinstance(promotion, str):
+            promotion = [promotion]
+        return list(dict.fromkeys(str(b).strip() for b in [self.base, *(promotion or [])] if str(b).strip()))
 
     # Agents ---------------------------------------------------------------
     def agent(self, role: str, prompt: str, cwd: Path, sid: str, kind: str) -> dict:
@@ -1156,7 +1256,21 @@ def on_github(s: Stip) -> bool:
     return bool(shutil.which("gh")) and run(["gh", "repo", "view", "--json", "name"], s.root).code == 0
 
 
+def prs_based_on(s: Stip, branch: str) -> list[str]:
+    """URLs of the open PRs whose base is branch."""
+    p = run(["gh", "pr", "list", "--base", branch, "--state", "open", "--json", "url"], s.root)
+    if p.code != 0:
+        raise StipError(f"gh pr list --base {branch} failed:\n{p.err.strip()}")
+    try:
+        return [x["url"] for x in json.loads(p.out or "[]")]
+    except (ValueError, TypeError, KeyError) as e:
+        raise StipError(f"gh pr list --base {branch} gave unreadable output: {e}") from e
+
+
 def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
+    below = st["base"][len("bot/"):] if st["base"].startswith("bot/") else ""
+    if below and s.load(below, must=False).get("status") == "merged":
+        st["base"] = s.base  # the spec below was merged while this one built: its branch is gone
     wt = Path(st["worktree"])
     commit_leftovers(wt, sid, "the end of the build")
     body = pr_body(s, sid, st, ev, proven)
@@ -1229,6 +1343,8 @@ def cmd_run(s: Stip, a) -> None:
             print(f"- {sid}: {why}")
         return
     lock = take_lock(s)
+    s.run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.urandom(3).hex()}"
+    s.emit("run", status="start")
     try:
         for st in s.all_states():  # this run owns the specs: anything still building was interrupted
             if st["status"] == "building":
@@ -1269,6 +1385,8 @@ def cmd_run(s: Stip, a) -> None:
         beat.update(beat=now(), running=[], ended=now())
         write_json(beat_path, beat)
     finally:
+        s.emit("run", status="end")
+        s.run_id = None
         lock.unlink(missing_ok=True)
     print()
     cmd_status(s, a)
@@ -1353,6 +1471,8 @@ def cmd_accept(s: Stip, a) -> None:
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
         steps = ([["gh", "pr", "edit", pr, "--base", target]] if stacked else []) + (
             [["gh", "pr", "ready", pr]] if pr_is_draft(s, pr) else []) + [
+            # GitHub closes an open PR whose base branch is deleted: move the PRs stacked on this one first
+            ["gh", "pr", "edit", url, "--base", target] for url in prs_based_on(s, st["branch"])] + [
             ["gh", "pr", "merge", pr, f"--{merge_method(s)}", "--delete-branch"]]
         for args in steps:
             p = run(args, s.root)
@@ -1400,6 +1520,46 @@ def cmd_log(s: Stip, a) -> None:
     print(monitor().step_log(s, {"id": a.id}, step=a.step))
 
 
+def cmd_events(s: Stip, a) -> None:
+    """Print the event stream as NDJSON, oldest first. `--follow` keeps printing
+    the lines appended later, until interrupted."""
+    offset, pending = 0, b""
+
+    def show(line: bytes) -> None:
+        event = event_of(line) if line.strip() else None
+        if event is None:
+            return
+        if a.id is not None and (event.get("type") != "spec" or event.get("id") != a.id):
+            return
+        if a.since is not None and (event_seq(event) is None or event_seq(event) <= a.since):
+            return
+        sys.stdout.write(line.decode().strip() + "\n")
+
+    try:
+        while True:
+            try:
+                with s.events_path.open("rb") as f:
+                    if os.fstat(f.fileno()).st_size < offset:  # the file was replaced: start over
+                        offset, pending = 0, b""
+                    f.seek(offset)
+                    data = f.read()
+            except FileNotFoundError:
+                data, offset, pending = b"", 0, b""
+            offset += len(data)
+            *lines, pending = (pending + data).split(b"\n")
+            for line in lines:
+                show(line)
+            if not a.follow:
+                show(pending)  # a last line without its newline is printed when it is whole
+                return
+            sys.stdout.flush()
+            time.sleep(FOLLOW_SECONDS)
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:  # the reader went away
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def changed_detail(st: dict, base: str) -> str:
     if st.get("changed_inputs"):
         return changed_note(st["changed_inputs"], base)
@@ -1442,6 +1602,287 @@ def cmd_status(s: Stip, a) -> None:
               f"${st.get('cost_usd', 0):>6.2f}  {detail}")
     total = sum(st.get("cost_usd", 0) for st in states)
     print(f"\nTotal cost: ${total:.2f}")
+
+
+# ---------- verify, CI and branch rules ---------------------------------------------
+
+VERIFY_SCHEMA = 1  # bump when a field of `verify --json` changes meaning or goes away
+CI_JOB = "stip-verify"  # the job id in the workflow, and the status check the branch rules require
+CI_WORKFLOW = ".github/workflows/stip.yml"
+
+
+def cmd_verify(s: Stip, a) -> None:
+    """Run the acceptance tests of every spec merged into this checkout, then
+    the repository check. Reads only committed files: no state, no agent."""
+    specs_dir = s.dir / "specs"
+    known = sorted(p.name for p in specs_dir.iterdir() if p.is_dir()) if specs_dir.is_dir() else []
+    unknown = [i for i in a.ids if i not in known]
+    if unknown:
+        raise StipError(f"No such spec under .stip/specs/: {', '.join(unknown)}")
+    ids = list(dict.fromkeys(a.ids)) or known
+    timeout = float(s.cfg["test_timeout_s"])
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    text = not a.json
+
+    def report(name: str, ok: bool, output: str) -> None:
+        """One line per result as it ends; under --json the tail of a failure goes to stderr."""
+        if text:
+            print(f"{'PASS' if ok else 'FAIL'} {name}", flush=True)
+        if not ok and output.strip():
+            body = "\n".join("    " + line for line in tail(output).strip().splitlines())
+            print(body if text else f"FAIL {name}\n{body}", file=sys.stdout if text else sys.stderr, flush=True)
+
+    def execute(cmd: str) -> tuple[bool, str, float]:
+        r = run(cmd, s.root, timeout=timeout, shell=True, env=env)
+        note = f"\ntimed out after {timeout:.0f}s" if r.timed_out else ""
+        return r.code == 0, f"$ {cmd}  (exit {r.code})\n{r.out}{r.err}{note}", r.seconds
+
+    if not ids and text:
+        print("Nothing to verify: no spec under .stip/specs/.")
+    results = []
+    for sid in ids:
+        tests_dir = s.root / "tests" / "acceptance" / sid
+        try:
+            spec = json.loads((specs_dir / sid / "spec.json").read_text())
+        except (OSError, ValueError):
+            spec = {}
+        cmd = s.acceptance_cmd(spec if isinstance(spec, dict) else {}, tests_dir, s.root)
+        if tests_dir.is_dir():
+            ok, output, seconds = execute(cmd)
+        else:
+            ok, output, seconds = False, f"no acceptance tests: tests/acceptance/{sid}/ is missing", 0.0
+        results.append({"id": sid, "ok": ok, "command": cmd, "seconds": round(seconds, 1)})
+        report(sid, ok, output)
+    check = None
+    if s.cfg.get("check"):
+        ok, output, seconds = execute(s.cfg["check"])
+        check = {"ok": ok, "command": s.cfg["check"], "seconds": round(seconds, 1)}
+        report("check", ok, output)
+    all_ok = all(r["ok"] for r in results) and (check is None or check["ok"])
+    if not text:
+        print(json.dumps({"schema_version": VERIFY_SCHEMA, "ok": all_ok, "results": results, "check": check},
+                         ensure_ascii=False, indent=1))
+    elif ids or check:
+        failed = [r["id"] for r in results if not r["ok"]] + (["check"] if check and not check["ok"] else [])
+        ran = f"{len(results)} spec(s)" + (" and the check" if check else "")
+        print(f"verify: {ran}, " + ("all passed" if all_ok else f"{len(failed)} failed: {', '.join(failed)}"))
+    sys.exit(0 if all_ok else 1)
+
+
+def ci_workflow(base: str, branches: list[str]) -> str:
+    """The GitHub Actions workflow: verify on every pull request to the base and
+    the promotion branches, and on every push to the base."""
+    quoted = lambda names: ", ".join(json.dumps(b) for b in names)  # a JSON string is a YAML string
+    return f"""# Written by `stip.py init --ci github`. Yours to edit: init never overwrites it.
+# Add the setup steps your acceptance tests and checks need (Node, Go, ...).
+# The job id is the status check that `stip.py protect` requires: keep it.
+name: stip
+on:
+  pull_request:
+    branches: [{quoted(branches)}]
+  push:
+    branches: [{quoted([base])}]
+permissions:
+  contents: read
+jobs:
+  {CI_JOB}:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python3 .stip/stip.py verify
+"""
+
+
+def protection_body() -> dict:
+    """Branch rules: the verify check and a pull request, for admins too."""
+    return {"required_status_checks": {"strict": False, "contexts": [CI_JOB]},
+            "enforce_admins": True,
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "restrictions": None,
+            "allow_force_pushes": False,
+            "allow_deletions": False}
+
+
+def cmd_protect(s: Stip, a) -> None:
+    """Print the branch rules as gh commands, or run them with --apply."""
+    body = json.dumps(protection_body(), indent=2)
+    plans = [(b, ["gh", "api", "--method", "PUT", f"repos/{{owner}}/{{repo}}/branches/{b}/protection",
+                  "--input", "-"]) for b in s.branches()]
+    if not a.apply:
+        for _, args in plans:
+            print(f"{' '.join(args)} <<'JSON'\n{body}\nJSON\n")
+        print("Nothing was changed. Run them yourself, or: python3 .stip/stip.py protect --apply")
+        return
+    if not shutil.which("gh"):
+        raise StipError("gh is not installed: install the GitHub CLI, or run `stip.py protect` and apply the rules by hand.")
+    failed, missing = [], []
+    for branch, args in plans:
+        r = run(args, s.root, stdin_text=body)
+        if r.code == 0:
+            print(f"{branch}: protected")
+        else:
+            failed.append(branch)
+            detail = (r.err or r.out).strip()
+            print(f"{branch}: FAILED (exit {r.code})\n{tail(detail, 1000)}")
+            if "branch not found" in f"{r.err}\n{r.out}".lower():
+                missing.append(branch)
+                print(f"  {branch} does not exist on GitHub: push it, then run protect --apply again.")
+    if failed:
+        print(f"Not protected: {', '.join(failed)}")
+        if missing:
+            print('If this repository does not use a missing branch, take it out of "promotion" in '
+                  '.stip/config.json (`"promotion": []` when the base is the only long-lived branch).')
+        sys.exit(1)
+
+
+# ---------- promotion ---------------------------------------------------------------
+# base → staging → main. `promote <target>` opens or updates the pull request
+# from the branch below the target. It never merges, pushes or creates a branch.
+
+PROMOTE_SCHEMA = 1  # bump when a field of `promote --json` changes meaning or goes away
+TRIED = "tried by the human"
+UNTRIED = "merged without a try: "
+NO_TRY = "no try record"
+
+
+def try_record(s: Stip, sid: str) -> str:
+    """What .stip/state says about the human's try of a spec: the latest of the two events."""
+    try:
+        history = s.load(sid, must=False).get("history") or []
+    except (OSError, ValueError):
+        return NO_TRY
+    for entry in reversed(history):
+        event = str(entry.get("event", "")) if isinstance(entry, dict) else ""
+        if event == TRIED or event.startswith(UNTRIED):
+            return event
+    return NO_TRY
+
+
+def spec_ids(root: Path, ref: str) -> list[str]:
+    """The spec ids under .stip/specs/ in a ref's tree."""
+    r = run(["git", "ls-tree", "-d", "--name-only", f"{ref}:.stip/specs"], root)
+    return [x for x in r.out.splitlines() if x] if r.code == 0 else []
+
+
+def carried_specs(s: Stip, source: str, target: str) -> list[dict]:
+    """The specs in the source tree that the target tree lacks, in the order
+    they landed on the source (its first-parent history)."""
+    missing = set(spec_ids(s.root, source)) - set(spec_ids(s.root, target))
+    if not missing:
+        return []
+    log = run(["git", "log", "--first-parent", "-m", "--reverse", "--diff-filter=A", "--name-only",
+               "--format=", source, "--", ".stip/specs"], s.root)
+    landed = [parts[2] for parts in (line.split("/") for line in log.out.splitlines()) if len(parts) > 3]
+    order = [sid for sid in dict.fromkeys(landed) if sid in missing]
+    order += sorted(missing - set(order))
+    specs = []
+    for sid in order:
+        try:
+            spec = json.loads(blob(s.root, source, f".stip/specs/{sid}/spec.json") or "{}")
+        except ValueError:
+            spec = {}
+        title = spec.get("title") if isinstance(spec, dict) else None
+        contract = blob(s.root, source, f".stip/specs/{sid}/contract.md") or ""
+        specs.append({"id": sid, "title": str(title or sid), "criteria": len(contract_criteria(contract)),
+                      "try": try_record(s, sid)})
+    return specs
+
+
+def promotion_body(source: str, target: str, commits: int, specs: list[dict]) -> str:
+    plural = lambda n, word: f"{n} {word}{'' if n == 1 else 's'}"
+    out = [f"Promotes `{source}` into `{target}`: {plural(len(specs), 'spec')}, {plural(commits, 'commit')}.", ""]
+    if specs:
+        out += ["| Spec | Title | Criteria | Try |", "|---|---|---|---|"]
+        out += [f"| {cell(x['id'])} | {cell(x['title'])} | {x['criteria']} | {cell(x['try'])} |" for x in specs]
+    else:
+        out.append(f"No spec is new to `{target}`: these commits carry no contract.")
+    out += ["", "## Before you merge", "",
+            f"- [ ] The `{CI_JOB}` check is green on this pull request.",
+            "- [ ] Every spec listed was tried, or the reason it was merged without a try still holds.",
+            f"- [ ] You want all of it on `{target}`: a promotion carries every spec listed, not a subset.",
+            "", "Merging this pull request is yours: Stip opens and updates it, and never merges it.",
+            "", "<sub>Written by `stip.py promote`. Running it again rewrites this body.</sub>"]
+    return "\n".join(out)
+
+
+def cmd_promote(s: Stip, a) -> None:
+    """Open or update the promotion pull request into `target`, from the branch below it."""
+    chain = s.branches()
+    targets = chain[1:]
+    if a.target not in targets:
+        raise StipError(f"{a.target} is not a promotion branch. Valid targets: {', '.join(targets) or '(none)'} "
+                        '("promotion" in .stip/config.json).')
+    source = chain[chain.index(a.target) - 1]
+    remote = run(["git", "remote", "get-url", "origin"], s.root).code == 0
+    if not remote and not a.dry_run:
+        raise StipError("No origin remote: a promotion pull request needs one. "
+                        f"To read what it would carry: stip.py promote {a.target} --dry-run")
+    if remote:
+        # --prune: a branch deleted on origin must not survive here as a stale origin/<branch>
+        f = run(["git", "fetch", "-q", "--prune", "origin"], s.root)
+        if f.code != 0:
+            raise StipError(f"git fetch origin failed, so the comparison would be stale:\n{tail(f.err.strip(), 1000)}")
+    refs = {}
+    for branch in (source, a.target):
+        ref = f"refs/remotes/origin/{branch}" if remote else f"refs/heads/{branch}"
+        if run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], s.root).code != 0:
+            where = "on origin (push it first)" if remote else "in this repository"
+            raise StipError(f"Branch {branch} does not exist {where}. promote never creates a branch.")
+        refs[branch] = ref
+    commits = int(git(s.root, "rev-list", "--count", f"{refs[a.target]}..{refs[source]}"))
+    result = {"schema_version": PROMOTE_SCHEMA, "source": source, "target": a.target, "commits": commits,
+              "specs": carried_specs(s, refs[source], refs[a.target]) if commits else [], "pr": None}
+    title = f"promote: {source} → {a.target}"
+    body = promotion_body(source, a.target, commits, result["specs"])
+    note = None
+    if not commits:
+        note = f"Nothing to promote: {a.target} already has every commit of {source}."
+    elif a.dry_run:
+        note = f"{title}\n\n{body}\n\nDry run: no pull request was opened or changed."
+    else:
+        if not shutil.which("gh"):
+            raise StipError("gh is not installed: install the GitHub CLI, or read the body with --dry-run "
+                            "and open the pull request by hand.")
+
+        def gh(*args: str, stdin: str | None = None) -> str:
+            r = run(["gh", *args], s.root, stdin_text=stdin)
+            if r.code != 0:
+                raise StipError(f"gh {' '.join(args)} failed:\n{tail((r.err or r.out).strip(), 1000)}")
+            return r.out.strip()
+
+        listed = gh("pr", "list", "--head", source, "--base", a.target, "--state", "open", "--json", "url")
+        try:
+            found = json.loads(listed or "[]")
+        except ValueError as e:
+            raise StipError(f"gh pr list did not print JSON:\n{tail(listed, 500)}") from e
+        url = next((str(x["url"]) for x in found if isinstance(x, dict) and x.get("url")), None) \
+            if isinstance(found, list) else None
+        if url:
+            gh("pr", "edit", url, "--body-file", "-", stdin=body)
+            note = f"Promotion pull request updated: {url}"
+        else:
+            created = gh("pr", "create", "--base", a.target, "--head", source, "--title", title,
+                         "--body-file", "-", stdin=body)
+            url = created.splitlines()[-1].strip() if created else ""
+            if not url:
+                raise StipError("gh pr create printed no URL: look for the pull request on GitHub.")
+            note = f"Promotion pull request opened: {url}"
+        note += "\nMerging it is yours, on GitHub."
+        result["pr"] = url
+        try:  # the pull request exists by now: a state directory that cannot be made must not hide its URL
+            s.state_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass  # emit reports the event it could not write
+        s.emit("promotion", url=url, source=source, target=a.target)
+    if a.json:
+        print(json.dumps(result, ensure_ascii=False, indent=1))
+        if not commits:
+            print(note, file=sys.stderr)
+    else:
+        print(note)
 
 
 # ---------- setup ------------------------------------------------------------------
@@ -1488,11 +1929,24 @@ def cmd_init(a) -> None:
         deny += [r for r in CLAUDE_DENY if r not in deny]
         sp.write_text(json.dumps(settings, indent=2) + "\n")
     cfg = json.loads(cfg_path.read_text())
+    ci_note = ""
+    if a.ci == "github":
+        wf = root / CI_WORKFLOW
+        if wf.exists():
+            ci_note = f"- CI: {CI_WORKFLOW} already exists, left unchanged."
+        else:
+            s = Stip(root, state=False)
+            wf.parent.mkdir(parents=True, exist_ok=True)
+            wf.write_text(ci_workflow(s.base, s.branches()))
+            ci_note = (f"- CI: wrote {CI_WORKFLOW} (job {CI_JOB}). Commit it, then require the check with: "
+                       "python3 .stip/stip.py protect")
     print(f"Stip {VERSION} ready in {root}.")
     print(f"- Base branch: {cfg['base']}. Acceptance: {cfg['acceptance']}. Checks: {cfg['check'] or '(none)'}.")
     print("- Edit .stip/config.json to change them, or the agent commands.")
     print("- Commit .stip/stip.py, .stip/stip_tui.py, .stip/config.json, .gitignore and .claude/settings.json.")
     print("- Watch a run with: python3 .stip/stip.py tui")
+    if ci_note:
+        print(ci_note)
 
 
 # ---------- cli ----------------------------------------------------------------------
@@ -1503,6 +1957,16 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     x = sub.add_parser("init", help="Set Stip up in this repository")
     x.add_argument("--no-claude", action="store_true", help="Do not write Claude Code deny rules")
+    x.add_argument("--ci", choices=["github"], help="Also write a CI workflow that runs `stip.py verify` (github: .github/workflows/stip.yml)")
+    x = sub.add_parser("verify", help="CI: run the acceptance tests of every merged spec, then the check")
+    x.add_argument("ids", nargs="*", metavar="id", help="Only these specs")
+    x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
+    x = sub.add_parser("protect", help="HUMAN: print the branch rules as gh commands (--apply runs them)")
+    x.add_argument("--apply", action="store_true", help="Run the gh commands instead of printing them")
+    x = sub.add_parser("promote", help="Open or update the promotion pull request into a promotion branch (never merges)")
+    x.add_argument("target", help="A branch of the config's promotion list (default: staging, main)")
+    x.add_argument("--dry-run", action="store_true", help="Print the title and the body, and call no gh")
+    x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
     x = sub.add_parser("new", help="Create a spec draft"); x.add_argument("id"); x.add_argument("--title", required=True)
     x = sub.add_parser("draft-test", help="Run a draft's acceptance tests (they must fail before the build)"); x.add_argument("id")
     x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id")
@@ -1518,6 +1982,10 @@ def main() -> None:
     x.add_argument("--json", action="store_true", help="The full model, as versioned JSON (schema_version)")
     x = sub.add_parser("log", help="The latest step of a spec, readable: agent messages and tool calls")
     x.add_argument("id"); x.add_argument("--step", type=int, help="Step number instead of the latest")
+    x = sub.add_parser("events", help="The event stream (.stip/state/events.ndjson) as NDJSON, oldest first")
+    x.add_argument("--id", help="Only this spec's lines (run lines are dropped)")
+    x.add_argument("--since", type=int, metavar="SEQ", help="Only lines whose seq is greater")
+    x.add_argument("--follow", action="store_true", help="Keep printing new lines until interrupted")
     x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
     x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
     a = p.parse_args()
@@ -1527,7 +1995,10 @@ def main() -> None:
         if a.cmd == "init":
             cmd_init(a)
             return
-        s = Stip()
+        if a.cmd == "verify":
+            s = Stip(checkout_root(), state=False)
+        else:
+            s = Stip(state=a.cmd != "promote")  # promote creates .stip/state only to record a pull request
         globals()["cmd_" + a.cmd.replace("-", "_")](s, a)
     except StipError as e:
         print(e, file=sys.stderr)
