@@ -259,7 +259,8 @@ func TestTheCostRowShowsTheAgentsTimeAndTheTotal(t *testing.T) {
 	mod, err := parseModel([]byte(`{"schema_version": 1, "engine": "3", "project": "lab", "base": "dev",
  "run": {"state": "idle", "label": "run ended"},
  "specs": [{"id": "beta", "title": "answer beta", "status": "pr", "proven": true, "stage": 3,
-   "attempts": 1, "max_attempts": 6, "cost": 2.56, "elapsed": 1680, "time": {"agents": 2460, "total": 3900}}]}`))
+   "attempts": 1, "max_attempts": 6, "cost": 2.56, "elapsed": 1680, "time": {"agents": 2460, "total": 3900}}],
+ "needs_you": [{"kind": "review", "id": "beta", "text": "#8", "commands": ["accept beta"]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
