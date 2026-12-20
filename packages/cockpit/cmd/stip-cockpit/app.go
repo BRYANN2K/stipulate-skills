@@ -126,14 +126,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.err, m.m, m.sig = "", msg.m, msg.sig
 		m.home.clamp(m.m)
+		m.spec.refresh(m.m) // a comment or a revision may have changed the open contract
 		return m, nil
 	case bgRunMsg:
 		m.busy = append(m.busy, msg)
-		m.wait, m.scr = &waitModel{run: msg, started: time.Now()}, scrWait
+		if !msg.quiet {
+			m.wait, m.scr = &waitModel{run: msg, started: time.Now()}, scrWait
+		}
 		return m, runBg(m.eng.Root, msg)
 	case bgDoneMsg:
+		var run bgRunMsg
 		for i, b := range m.busy {
 			if b.line == msg.line {
+				run = b
 				m.busy = append(m.busy[:i:i], m.busy[i+1:]...)
 				break
 			}
@@ -153,10 +158,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.scr == scrWait && m.wait != nil && m.wait.run.line == msg.line {
 			if ok {
-				m.scr, m.wait = scrHome, nil
+				m.scr, m.wait = m.wait.run.back, nil
 			} else {
 				m.wait.done, m.wait.reasons = true, reasonLines(msg.out, msg.err)
 			}
+		} else if !ok && run.quiet && m.scr == run.back && m.ask == nil {
+			// a quiet command shows no wait screen, unless it fails
+			m.wait, m.scr = &waitModel{run: run, started: time.Now(), done: true, reasons: reasonLines(msg.out, msg.err)}, scrWait
 		}
 		m.loading = true
 		return m, m.load()
@@ -254,16 +262,26 @@ func (m model) View() string {
 // Home comes back by itself when it succeeds, with the engine's own words
 // in the status line; a failure stays on screen with its reasons. esc leaves
 // the wait screen at once, and the decision keeps running.
-func (m model) engineCmd(args ...string) tea.Cmd {
-	line := m.eng.Line(args...)
-	argv := append([]string{m.eng.Python, m.eng.Path}, args...)
-	return func() tea.Msg { return bgRunMsg{line: line, busy: busyText(args), argv: argv} }
+func (m model) engineCmd(args ...string) tea.Cmd { return m.engineRun(bgRunMsg{}, args...) }
+
+// engineRun is engineCmd with its own words (busy), the screen that comes
+// back when it ends (back; Home by default), or no wait screen at all unless
+// it fails (quiet: a comment is saved at once).
+func (m model) engineRun(o bgRunMsg, args ...string) tea.Cmd {
+	o.line = m.eng.Line(args...)
+	o.argv = append([]string{m.eng.Python, m.eng.Path}, args...)
+	if o.busy == "" {
+		o.busy = busyText(args)
+	}
+	return func() tea.Msg { return o }
 }
 
 // bgRunMsg starts a decision in the background; bgDoneMsg is its end.
 type bgRunMsg struct {
 	line, busy string
 	argv       []string
+	back       screen // where its end leads
+	quiet      bool
 }
 
 type bgDoneMsg struct {
@@ -408,6 +426,7 @@ type noteMsg struct {
 
 type askModel struct {
 	kind, id, prompt string
+	line             int // the line of contract.md a comment is about
 	input            textinput.Model
 }
 
@@ -441,6 +460,16 @@ func (m model) updateAsk(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.engineCmd("reject", a.id, text)
 		case "untried":
 			return m, m.engineCmd("accept", a.id, "--untried", text)
+		case "comment":
+			// A comment is free text: one that starts with a dash goes after the
+			// end-of-options marker, or the engine would read it as an option.
+			args := []string{"comment", a.id, "--line", itoa(a.line)}
+			if strings.HasPrefix(text, "-") {
+				args = append(args, "--")
+			}
+			return m, m.engineRun(bgRunMsg{back: scrSpec, quiet: true,
+				busy: "saving your comment on line " + itoa(a.line) + " of " + a.id},
+				append(args, text)...)
 		}
 		return m, nil
 	}

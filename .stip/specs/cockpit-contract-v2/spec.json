@@ -1,0 +1,33 @@
+{
+  "id": "cockpit-contract-v2",
+  "title": "The cockpit comments a contract, sends it to the LLM and shows the revision as a diff",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "cockpit-home-v2"
+  ],
+  "files": [
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [
+    "packages/cockpit/README.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go build -o /tmp/stip-cockpit ./cmd/stip-cockpit && cd ../.. && /tmp/stip-cockpit",
+    "scenarios": [
+      "Open a draft's contract (c): HOW IT IS TESTED shows each criterion's title, steps and results.",
+      "Comment two lines (c, type, enter): each shows as ◆ you under its line; the crumb counts them.",
+      "Press s: the LLM revises the draft; the revised view shows the whole contract as a diff and your comments' fate.",
+      "Press u: the draft is back as before; press a after G on a revision: it is approved.",
+      "Failure case: press s with no comment: the status line says so and nothing runs."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#contract-comment",
+    "DESIGN.md#contract-revised",
+    "DESIGN.md#components"
+  ]
+}
