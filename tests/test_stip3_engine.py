@@ -593,6 +593,62 @@ class ReviseTest(unittest.TestCase):
         for name in ("README.md", "new.txt", "wip.txt"):
             self.assertIn(name, p.stdout + p.stderr)
         self.assertEqual(self.view()["revision"]["n"], 1)
+        kept = lab.root / ".stip/state/alpha/steps/01-revise/outside"  # nothing the engine removes is lost
+        self.assertEqual((kept / "README.md").read_text(), "# rewritten by the agent\n")
+        self.assertEqual((kept / "new.txt").read_text(), "new\n")
+        self.assertFalse((kept / "wip.txt").exists())
+        self.assertIn(".stip/state/alpha/steps/01-revise/outside", p.stdout)
+        self.assertEqual(lab.git("status", "--porcelain"), "?? wip.txt")
+
+    def slow_revision(self) -> subprocess.Popen:
+        """Start `revise alpha` with a define agent that works until define.go appears."""
+        lab = self.lab
+        lab.plan(**{"define:alpha": "wait"})
+        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "revise", "alpha"], cwd=lab.root,
+                             env=lab.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
+        started, deadline = lab.plan_path.with_name("define.started"), time.time() + 30
+        while not started.exists():
+            self.assertIsNone(p.poll(), "revise ended before its agent started")
+            self.assertLess(time.time(), deadline, "the define agent never started")
+            time.sleep(0.05)
+        return p
+
+    def end_revision(self, p: subprocess.Popen) -> str:
+        self.lab.plan_path.with_name("define.go").write_text("")
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out + err)
+        return out
+
+    def test_a_comment_added_while_a_revision_runs_is_kept_open(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        p = self.slow_revision()
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        self.end_revision(p)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+        v = self.view()
+        self.assertEqual(v["revision"]["comments"], ["c1"])
+        self.assertEqual((v["comments"][1]["text"], v["comments"][1]["outcome"]), ("two", ""))
+        lab.stip("comment", "alpha", "--line", "1", "three")
+        self.assertEqual(self.states()[-1], ("c3", "open"))
+
+    def test_while_a_revision_runs_a_second_one_an_undo_and_a_delete_are_refused(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.stip("revise", "alpha")
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        p = self.slow_revision()
+        for args in (("revise", "alpha"), ("revise", "alpha", "--undo"), ("comment", "alpha", "--delete", "c2")):
+            r = lab.stip(*args, check=False)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("is running", r.stderr, args)
+        self.end_revision(p)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "applied")])
+        self.assertEqual(self.view()["revision"]["n"], 2)
+        self.assertEqual(len(list((lab.root / ".stip/state/alpha/steps").iterdir())), 2)  # the refused one started no agent
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
 
     def test_undoing_the_revision_of_an_approved_spec_brings_its_approval_back(self):
         lab = self.lab

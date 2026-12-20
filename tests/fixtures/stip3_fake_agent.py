@@ -7,7 +7,8 @@ its current directory (the spec's worktree) and answers like `claude -p
 --output-format json`. FAKE_USAGE (env, JSON) is the `usage` its result carries.
 
 Given the prompt of `stip.py revise`, it plays the define agent instead, in the
-project root: "define:<id>" in the plan is its action (default "apply").
+project root: "define:<id>" in the plan is its action (default "apply"; "wait"
+keeps it working until the file define.go appears beside the plan).
 """
 import json
 import os
@@ -73,6 +74,11 @@ if "You are revising the draft" in prompt:  # the define agent of `stip.py revis
         Path("new.txt").write_text("new\n")
         git("add", "new.txt")
         Path("wip.txt").write_text("the agent's words\n")
+    if action == "wait":  # a long revision: says it started, then works until the test lets it end
+        plan_path.with_name("define.started").write_text("")
+        deadline = time.time() + 60
+        while not plan_path.with_name("define.go").exists() and time.time() < deadline:
+            time.sleep(0.05)
     ids = sorted(set(re.findall(r"^- (c\d+) \(", prompt, re.M)), key=lambda c: int(c[1:]))
     answer = {"comments": [{"id": c, "applied": True, "outcome": f"did {c}"} for c in ids]}
     reply("Revised.", None if action == "nojson" else answer)
