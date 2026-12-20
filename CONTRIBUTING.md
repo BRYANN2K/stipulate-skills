@@ -11,6 +11,8 @@ python3 scripts/validate_extensions.py
 python3 -m unittest discover -s tests -v
 ```
 
+`build_skills.py` also refreshes the engine this repository runs its own builds with: when the repository has a `.stip/` folder, it copies `scripts/stip.py` and `scripts/stip_tui.py` to `.stip/`. `python3 scripts/build_skills.py --check`, which `bash scripts/check.sh` runs, fails and names the file when either copy differs from `scripts/`. Do not edit `.stip/stip.py` or `.stip/stip_tui.py` directly: the next run overwrites them. Projects that use Stip are not affected; they install the engine with `stip.py init`.
+
 Test relevant behavior, failure paths, and preservation of existing work. Skill descriptions should select a specific task. Avoid testing exact wording unless a format requirement makes it necessary. The seven `stip-*` skills are the public interface; changes to that set must document compatibility and migration.
 
 Keep repository documentation, skill instructions, extension references, and human-readable JSON descriptions in English. Use **Stip** for the product, `stip-*` for public skills, and `.workflow/` for project state. Preserve internal compatibility identifiers and the technical term "specification" where appropriate. Match documentation examples to actual CLI arguments and distinguish verified behavior from planned work.

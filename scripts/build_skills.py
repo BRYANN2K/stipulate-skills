@@ -30,6 +30,12 @@ def generated_files():
             raise ValueError(f'Unexpected catalog symlink: {source}')
         if source.is_file() and '__pycache__' not in source.parts and source.suffix != '.pyc':
             result[bootstrap/'assets/extensions'/source.relative_to(ROOT/'extensions')] = source
+    # This repository builds Stip with Stip: keep its installed engine in step with scripts/.
+    # Only when .stip/ exists; projects using Stip install the engine with `stip.py init`.
+    installed = ROOT/'.stip'
+    if installed.is_dir():
+        for name in ('stip.py', 'stip_tui.py'):
+            result[installed/name] = ROOT/'scripts'/name
     return result
 
 
