@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -411,6 +412,9 @@ func newAsk(kind, id, prompt string) *askModel {
 	ti.Prompt = "› "
 	ti.CharLimit = 600
 	ti.Focus()
+	if replaying {
+		ti.Cursor.SetMode(cursor.CursorStatic)
+	}
 	return &askModel{kind: kind, id: id, prompt: prompt, input: ti}
 }
 

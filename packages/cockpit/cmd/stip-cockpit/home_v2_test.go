@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -135,5 +138,71 @@ func TestTheHelpFitsTheSmallestTerminal(t *testing.T) {
 		if n := len([]rune(l)); n > 80 {
 			t.Fatalf("a line of %d cells in a terminal of 80: %q", n, l)
 		}
+	}
+}
+
+// fakeEngine is a stip.py that prints a fixed status and logs every other command.
+func fakeEngine(t *testing.T, m model) (model, string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := `import json, sys
+from pathlib import Path
+here = Path(__file__).parent
+if sys.argv[1:] == ["status", "--json"]:
+    print(json.dumps({"schema_version": 1, "engine": "fake", "specs": [{"id": "beta", "title": "read again", "status": "pr"}]}))
+else:
+    open(here / "calls.txt", "a").write(" | ".join(sys.argv[1:]) + "\n")
+    print("done")
+`
+	if err := os.WriteFile(filepath.Join(dir, "stip.py"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.eng = Engine{Python: "python3", Path: filepath.Join(dir, "stip.py"), Root: dir}
+	return m, filepath.Join(dir, "calls.txt")
+}
+
+func TestKeysAreParsedAsNamesOrTextToType(t *testing.T) {
+	var got []string
+	for _, k := range parseKeys("right,Down, esc ,not ok,enter,space,comma,,h") {
+		got = append(got, k.String())
+	}
+	want := "right down esc n o t   o k enter   , h"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("got %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+func TestAReplayRunsTheEngineCommandToItsEndAndReadsTheProjectAgain(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is needed for the fake engine")
+	}
+	replaying = true
+	defer func() { replaying = false }()
+	m, calls := fakeEngine(t, v2(t, "", "untried"))
+	m = m.replay(parseKeys("r,not ready,enter"))
+	raw, _ := os.ReadFile(calls)
+	if strings.TrimSpace(string(raw)) != "reject | beta | not ready" {
+		t.Fatalf("the engine was called with %q", raw)
+	}
+	if m.scr != scrHome || len(m.busy) != 0 || m.loading {
+		t.Fatalf("the replay should end on the home with nothing running: screen %d, busy %v, loading %v", m.scr, m.busy, m.loading)
+	}
+	if view := plain(m); !strings.Contains(view, "stip fake") || !strings.Contains(view, "✓ done") {
+		t.Fatalf("the frame should show the project read after the command:\n%s", view)
+	}
+}
+
+func TestAReplayRunsATerminalCommandWithoutATerminalAndStopsOnQuit(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is needed for the fake engine")
+	}
+	m, calls := fakeEngine(t, v2(t, "", "untried"))
+	m = m.replay(parseKeys("t,q,r"))
+	raw, _ := os.ReadFile(calls)
+	if strings.TrimSpace(string(raw)) != "try | beta | --run" {
+		t.Fatalf("the engine was called with %q", raw)
+	}
+	if m.term != nil || m.ask != nil {
+		t.Fatal("no terminal opens in a replay, and no key is replayed after q")
 	}
 }
