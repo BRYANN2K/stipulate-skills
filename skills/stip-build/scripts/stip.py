@@ -805,6 +805,18 @@ def dep_ready(st: dict) -> bool:
     return st.get("status") == "merged" or (st.get("status") == "pr" and bool(st.get("proven")))
 
 
+def chain_below(states: dict, sid: str) -> set[str]:
+    """Every spec this one depends on, directly or through its dependencies."""
+    seen: set[str] = set()
+    todo = list(states.get(sid, {}).get("depends_on", []))
+    while todo:
+        d = todo.pop()
+        if d not in seen:
+            seen.add(d)
+            todo += states.get(d, {}).get("depends_on", [])
+    return seen
+
+
 def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
@@ -840,8 +852,9 @@ def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[
             if len(unmerged) > 1:
                 waiting[sid] = f"stacks on one unmerged dependency at most: merge {', '.join(unmerged[1:])}"
                 continue
+            below = chain_below(states, sid)  # a stacked branch already holds their work
             clash = [owner for owner, files in claimed
-                     if owner != sid and owner not in deps and overlaps(st.get("files", []), files)]
+                     if owner != sid and owner not in below and overlaps(st.get("files", []), files)]
             if clash:
                 waiting[sid] = f"shares files with {', '.join(clash)}: starts once that is merged"
                 continue

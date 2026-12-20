@@ -269,6 +269,15 @@ class EngineTest(unittest.TestCase):
         self.assertIn("merge(beta)", log)
         self.assertEqual(lab.state("beta")["base"], "dev")
 
+    def test_a_chain_of_stacked_specs_sharing_files_builds_in_one_run(self):
+        lab = self.lab()
+        lab.spec("alpha", files=["src/*.py"])
+        lab.spec("beta", files=["src/*.py"], depends_on=["alpha"])
+        lab.spec("gamma", files=["src/*.py"], depends_on=["beta"])
+        lab.stip("run")
+        self.assertEqual(lab.state("gamma")["status"], "pr", lab.stip("run", "--dry-run").stdout)
+        self.assertEqual(lab.state("gamma")["base"], "bot/beta")
+
     def test_accept_on_github_uses_the_merge_method_the_repository_allows(self):
         lab = self.lab()
         lab.spec("alpha")
