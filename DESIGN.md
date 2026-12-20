@@ -128,7 +128,8 @@ The cockpit is the tech lead's terminal view of a Stip 3 project. These screens 
 
 - Purpose: check a proven PR by hand, then merge it or send it back.
 - Crumb right: `PR #8 · 517 lines · try 1/6 · $2.56 · 612k in · 41k out`.
-- Left: `PROVEN BY THE ENGINE` (each criterion, sign, id, title), `CI`, `REVIEW` (the findings left for you, the medium ones in full), `WHAT THE BUILDER DECIDED`.
+- The PR on GitHub holds only its public description; the engine's notes (evidence, review, decisions, cost) live on this screen.
+- Left: `PROVEN BY THE ENGINE` (each criterion, sign, id, title), then `EVIDENCE` with `on <commit>` (the first 10 characters): one line per command the engine ran, `✓` in `green` for exit 0 or `✗` in `red`, the command in `soft`, `→ exit <n>` in `dim`; a spec without a check shows `· no check` in `dim`; then each doc with `✓` or `✗ missing`. Then `CI`, `REVIEW` (the findings left for you, the medium ones in full, then the reviewer's note in `dim`), `WHAT THE BUILDER DECIDED` (each decision, its why under it in `dim`).
 - Right, `TRY IT` with `k/N ok · f failed`: one item per try scenario of the spec. `✓` ok, `·` not tried, `✗` failed with `you: <note>` in `red`. The selected item shows the try command (`$ <command>`). `enter` runs it, `space` marks it ok, `x` marks it failed and asks for a note.
 - Then `DECIDE`: `m` merge into `<base>`, `when all N are ok, or with a reason` (with an item not ok, `m` asks for the reason); `r` send it back, with the failed items and their notes; `d` the diff; `o` open on GitHub.
 - Keys: `↑↓` check · `enter` run · `space` ok · `x` failed · `m` merge · `r` send back · `d` diff · `esc` back · `h` help.
