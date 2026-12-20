@@ -113,8 +113,11 @@ func (m model) updateHome(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.row = min(max(0, len(h.items(m.m))-1), h.row+1)
 		}
 		return m, nil
-	case "left", "h":
+	case "left":
 		h.col = 0
+		return m, nil
+	case "h":
+		m.help = true
 		return m, nil
 	case "right", "tab":
 		h.col = 1
@@ -212,18 +215,23 @@ func (m model) headLines() []string {
 	name := sBold.Render("stip cockpit") + "  " + sDim.Render(version)
 	folder := sDim.Render(tildify(m.eng.Root))
 	if m.w < 100 || m.h < 32 {
-		return []string{header(m.w, name+"  "+folder, m.runLabel())}
+		return []string{header(m.w, name+"  "+folder, m.runLine())}
 	}
 	const padX, gap = 3, 3
 	infoW := m.w - 2 - 2*padX - logoW - gap
 	line := func(k, v string) string { return ellipsis(sDim.Render(fmt.Sprintf("%-11s", k))+v, infoW) }
+	run := []string{line("run", m.runLine())}
+	if m.m.Tokens != nil && lipgloss.Width(m.runLine()) > infoW-11 { // too narrow for one line: the tokens get their own
+		run = []string{line("run", m.runLabel()), line("tokens", tokenLine(*m.m.Tokens, " "))}
+	}
 	info := []string{name, ellipsis(folder, infoW), "",
-		line("project", sText.Render(m.m.Project)+sDim.Render(" › ")+sText.Render(m.m.Base)),
-		line("run", m.runLabel()),
+		line("project", sText.Render(m.m.Project)+sDim.Render(" › ")+sText.Render(m.m.Base))}
+	info = append(info, run...)
+	info = append(info,
 		line("needs you", m.needsLabel()),
 		line("progress", meter(m.m.MergedProgress, m.m.Progress, 24)+"  "+sDim.Render(fmt.Sprintf(
 			"%d %% proven  ·  %d %% merged  ·  criteria %d/%d  ·  specs %d/%d merged",
-			pct(m.m.Progress), pct(m.m.MergedProgress), m.m.Passing, m.m.Total, m.m.Merged, m.m.Count)))}
+			pct(m.m.Progress), pct(m.m.MergedProgress), m.m.Passing, m.m.Total, m.m.Merged, m.m.Count))))
 	logo := logoLines(m.seed, time.Since(m.start))
 	top := (len(logo) - len(info)) / 2
 	var rows []string
@@ -236,6 +244,14 @@ func (m model) headLines() []string {
 	}
 	st := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colLine).Padding(1, padX).Width(m.w - 2)
 	return strings.Split(st.Render(strings.Join(rows, "\n")), "\n")
+}
+
+// runLine is the run, its cost, then the tokens of every spec.
+func (m model) runLine() string {
+	if m.m == nil || m.m.Tokens == nil {
+		return m.runLabel()
+	}
+	return m.runLabel() + sDim.Render("  ·  tokens ") + tokenLine(*m.m.Tokens, " ")
 }
 
 func (m model) runLabel() string {
@@ -364,7 +380,9 @@ func (m model) viewHome() string {
 	if m.ask != nil {
 		b.WriteString(m.askBox() + "\n")
 	} else {
-		b.WriteString(keyBar(w, "quit", "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
+		// h help and q quit stay on the right, where a narrow terminal never cuts them.
+		right := sSoft.Render("h") + " " + sDim.Render("help  │  ") + sSoft.Render("q") + " " + sDim.Render("quit") + " "
+		b.WriteString(keyBarRight(w, right, "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
 			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓ ←→", "move") + "\n")
 	}
 	b.WriteString(m.statusLine())
@@ -496,13 +514,17 @@ func (m model) detail(w int) string {
 	}
 	add(kv("stage", stageLine(s.Stage), w, sText)...)
 	tries := fmt.Sprintf("try %d/%d", s.Attempts, s.MaxAttempts)
-	if s.Cost > 0 {
-		tries += fmt.Sprintf("  ·  $%.2f", s.Cost)
-	}
 	if s.Elapsed != nil {
-		tries += "  ·  " + clock(time.Duration(*s.Elapsed)*time.Second)
+		tries += " · " + minutes(*s.Elapsed)
 	}
-	add(kv("budget", tries, w, sText)...)
+	if s.Cost > 0 {
+		add(kv("COST", fmt.Sprintf("$%.2f · ", s.Cost)+tries, w, sText)...)
+	} else {
+		add(kv("budget", tries, w, sText)...)
+	}
+	if s.Tokens != nil {
+		add(tokenRow(*s.Tokens, w)...)
+	}
 	if s.Live.Activity != "" {
 		add(kv("agent", m.spin()+" "+s.Live.Activity, w, sAmber)...)
 	} else if s.Detail != "" {
@@ -521,24 +543,97 @@ func (m model) detail(w int) string {
 	if s.Warning != "" {
 		add(kv("inputs", s.Warning, w, sAmber)...)
 	}
-	if s.Try.Command != "" {
-		state := "not tried yet"
-		if s.tried() {
-			state = "tried"
-		}
-		add(kv("try", "$ "+s.Try.Command+"  ·  "+state, w, sText)...)
-	}
 	if s.PR != "" {
 		add(kv("PR", s.PR, w, sBlue)...)
 	}
 	if v, style := ciRow(s.CI); v != "" {
 		add(kv("CI", v, w, style)...)
 	}
-	add("", sDim.Render(fmt.Sprintf("criteria  %d/%d  ", s.Passing, s.Total))+dots(s.Passing, s.Total, 20))
-	for _, c := range s.Criteria {
-		add(kvMark(critMark(c), c.ID+" "+c.Text, w)...)
+	add(tryRow(s.Try, w)...)
+	if len(s.Criteria) > 0 {
+		add("", sDim.Render(fmt.Sprintf("ACCEPTANCE CRITERIA  %d/%d  ", s.Passing, s.Total))+dots(s.Passing, s.Total, 20))
+		for _, c := range s.Criteria {
+			add(kvMark(critSign(c), c.ID+" "+c.name(), w)...)
+		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// tryRow is where the manual try of the PR stands, from the engine's
+// checklist: nothing tried, a failure, or every check ok. A spec without
+// checks (no scenario, or an older engine) has no try row.
+func tryRow(t TryKit, w int) []string {
+	n := len(t.Checks)
+	if n == 0 {
+		return nil
+	}
+	ok, failed := t.tally()
+	const open = " · p opens the checklist"
+	sign, text := sFaint.Render("·"), fmt.Sprintf("not tried 0/%d checks", n)+open
+	switch {
+	case failed > 0:
+		sign, text = sRed.Render("✗"), fmt.Sprintf("%d failed · %d/%d ok", failed, ok, n)+open
+	case ok == n:
+		sign, text = sGreen.Render("✓"), fmt.Sprintf("tried %d/%d ok", ok, n)
+	case ok > 0:
+		text = fmt.Sprintf("tried %d/%d checks", ok, n) + open
+	}
+	var out []string
+	for i, l := range wrap(text, max(10, w-12)) {
+		key, lead := "", "  "
+		if i == 0 {
+			key, lead = "try", sign+" "
+		}
+		out = append(out, sDim.Render(padRight(key, 10))+lead+sText.Render(l))
+	}
+	return out
+}
+
+// tokenRow is the detail's TOKENS row: one line, or one figure per line
+// when the column is too narrow for the three.
+func tokenRow(t Tokens, w int) []string {
+	key := sDim.Render(padRight("TOKENS", 10))
+	for _, sep := range []string{" · ", " "} {
+		if line := tokenLine(t, sep); lipgloss.Width(line) <= w-10 {
+			return []string{key + line}
+		}
+	}
+	blank := strings.Repeat(" ", 10)
+	return []string{key + tokenPart(t.In, "in"), blank + tokenPart(t.Out, "out"), blank + tokenPart(t.Cache, "cache")}
+}
+
+// tokenLine is "<in> in <out> out <cache> cache": numbers in soft, words in dim.
+func tokenLine(t Tokens, sep string) string {
+	return tokenPart(t.In, "in") + sDim.Render(sep) + tokenPart(t.Out, "out") + sDim.Render(sep) + tokenPart(t.Cache, "cache")
+}
+
+func tokenPart(n float64, word string) string {
+	return sSoft.Render(tokens(n)) + sDim.Render(" "+word)
+}
+
+// tokens writes a token count as DESIGN.md#typography says: the plain number
+// under 1,000, rounded thousands under a million (186k), then millions with
+// two decimals and no trailing zero (2.41M, 1.1M).
+func tokens(n float64) string {
+	if n < 0 {
+		n = 0
+	}
+	if n < 999.5 {
+		return strconv.Itoa(int(n + 0.5))
+	}
+	if k := int(n/1000 + 0.5); k < 1000 {
+		return strconv.Itoa(k) + "k"
+	}
+	return strconv.FormatFloat(float64(int(n/10000+0.5))/100, 'f', -1, 64) + "M"
+}
+
+// minutes is a duration in a detail: "28 min", "2 h 05 min".
+func minutes(seconds float64) string {
+	min := int(seconds/60 + 0.5)
+	if min >= 60 {
+		return fmt.Sprintf("%d h %02d min", min/60, min%60)
+	}
+	return fmt.Sprintf("%d min", min)
 }
 
 // ciRow is the value of the detail's CI row and its colour; "" when the PR
@@ -624,6 +719,26 @@ func critMark(c Criterion) string {
 		return sRed.Render("✗")
 	}
 	return sFaint.Render("·")
+}
+
+// critSign is a criterion's sign on the home: ✓ proven in green, ✗ failed
+// in red, · not run yet.
+func critSign(c Criterion) string {
+	switch {
+	case c.OK:
+		return sGreen.Render("✓")
+	case c.Known:
+		return sRed.Render("✗")
+	}
+	return sFaint.Render("·")
+}
+
+// name is the criterion's title, or its text when it has none.
+func (c Criterion) name() string {
+	if strings.TrimSpace(c.Title) != "" {
+		return c.Title
+	}
+	return c.Text
 }
 
 func stageLine(stage int) string {
