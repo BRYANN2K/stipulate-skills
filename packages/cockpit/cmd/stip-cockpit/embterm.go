@@ -59,7 +59,7 @@ type termWatchMsg struct {
 }
 
 func (t *embTerm) poll() tea.Cmd {
-	if t.watch == nil {
+	if t.watch == nil || replaying { // a replay starts no timer
 		return nil
 	}
 	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return termWatchMsg{t, t.watch()} })

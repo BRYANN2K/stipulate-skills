@@ -76,8 +76,12 @@ func newModel(eng Engine) model {
 		home: &homeModel{}, spec: &specModel{}, pr: &prModel{}, live: newLive()}
 }
 
-// The spinner and the logo turn at 80 ms, as in sbx-burner.
+// The spinner and the logo turn at 80 ms, as in sbx-burner. A replay has no
+// clock: it starts no timer, so it never sleeps on one.
 func tick() tea.Cmd {
+	if replaying {
+		return nil
+	}
 	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
 }
 

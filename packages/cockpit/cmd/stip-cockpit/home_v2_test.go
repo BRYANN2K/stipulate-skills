@@ -228,3 +228,29 @@ func TestEveryHelpLineFitsItsBox(t *testing.T) {
 		}
 	}
 }
+
+func TestAWideHeaderWithALongRunLabelAndNoTokensStillDraws(t *testing.T) {
+	m := v2(t, "")
+	m.w, m.h = 100, 40
+	m.m.Run.Label = "run interrupted while the builder of beta was fixing the reviewer's findings, try 3 of 6"
+	view := plain(m) // an older engine sends no tokens: the header must not look for them
+	if strings.Contains(view, "tokens ") || !strings.Contains(view, "run interrupted") {
+		t.Fatalf("the run line should be cut, with no token line:\n%s", view)
+	}
+	for _, l := range strings.Split(view, "\n") {
+		if lipgloss.Width(l) > m.w {
+			t.Fatalf("a line is wider than the window: %q", l)
+		}
+	}
+}
+
+func TestAReplayStartsNoTimer(t *testing.T) {
+	replaying = true
+	defer func() { replaying = false }()
+	if tick() != nil {
+		t.Fatal("a replay has no clock: tick should start no timer")
+	}
+	if (&embTerm{watch: func() bool { return false }}).poll() != nil {
+		t.Fatal("a replay should not wait on a terminal's watcher")
+	}
+}
