@@ -22,7 +22,7 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
 
    Commit those files.
 3. **Argue it out**, then say "go spec". The agent writes the drafts under `.stip/drafts/<id>/` and runs their tests with `python3 .stip/stip.py draft-test <id>`. They must fail.
-4. **Approve** each spec you accept: `python3 .stip/stip.py approve <id>`.
+4. **Approve** each spec you accept: `python3 .stip/stip.py approve <id>`, or say so in the chat ("I approve events-log") and the agent runs it for you.
 5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits.
 6. **Watch it** if you like: `python3 .stip/stip.py tui` (see [The monitor](#the-monitor)).
 7. **Review in the morning**:
@@ -161,7 +161,7 @@ For the base and each `promotion` branch, `protect` prints one `gh api --method 
 
 `protect --apply` runs those commands, and no other `gh` write, with the body on stdin. It prints the result per branch and exits 1 if one failed. It needs `gh`, logged in with admin rights on the repository, and a branch must exist on GitHub before it can be protected: a missing branch fails with a hint, the other branches are still protected, and the run exits 1. The default `promotion` is `["staging", "main"]`, so in a repository that has only the base, set `"promotion": []` before `protect --apply` (or push the missing branches). Push the workflow first: a required check that never runs blocks every PR.
 
-`protect` is a human command, like `approve` and `accept`: it refuses to run for an agent started by Stip, and `init` writes a Claude Code deny rule for it. To lift a rule in an emergency, use the branch settings on GitHub, or `gh api --method DELETE repos/{owner}/{repo}/branches/<branch>/protection`.
+`protect` is a human command, like `approve` and `accept`: it refuses to run for an agent started by Stip, and `init` writes a Claude Code deny rule for it (unlike `approve` and `reject`, it cannot be asked for in the chat). To lift a rule in an emergency, use the branch settings on GitHub, or `gh api --method DELETE repos/{owner}/{repo}/branches/<branch>/protection`.
 
 **The `promotion` key** in `.stip/config.json` lists the branches above the base, in promotion order. Its default is `["staging", "main"]`, so with the base `dev` the workflow and the rules cover `dev`, `staging` and `main`. Set it to `[]` when the base is your only long-lived branch. A branch listed twice, or equal to the base, counts once.
 
@@ -218,7 +218,7 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - what builders may decide alone;
    - the files and docs the spec owns;
    - its dependencies and a try kit.
-2. **Approve** (you). `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. Approval is refused while questions are open, while the template is still there, or when the tests already pass.
+2. **Approve** (you). `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. Approval is refused while questions are open, while the template is still there, or when the tests already pass. You can also approve in the chat: name the spec ("I approve events-log", "je valide events-log") and the agent runs `approve <id> --said "<your words>"`. The engine keeps your words under `said` in the `approved` entry of the spec's history, shown by `status --json`. The agent only does this on your explicit word naming the spec.
 3. **Build** (`stip-build`, or `python3 .stip/stip.py run`, run directly or from a schedule). For each ready spec, the engine:
    - creates a branch `bot/<id>` and a worktree with the approved contract committed;
    - starts one fresh builder process per attempt;
@@ -226,7 +226,7 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
    - opens a draft PR, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub.
-4. **Morning review** (you). Use `status`, `try <id> [--run]`, then `accept <id>` to merge, `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. The next run resumes a spec once its question is answered.
+4. **Morning review** (you). Use `status`, `try <id> [--run]`, then `accept <id>` to merge, `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
 
 ## Trying a PR
 
@@ -272,7 +272,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 
 - **Evidence is the engine's, not the agent's.** "Green" means the acceptance tests and the repository checks passed and every listed doc changed, all measured by the engine on the PR's commit.
 - **The contract cannot drift.** Any change to the contract, the acceptance tests or the project inputs is reverted and costs an attempt. A draft edited after approval, or a cited text changed on the base branch, needs a new approval.
-- **Only the human approves, answers, rejects, merges (a spec or a promotion) and sets the branch rules.** Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. `init` also writes Claude Code deny rules for them.
+- **Only the human approves, answers, rejects, merges (a spec or a promotion) and sets the branch rules.** Builders and reviewers are blocked twice. Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. The engine also passes every agent it starts with the `claude` command deny rules for `approve`, `answer`, `reject`, `accept`, `protect` and `gh pr merge`, in its `--settings`. The agent of your own conversation is different: it may run `approve` and `reject` when you say so in the chat, with your words recorded by `--said`, so `init` writes project deny rules in `.claude/settings.json` only for `answer`, `accept`, `protect` and `gh pr merge` (and for edits to approved specs and acceptance tests). Run again, `init` removes the `approve` and `reject` rules an older version wrote and keeps every other rule. To keep your own agent from approving, add `"Bash(*stip.py approve*)"` and `"Bash(*stip.py reject*)"` back to `permissions.deny` and do not run `init` again, or put them in `.claude/settings.local.json`, which `init` never touches.
 - **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files runs alone.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, session).
@@ -293,7 +293,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
 
-The default agents are `claude -p --permission-mode auto --output-format json --setting-sources project,local --strict-mcp-config`, with `--model sonnet` added for the reviewer. Leaving out the user's settings and MCP servers makes a run behave the same on every machine. It also keeps personal hooks out of the night. Claude Code also reads instruction files from the folders above the repository, for instance `~/.claude/CLAUDE.md` when the project sits under the home folder. So the engine passes `--settings` with `claudeMdExcludes` listing those files, and only the repository's own instructions apply (`"isolate": false` turns this off). The engine reads cost and session from Claude's JSON output. Any other CLI that takes a prompt and prints the agent's reply works too, though without cost tracking.
+The default agents are `claude -p --permission-mode auto --output-format json --setting-sources project,local --strict-mcp-config`, with `--model sonnet` added for the reviewer. Leaving out the user's settings and MCP servers makes a run behave the same on every machine. It also keeps personal hooks out of the night. Claude Code also reads instruction files from the folders above the repository, for instance `~/.claude/CLAUDE.md` when the project sits under the home folder. So the engine passes `--settings` with `claudeMdExcludes` listing those files, and only the repository's own instructions apply (`"isolate": false` turns this off). The same `--settings` carries the deny rules for the human's commands, with or without `isolate`. An agent command that already has its own `--settings` is left as it is. The engine reads cost and session from Claude's JSON output. Any other CLI that takes a prompt and prints the agent's reply works too, though without cost tracking.
 
 The builder ends its reply with `{"status": "done" | "park", "decisions": [{"decision", "why"}], "question"}`. The reviewer ends with `{"verdict": "ok" | "changes", "findings": [{"where", "problem", "severity"}]}`. A reply without that object counts as saying nothing, and the engine's tests still decide.
 

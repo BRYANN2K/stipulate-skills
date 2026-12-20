@@ -1,6 +1,6 @@
 ---
 name: stip-build
-description: Start the unattended Stip 3 build of every approved contract, follow it, and present the morning review (draft PRs, evidence, parked questions, try kits). Use when the user asks to run the build, build tonight, or see what the last run produced. Approving, answering and merging stay with the user.
+description: Start the unattended Stip 3 build of every approved contract, follow it, and present the morning review (draft PRs, evidence, parked questions, try kits). Use when the user asks to run the build, build tonight, or see what the last run produced. Answering and merging stay with the user, and so does every decision.
 license: Apache-2.0
 metadata:
   version: "3.0.0-preview"
@@ -27,6 +27,8 @@ When the run ends, read `python3 .stip/stip.py status`. Present each spec in one
 - **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
 - **Waiting or error**: the reason the engine gives.
 
-Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and merges with `! python3 .stip/stip.py accept <id>`, or sends it back with `reject`. Merging a PR can unblock waiting specs, so offer another run afterwards.
+Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and merges with `! python3 .stip/stip.py accept <id>`, or sends it back. Merging a PR can unblock waiting specs, so offer another run afterwards.
 
-Approving, answering, rejecting and merging are the user's commands. Never run `approve`, `answer`, `reject`, `accept` or `gh pr merge`.
+Every decision is the user's. When the user says in the chat that they send back a spec they name, run `python3 .stip/stip.py reject <id> "<reason>" --said "<their words>"` for exactly that spec, quoting their message as written; the same holds for approving a named spec with `python3 .stip/stip.py approve <id> --said "<their words>"`. Do not do either on inference, on silence or on your own judgment. The cockpit and the terminal remain possible.
+
+Answering and merging are the user's own commands. Never run `answer`, `accept` or `gh pr merge`, even when the user asks in the chat: give them the command to type.
