@@ -1,0 +1,33 @@
+{
+  "id": "cockpit-pr-narrow",
+  "title": "fit the PR screen in a narrow terminal",
+  "type": "feat",
+  "scope": "cockpit",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "agent-time"
+  ],
+  "files": [
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [
+    "packages/cockpit/README.md"
+  ],
+  "risk": "low",
+  "max_attempts": 4,
+  "max_cost_usd": 5.0,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go build -o /tmp/stip-cockpit ./cmd/stip-cockpit && cd ../.. && /tmp/stip-cockpit",
+    "scenarios": [
+      "Make the terminal under 100 columns and open a PR (p): one column, TRY IT first, then the engine's sections.",
+      "space, x and m work there as on a wide screen.",
+      "Widen the terminal past 100 columns: the two columns come back.",
+      "Failure case: a review with a note and no verdict still shows the note."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#pr-checklist"
+  ]
+}
