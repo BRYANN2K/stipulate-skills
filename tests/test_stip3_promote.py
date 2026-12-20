@@ -145,6 +145,29 @@ class PromoteUnitTest(unittest.TestCase):
         self.assertIn("origin", p.stderr)
         self.assertEqual(self.gh_calls(), [])
 
+    def test_a_branch_deleted_on_origin_from_elsewhere_is_refused(self):
+        land(self.lab, "alpha")
+        self.add_origin()
+        self.lab.git("fetch", "-q", "origin")  # this clone still tracks origin/staging
+        other = self.tmp / "other"
+        subprocess.run(["git", "clone", "-q", str(self.tmp / "origin.git"), str(other)], check=True)
+        subprocess.run(["git", "push", "-q", "origin", "--delete", "staging"], cwd=other, env=self.lab.env,
+                       check=True, capture_output=True)
+        p = self.promote("staging", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("Branch staging does not exist on origin", p.stderr)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_an_unwritable_state_dir_still_prints_the_url(self):
+        land(self.lab, "alpha")
+        self.add_origin()
+        self.state.write_text("a file where the state directory goes")
+        p = self.promote("staging", check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(PR_URL, p.stdout)
+        self.assertIn("event not written", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+
     def test_a_failed_gh_exits_1_and_writes_no_event(self):
         land(self.lab, "alpha")
         self.add_origin()

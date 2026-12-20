@@ -1762,7 +1762,8 @@ def cmd_promote(s: Stip, a) -> None:
         raise StipError("No origin remote: a promotion pull request needs one. "
                         f"To read what it would carry: stip.py promote {a.target} --dry-run")
     if remote:
-        f = run(["git", "fetch", "-q", "origin"], s.root)
+        # --prune: a branch deleted on origin must not survive here as a stale origin/<branch>
+        f = run(["git", "fetch", "-q", "--prune", "origin"], s.root)
         if f.code != 0:
             raise StipError(f"git fetch origin failed, so the comparison would be stale:\n{tail(f.err.strip(), 1000)}")
     refs = {}
@@ -1812,7 +1813,10 @@ def cmd_promote(s: Stip, a) -> None:
             note = f"Promotion pull request opened: {url}"
         note += "\nMerging it is yours, on GitHub."
         result["pr"] = url
-        s.state_dir.mkdir(parents=True, exist_ok=True)
+        try:  # the pull request exists by now: a state directory that cannot be made must not hide its URL
+            s.state_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass  # emit reports the event it could not write
         s.emit("promotion", url=url, source=source, target=a.target)
     if a.json:
         print(json.dumps(result, ensure_ascii=False, indent=1))
