@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,68 +19,127 @@ var isMac = runtime.GOOS == "darwin"
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// The home screen is sbx-burner's home, for specs: the logo box, then three
-// joined columns. VIEW groups the specs, SPEC lists the view, and the last
-// column shows the selected spec in detail.
-
-var views = []string{"needs you", "in progress", "PR", "merged", "drafts", "all"}
+// The home screen is sbx-burner's home, for specs: the logo box, then two
+// joined columns. The first lists every spec in groups, as DESIGN.md#home
+// shows it (what needs you, what builds, what waits, the drafts, what is
+// merged); the second shows the selected spec in detail.
 
 type homeModel struct {
-	col  int // 0: VIEW, 1: SPEC
-	view int
-	row  int
+	row int    // the cursor, counted over the items of every group
+	id  string // the item under the cursor, followed when the project is read again
+	grp string
 }
 
-// item is one row of the SPEC column.
+// item is one row of the list.
 type item struct {
 	id    string
-	kind  string // the reason it needs you, in "needs you"
+	kind  string // the reason it needs you, under NEEDS YOU
 	draft bool
+	group string
+}
+
+// group is a titled part of the list.
+type group struct {
+	title string
+	items []item
+}
+
+const (
+	grpNeeds    = "NEEDS YOU"
+	grpBuilding = "BUILDING"
+	grpWaiting  = "WAITING"
+	grpDrafts   = "DRAFTS"
+	grpMerged   = "MERGED"
+)
+
+// groups places every spec and draft: each item of needs_you under NEEDS
+// YOU, in the engine's order; a spec that builds or resumes, and a PR that
+// does not need you (its CI still runs), under BUILDING; an approved spec
+// not started under WAITING; a draft that does not need you under DRAFTS,
+// which is left out when empty; a merged spec under MERGED, the latest first.
+func (m *Model) groups() []group {
+	needs, building, waiting := group{title: grpNeeds}, group{title: grpBuilding}, group{title: grpWaiting}
+	drafts, merged := group{title: grpDrafts}, group{title: grpMerged}
+	needed := map[string]bool{}
+	for _, n := range m.NeedsYou {
+		needed[n.ID] = true
+		needs.items = append(needs.items, item{id: n.ID, kind: n.Kind, draft: m.draft(n.ID) != nil && m.spec(n.ID) == nil, group: grpNeeds})
+	}
+	var sentBack []item
+	for _, s := range m.Specs {
+		switch s.Status {
+		case "building", "resume":
+			building.items = append(building.items, item{id: s.ID, group: grpBuilding})
+		case "approved":
+			waiting.items = append(waiting.items, item{id: s.ID, group: grpWaiting})
+		case "merged":
+			merged.items = append(merged.items, item{id: s.ID, group: grpMerged})
+		case "rejected": // sent back to its contract: its draft stands for it, when it has one
+			if !needed[s.ID] && m.draft(s.ID) == nil {
+				sentBack = append(sentBack, item{id: s.ID, group: grpDrafts})
+			}
+		default: // a PR; or a state the engine did not put in needs_you, so that no spec is hidden
+			if !needed[s.ID] {
+				building.items = append(building.items, item{id: s.ID, group: grpBuilding})
+			}
+		}
+	}
+	for _, d := range m.Drafts {
+		if !needed[d.ID] {
+			drafts.items = append(drafts.items, item{id: d.ID, draft: m.spec(d.ID) == nil, group: grpDrafts})
+		}
+	}
+	drafts.items = append(drafts.items, sentBack...)
+	sort.SliceStable(merged.items, func(i, j int) bool {
+		return m.spec(merged.items[i].id).lastAt() > m.spec(merged.items[j].id).lastAt()
+	})
+	out := []group{needs, building, waiting}
+	if len(drafts.items) > 0 {
+		out = append(out, drafts)
+	}
+	return append(out, merged)
+}
+
+// lastAt is when the spec last changed: for a merged spec, when it was merged.
+func (s *Spec) lastAt() string {
+	if s == nil || len(s.History) == 0 {
+		return ""
+	}
+	return s.History[len(s.History)-1].At
 }
 
 func (h *homeModel) items(m *Model) []item {
 	var out []item
-	add := func(s Spec) { out = append(out, item{id: s.ID}) }
-	switch views[h.view] {
-	case "needs you":
-		for _, n := range m.NeedsYou {
-			out = append(out, item{id: n.ID, kind: n.Kind, draft: m.draft(n.ID) != nil && m.spec(n.ID) == nil})
-		}
-	case "in progress":
-		for _, s := range m.Specs {
-			if s.Status != "pr" && s.Status != "merged" && s.Status != "rejected" {
-				add(s)
-			}
-		}
-	case "PR":
-		for _, s := range m.Specs {
-			if s.Status == "pr" {
-				add(s)
-			}
-		}
-	case "merged":
-		for _, s := range m.Specs {
-			if s.Status == "merged" {
-				add(s)
-			}
-		}
-	case "drafts":
-		for _, d := range m.Drafts {
-			out = append(out, item{id: d.ID, draft: true})
-		}
-	default:
-		for _, s := range m.Specs {
-			add(s)
-		}
-		for _, d := range m.Drafts {
-			out = append(out, item{id: d.ID, draft: true})
-		}
+	for _, g := range m.groups() {
+		out = append(out, g.items...)
 	}
 	return out
 }
 
+// clamp keeps the cursor on its spec when the project is read again: a spec
+// that changed group is followed, one that left the list gives its row away.
 func (h *homeModel) clamp(m *Model) {
-	h.row = min(h.row, max(0, len(h.items(m))-1))
+	its := h.items(m)
+	if h.id != "" && (h.row >= len(its) || its[h.row].id != h.id) {
+		found := -1
+		for i, it := range its {
+			if it.id == h.id && (found < 0 || it.group == h.grp) {
+				found = i
+			}
+		}
+		if found >= 0 {
+			h.row = found
+		}
+	}
+	h.row = max(0, min(h.row, len(its)-1))
+	h.remember(its)
+}
+
+func (h *homeModel) remember(its []item) {
+	h.id, h.grp = "", ""
+	if h.row < len(its) {
+		h.id, h.grp = its[h.row].id, its[h.row].group
+	}
 }
 
 func (h *homeModel) current(m *Model) (item, bool) {
@@ -100,27 +161,18 @@ func (m model) updateHome(msg tea.Msg) (tea.Model, tea.Cmd) {
 	h := m.home
 	switch k.String() {
 	case "up", "k":
-		if h.col == 0 {
-			h.view, h.row = max(0, h.view-1), 0
-		} else {
-			h.row = max(0, h.row-1)
-		}
+		h.row = max(0, h.row-1)
+		h.remember(h.items(m.m))
 		return m, nil
 	case "down", "j":
-		if h.col == 0 {
-			h.view, h.row = min(len(views)-1, h.view+1), 0
-		} else {
-			h.row = min(max(0, len(h.items(m.m))-1), h.row+1)
-		}
-		return m, nil
-	case "left":
-		h.col = 0
+		its := h.items(m.m)
+		h.row = min(max(0, len(its)-1), h.row+1)
+		h.remember(its)
 		return m, nil
 	case "h":
 		m.help = true
 		return m, nil
-	case "right", "tab":
-		h.col = 1
+	case "left", "right", "tab": // one list: there is no other column to go to
 		return m, nil
 	}
 	it, ok := h.current(m.m)
@@ -130,10 +182,6 @@ func (m model) updateHome(msg tea.Msg) (tea.Model, tea.Cmd) {
 	s := m.m.spec(it.id)
 	switch k.String() {
 	case "enter":
-		if h.col == 0 {
-			h.col = 1
-			return m, nil
-		}
 		return m.open(it.id, "")
 	case "c":
 		return m.open(it.id, "contract")
@@ -310,7 +358,6 @@ func needNoun(kind string, n int) string {
 func pct(f float64) int { return int(clamp(f)*100 + 0.5) }
 
 func (m model) viewHome() string {
-	h := m.home
 	w := m.w
 	var b strings.Builder
 	b.WriteString(strings.Join(m.headLines(), "\n") + "\n")
@@ -319,60 +366,14 @@ func (m model) viewHome() string {
 		bodyH -= 4
 	}
 	bodyH = max(6, bodyH)
-	viewW, listW := 22, 34
+	listW := 56
 	showDetail := w >= 100
 	if !showDetail {
-		listW = w - viewW
+		listW = w
 	}
-	detW := w - viewW - listW
+	detW := w - listW
 
-	var vl []string
-	vl = append(vl, sDim.Render("VIEW"))
-	for i, v := range views {
-		h2 := *h
-		h2.view = i
-		n := len(h2.items(m.m))
-		label := fmt.Sprintf("%-12s", v) + sDim.Render(fmt.Sprintf("%3d", n))
-		if v == "needs you" && n > 0 {
-			label = sAmber.Render(fmt.Sprintf("%-12s", v)) + sAmber.Render(fmt.Sprintf("%3d", n))
-		}
-		switch {
-		case i == h.view && h.col == 0:
-			vl = append(vl, sel(viewW-4, "❯ "+label))
-		case i == h.view:
-			vl = append(vl, sText.Render("› ")+label)
-		default:
-			vl = append(vl, "  "+sSoft.Render(label))
-		}
-	}
-
-	var sl []string
-	sl = append(sl, sDim.Render("SPEC"))
-	its := h.items(m.m)
-	visible := bodyH - 3
-	start := 0
-	if h.row >= visible {
-		start = h.row - visible + 1
-	}
-	for i := start; i < len(its) && i < start+visible; i++ {
-		it := its[i]
-		mark, label := m.rowMark(it)
-		name := truncate(it.id, listW-18)
-		row := mark + " " + padRight(name, listW-18) + " " + label
-		if i == h.row && h.col == 1 {
-			sl = append(sl, sel(listW-4, "❯ "+row))
-		} else {
-			sl = append(sl, "  "+row)
-		}
-	}
-	if len(its) == 0 {
-		sl = append(sl, sDim.Render("  "+emptyView(views[h.view])))
-	}
-
-	cols := []string{
-		col(viewW, bodyH, strings.Join(vl, "\n"), "left"),
-		col(listW, bodyH, strings.Join(sl, "\n"), mid(showDetail)),
-	}
+	cols := []string{col(listW, bodyH, strings.Join(m.homeList(listW-4, bodyH-2), "\n"), map[bool]string{true: "left", false: ""}[showDetail])}
 	if showDetail {
 		cols = append(cols, col(detW, bodyH, m.detail(detW-4), "right"))
 	}
@@ -383,60 +384,142 @@ func (m model) viewHome() string {
 		// h help and q quit stay on the right, where a narrow terminal never cuts them.
 		right := sSoft.Render("h") + " " + sDim.Render("help  │  ") + sSoft.Render("q") + " " + sDim.Render("quit") + " "
 		b.WriteString(keyBarRight(w, right, "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
-			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓ ←→", "move") + "\n")
+			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓", "move") + "\n")
 	}
 	b.WriteString(m.statusLine())
 	return b.String()
 }
 
-func mid(detail bool) string {
-	if detail {
-		return "mid"
-	}
-	return "right"
-}
-
-func emptyView(v string) string {
-	switch v {
-	case "needs you":
-		return "nothing waits for you"
-	case "drafts":
-		return "no draft: /stip-define writes them"
-	}
-	return "none"
-}
-
-// rowMark is a spec's glyph and short status for the SPEC column. Text
-// symbols only, no emoji (sbx-burner's rule).
-func (m model) rowMark(it item) (string, string) {
-	if it.kind != "" {
-		switch it.kind {
-		case "question":
-			return sAmber.Render("?"), sAmber.Render("question")
-		case "review":
-			return sViolet.Render("◆"), sViolet.Render("review")
-		case "unproven":
-			return sRed.Render("!"), sRed.Render("not proven")
-		case "changed":
-			return sRed.Render("!"), sRed.Render("changed")
-		case "approve":
-			return sBlue.Render("○"), sBlue.Render("approve")
-		case "error":
-			return sRed.Render("✗"), sRed.Render("error")
-		case "ci":
-			return sRed.Render("✗"), sRed.Render("CI red")
-		case "warning":
-			return sAmber.Render("!"), sAmber.Render("input")
+// homeList is the list in groups, w cells wide: a title per group, then its
+// rows, or what an empty group says. A list longer than h lines scrolls with
+// the cursor.
+func (m model) homeList(w, h int) []string {
+	groups := m.m.groups()
+	nameW := 8
+	for _, g := range groups {
+		for _, it := range g.items {
+			nameW = max(nameW, lipgloss.Width(it.id))
 		}
+	}
+	nameW = min(nameW, 24, max(8, w-18))
+	var lines []string
+	at, n := 0, 0 // the cursor's line, and the items counted so far
+	for gi, g := range groups {
+		if gi > 0 {
+			lines = append(lines, "")
+		}
+		title := sDim.Render(g.title)
+		if len(g.items) > 0 {
+			if g.title == grpNeeds {
+				title = sAmber.Render(g.title)
+			}
+			title += sDim.Render("  " + itoa(len(g.items)))
+		}
+		lines = append(lines, title)
+		if len(g.items) == 0 {
+			empty := "none"
+			if g.title == grpNeeds {
+				empty = "nothing waits for you"
+			}
+			lines = append(lines, sDim.Render("  "+empty))
+		}
+		for _, it := range g.items {
+			mark, note := m.rowMark(it)
+			row := mark + " " + padRight(truncate(it.id, nameW), nameW) + " " + ellipsis(note, w-nameW-5)
+			if n == m.home.row {
+				at = len(lines)
+				lines = append(lines, sel(w, "❯ "+row))
+			} else {
+				lines = append(lines, "  "+row)
+			}
+			n++
+		}
+	}
+	if h > 0 && at >= h {
+		lines = lines[at-h+1:]
+	}
+	return lines
+}
+
+var ciCountRE = regexp.MustCompile(`CI \d+/\d+`)
+
+// ciCount is a running CI as "CI k/n", k checks done of n: in the engine's
+// words when its detail says so, or else counted from the checks.
+func ciCount(s *Spec) string {
+	if c := ciCountRE.FindString(s.Detail); c != "" {
+		return c
+	}
+	var counted, done int
+	for _, c := range s.CI.Checks {
+		if s.CI.counts(c) {
+			counted++
+			if c.Bucket != "pending" {
+				done++
+			}
+		}
+	}
+	return fmt.Sprintf("CI %d/%d", done, counted)
+}
+
+// prNumber is the spec's PR as "#8", or "" when it has no numbered PR.
+func prNumber(s *Spec) string {
+	if s != nil && strings.HasPrefix(s.PRLabel, "#") {
+		return s.PRLabel
+	}
+	return ""
+}
+
+// rowMark is a row's glyph and what the list says after its id: the reason
+// and the PR number under NEEDS YOU, the step or the CI under BUILDING, what
+// it waits for under WAITING. Text symbols only, no emoji (sbx-burner's rule).
+func (m model) rowMark(it item) (string, string) {
+	s := m.m.spec(it.id)
+	if it.kind != "" {
+		mark, label := needMark(it.kind)
+		if pr := prNumber(s); pr != "" {
+			label += sDim.Render("  " + pr)
+		}
+		return mark, label
 	}
 	if it.draft {
 		return sBlue.Render("○"), sBlue.Render("draft")
 	}
-	s := m.m.spec(it.id)
 	if s == nil {
 		return " ", ""
 	}
+	switch {
+	case it.group == grpBuilding && s.Status == "building" && s.Live.Step != "":
+		return sAmber.Render(m.spin()), sAmber.Render(s.Live.Step)
+	case it.group == grpBuilding && s.Status == "pr" && s.CI.State == "pending":
+		return sAmber.Render(m.spin()), sAmber.Render(ciCount(s)) + sDim.Render(strings.TrimRight("  "+prNumber(s), " "))
+	case it.group == grpWaiting && s.Detail != "":
+		return sBlue.Render("○"), sDim.Render(s.Detail)
+	case it.group == grpMerged && prNumber(s) != "":
+		return sDim.Render("✓"), sDim.Render(prNumber(s))
+	}
 	return statusMark(m, s)
+}
+
+func needMark(kind string) (string, string) {
+	switch kind {
+	case "question":
+		return sAmber.Render("?"), sAmber.Render("question")
+	case "review":
+		return sViolet.Render("◆"), sViolet.Render("review")
+	case "unproven":
+		return sRed.Render("!"), sRed.Render("not proven")
+	case "changed":
+		return sRed.Render("!"), sRed.Render("changed")
+	case "approve":
+		return sBlue.Render("○"), sBlue.Render("approve")
+	case "error":
+		return sRed.Render("✗"), sRed.Render("error")
+	case "ci":
+		return sRed.Render("✗"), sRed.Render("CI red")
+	case "warning":
+		return sAmber.Render("!"), sAmber.Render("input")
+	}
+	return sAmber.Render("!"), sAmber.Render(kind)
 }
 
 func statusMark(m model, s *Spec) (string, string) {

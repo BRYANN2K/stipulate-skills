@@ -107,7 +107,7 @@ func TestHOpensTheHelpOverTheHomeAndHOrEscClosesIt(t *testing.T) {
 		t.Fatalf("the help changes the screen's height to %d", got)
 	}
 	m, _ = press(t, m, "down") // a key of the home does nothing behind the help
-	if m.home.view != 0 || !m.help {
+	if m.home.row != 0 || !m.help {
 		t.Fatal("the help should swallow the home's keys")
 	}
 	for _, k := range []string{"h", "esc"} {
@@ -115,16 +115,6 @@ func TestHOpensTheHelpOverTheHomeAndHOrEscClosesIt(t *testing.T) {
 		if view := plain(closed); strings.Contains(view, "The signs") || !strings.Contains(view, "ACCEPTANCE CRITERIA") {
 			t.Errorf("%s should close the help:\n%s", k, view)
 		}
-	}
-}
-
-func TestTheArrowsStillMoveBetweenTheColumns(t *testing.T) {
-	m, _ := press(t, v2(t, ""), "right")
-	if m.home.col != 1 {
-		t.Fatal("right should go to the SPEC column")
-	}
-	if m, _ = press(t, m, "left"); m.home.col != 0 {
-		t.Fatal("left should go back to the VIEW column")
 	}
 }
 
