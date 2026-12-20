@@ -1,7 +1,7 @@
 {
   "base": "stip3",
   "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
-  "check": "bash scripts/check.sh",
+  "check": "bash scripts/check_fast.sh",
   "max_parallel": 3,
   "max_attempts": 6,
   "max_cost_usd": 10.0,
@@ -34,5 +34,6 @@
       "sonnet"
     ]
   },
-  "test_timeout_s": 1200
+  "test_timeout_s": 1200,
+  "ci_poll_s": 20
 }
