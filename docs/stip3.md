@@ -88,7 +88,7 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
 
 ## For tools and bots
 
-- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)). A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)). At the top level, `builder_sandbox` is the burner recipe the builders run in, or `null` (see [Builders in a sandbox](#builders-in-a-sandbox)). A field only changes meaning or goes away with a new `schema_version`.
 - `status --json` gives `tokens` next to `cost`, on every spec and at the top level: what the agent steps used, as three integers. The engine reads them from the `usage` of each agent's result (Claude Code's `--output-format json` or `stream-json`):
 
   | Key | Counts | From `usage` |
@@ -568,6 +568,56 @@ python3 .stip/stip.py qa <id>
 
 **A real run needs sbx-burner.** Install it so that `burner` is on `PATH`, and run `sbx login` once: without the login burner cannot start a sandbox, and the recipe ends in `error` with burner's own words. QA adds one or two burner runs to each build that lists `qa`, each within `qa_timeout_minutes`.
 
+## Builders in a sandbox
+
+By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back.
+
+**Setting it up.** `.stip/config.json` carries `builder_sandbox`, a burner recipe id:
+
+```json
+"builder_sandbox": "dev/agent-dev"
+```
+
+`dev/agent-dev` is sbx-burner's coding agent: it works on a read-only copy of a repository inside a sandbox and returns a patch, a summary and its final JSON reply. Absent or empty, builders run as before. A value that is not a recipe id (`<category>/<name>`, in lowercase letters, digits and dashes) makes `run` exit 1 with the reason.
+
+**What runs where.**
+
+| In the sandbox | On your machine |
+|---|---|
+| Every step of the builder: build attempts, review fixes and CI fixes, with whatever the builder runs (installs, the code, the tests it tries). | The engine itself, and its own commands: the acceptance tests and `check` after each attempt, `git`, `gh`. |
+| | The reviewer (`agents.reviewer`), the agent that revises a draft (`agents.define`, or `agents.builder` without one) and the QA and try commands. |
+
+So the sandbox covers what the builder runs while it works. It does not cover the acceptance tests and the repository checks: the engine runs them on the host, on the code the builder wrote, to decide green or red. Review the diff before a first run on a repository you do not trust.
+
+**The refusal.** With `builder_sandbox` set and no `burner` on `PATH`, `run` exits 1 before it starts anything, with `builder_sandbox is set but burner is not found`. No spec starts and no branch is created. A builder never falls back to the host. `run --dry-run`, which builds nothing, still answers.
+
+**The patch flow.** In place of `agents.builder`, each builder step runs, with the same `step_timeout_s`:
+
+```sh
+burner run <recipe> --target <worktree> --prompt-file .stip/state/<id>/steps/NN-<kind>/prompt.md --runs-dir .stip/state/<id>/sandbox --events -
+```
+
+1. burner copies the spec's worktree into a sandbox, runs its agent there with the step's prompt, and writes a run folder under `.stip/state/<id>/sandbox/`.
+2. The engine reads burner's events on stdout and takes the last one whose `type` is `done`: its `report` is the path of `report.md`, and the run folder is the folder that holds it.
+3. It applies `<run folder>/artifacts/changes.patch` to the worktree with `git apply`. A missing or empty patch changes nothing.
+4. The step's reply is `artifacts/reply.json` when present, else `artifacts/summary.md`, else nothing. The decisions and a parked question are read from it as from any builder's reply.
+5. The step's cost is `metrics.cost_usd` of `report.json`, 0 when absent. Tokens are not tracked for a sandboxed step.
+
+Everything after the step is unchanged: the engine commits what the patch left, restores the locked contract, acceptance tests and project inputs, runs the checks, and the reviewer reads the diff. Which agent and which model run inside the sandbox are burner's defaults; `agents.builder` is not used for these steps.
+
+**When the sandbox gives nothing usable.** Nothing is applied, and the step's reply is the reason:
+
+| Reply | When |
+|---|---|
+| `the sandbox patch did not apply: <git's message>` | `git apply` refused the patch. It is all or nothing: no part of the patch reaches the worktree. |
+| `the sandbox gave no report: <reason>` | burner gave no `done` event, a `done` event without a report, or ran longer than the step timeout. The reason carries the last lines of burner's stderr. |
+
+A build attempt then goes on as a red attempt: it counts in the budget, and the next attempt's prompt gives the reason. A review fix lost this way is recorded as not fixed, with the reason. A CI fix lost this way is undone, and the next CI fix gets the reason.
+
+**The record.** The step keeps its folder as any other: `prompt.md`, `command.txt` (the `burner run` line), `output.txt` (burner's events) and `meta.json`, which also holds `sandbox`: `{"recipe", "run_dir", "patch", "error"}`. `status --json` gives `builder_sandbox` at the top level: the recipe, or `null`.
+
+**What the sandbox needs.** sbx-burner installed so that `burner` is on `PATH`, `sbx login` run once (without it burner cannot start a sandbox, and every step ends in `the sandbox gave no report`), and the credentials of the agent burner runs inside the sandbox, set up as sbx-burner documents. A sandboxed step is slower than a local one: the sandbox starts and the repository is copied for each step.
+
 ## Project inputs
 
 The tech lead's own files tell the team what to build: `PRODUCT.md` (the users and their journeys), `DESIGN.md` (tokens, screens, voice), `ARCHITECTURE.md` (the technical decisions) and `AGENTS.md` (how the team works). `stip-define` reads them before its first round and offers the templates in `skills/stip-define/assets/` for a missing one, which it fills with you, never alone.
@@ -587,6 +637,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 - **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR whose CI, if it has one, is green. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files runs alone.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, tokens, session).
+- **With `builder_sandbox`, a builder never runs on the host.** Its steps go through `burner run`, and `run` refuses to start without `burner`. See [Builders in a sandbox](#builders-in-a-sandbox).
 
 ## Configuration (`.stip/config.json`)
 
@@ -604,6 +655,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `ci_poll_s` | 60 | Seconds between two readings of a PR's checks. See [CI on the PR](#ci-on-the-pr). |
 | `ci_wait_s` | 1800 | The longest a run waits for one PR's CI before it leaves it `pending` for the next run. |
 | `qa_timeout_minutes` | 60 | The longest one burner run of a QA recipe may take before it is stopped and recorded as an `error`. See [QA in burner](#qa-in-burner). |
+| `builder_sandbox` | none | A burner recipe id, such as `dev/agent-dev`: every builder step runs in a sandbox with `burner run`, and its patch is applied to the worktree. See [Builders in a sandbox](#builders-in-a-sandbox). |
 | `qa_promote` | none | The promotion QA that `promote <target> --qa` runs: `{"recipes", "command", "port", "health"}`. See [QA at promotion](#qa-at-promotion). |
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
@@ -635,6 +687,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
   - QA in burner (`tests/test_stip3_qa.py`, `tests/acceptance/qa-run/`): `burner run` called through a fake `burner`, the counts, a failure that reproduces and one that does not, burner absent, no report, an unreadable report, a timeout, an unproven build, `qa <id>`, `accept` refused or merged with a reason, the notes and `status --json`. Not observed yet: a QA run through the real sbx-burner and its `qa/scenarios` recipe;
   - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
+  - builders in a sandbox (`tests/test_stip3_builder_sandbox.py`, `tests/acceptance/builder-sandbox/`): `burner run` called through a fake `burner` for a build, a review fix and a CI fix, the patch applied, the reply and the cost, a patch that does not apply, no report, a timeout, a missing or empty patch, a park, the refusal without burner or with a malformed value, `status --json`. Not observed yet: a build through the real sbx-burner and its `dev/agent-dev` recipe;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;

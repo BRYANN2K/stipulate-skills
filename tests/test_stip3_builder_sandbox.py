@@ -1,13 +1,14 @@
 """Unit tests for the sandboxed builder: the edges the acceptance tests leave out."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_stip3_engine import Lab  # noqa: E402
+from test_stip3_engine import CI_GH, Lab  # noqa: E402
 
 # A fake `burner run dev/agent-dev`. FAKE_SANDBOX_MODES is a comma-separated list, one mode per call
 # (the last one repeats):
@@ -21,6 +22,7 @@ from test_stip3_engine import Lab  # noqa: E402
 #   noreport  a done event without a report
 #   hang      never ends
 #   park      no patch, a reply that parks
+#   cifix     a patch that adds the marker the fake CI looks for
 FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
@@ -59,6 +61,9 @@ patch = new_file(f"src/{mod}.py", f"def answer():\n    return {value}\n") + new_
 if mode == "break":
     patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
              "@@ -1,2 +1,2 @@\n def answer():\n-    return 42\n+    return -1\n")
+if mode == "cifix":
+    patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
+             "@@ -1,2 +1,3 @@\n def answer():\n     return 42\n+# ci ok\n")
 if mode == "empty":
     patch = ""
 if mode not in ("nopatch", "park"):
@@ -230,6 +235,31 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertTrue(st["proven"])
         self.assertFalse(st["review"]["fixed"])
         self.assertIn("the sandbox gave no report", st["review"]["undone"])
+
+    def test_a_ci_fix_runs_in_the_sandbox_and_a_lost_one_tells_the_next(self):
+        gh_dir = self.tmp / "gh"
+        (gh_dir / "bin").mkdir(parents=True)
+        (gh_dir / "bin" / "gh").write_text(CI_GH)
+        (gh_dir / "bin" / "gh").chmod(0o755)
+        subprocess.run(["git", "init", "-q", "--bare", str(gh_dir / "origin.git")], check=True)
+        (gh_dir / "ci.json").write_text(json.dumps({"required": ["test"], "checks": [
+            {"name": "test", "bucket": "marker", "link": "https://ci.example.invalid/build/1"}]}))
+        lab = self.lab("right,nodone,cifix", ci_poll_s=0.1, ci_wait_s=20)
+        lab.env.update(PATH=f"{gh_dir / 'bin'}{os.pathsep}{lab.env['PATH']}", CI_GH_DIR=str(gh_dir))
+        lab.git("remote", "add", "origin", str(gh_dir / "origin.git"))
+        lab.git("push", "-q", "origin", "dev")
+        lab.spec("alpha", max_attempts=3)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 3, "pass", 1),
+                         st.get("history"))
+        self.assertEqual(len(self.burner_calls()), 3)
+        self.assertEqual(self.builder_calls(lab), [])
+        self.assertIn("Your last CI fix was undone: the sandbox gave no report",
+                      (self.step(lab, "ci-fix-3") / "prompt.md").read_text())
+        on_origin = subprocess.run(["git", "--git-dir", str(gh_dir / "origin.git"), "show", "bot/alpha:src/alpha.py"],
+                                   capture_output=True, text=True).stdout
+        self.assertIn("# ci ok", on_origin)
 
     def test_a_draft_revision_is_not_a_builder_step(self):
         lab = self.lab()
