@@ -254,3 +254,20 @@ func TestAReplayStartsNoTimer(t *testing.T) {
 		t.Fatal("a replay should not wait on a terminal's watcher")
 	}
 }
+
+func TestTheCostRowShowsTheAgentsTimeAndTheTotal(t *testing.T) {
+	mod, err := parseModel([]byte(`{"schema_version": 1, "engine": "3", "project": "lab", "base": "dev",
+ "run": {"state": "idle", "label": "run ended"},
+ "specs": [{"id": "beta", "title": "answer beta", "status": "pr", "proven": true, "stage": 3,
+   "attempts": 1, "max_attempts": 6, "cost": 2.56, "elapsed": 1680, "time": {"agents": 2460, "total": 3900}}],
+ "needs_you": [{"kind": "review", "id": "beta", "text": "#8", "commands": ["accept beta"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(Engine{Python: "python3", Path: "/x/stip.py", Root: t.TempDir()})
+	m.m, m.w, m.h = mod, 150, 44
+	view := plain(m)
+	if want := "COST      $2.56 · try 1/6 · agents 41 min · total 1 h 05 min"; !strings.Contains(view, want) {
+		t.Errorf("the detail lacks %q:\n%s", want, view)
+	}
+}

@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -975,6 +977,25 @@ class CiTest(unittest.TestCase):
         self.assertEqual(stip.checks_state({"checks": checks, "counted": "required"}), "fail")
         self.assertEqual(stip.checks_state({"checks": checks, "counted": "all"}), "pending")
         self.assertEqual(stip.merge_checks(listed, set())[1], ["3", "5"], "without rules every red run counts")
+
+    def test_a_green_ci_read_again_keeps_the_time_it_was_first_seen_passing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = []
+            s = types.SimpleNamespace(cfg={"ci_poll_s": 0.05, "ci_wait_s": 0.2}, state_path=lambda sid: Path(tmp) / f"{sid}.json",
+                                      save=lambda sid, st, event: saved.append(event))
+            st = {"id": "alpha", "pr": "https://github.com/o/lab/pull/1",
+                  "ci": {"state": "pending", "checks": [], "at": None}}
+            green = {"checks": [{"name": "test", "bucket": "pass", "required": True, "link": ""}], "counted": "required"}
+            with mock.patch.object(stip, "read_ci", lambda s, pr: json.loads(json.dumps(green))):
+                self.assertEqual(stip.wait_ci(s, "alpha", st), "pass")
+                self.assertTrue(st["ci"]["at"], "the first green reading is timed")
+                st["ci"]["at"] = "2026-12-20T10:40:00"
+                self.assertEqual(stip.wait_ci(s, "alpha", st), "pass")
+                self.assertEqual(st["ci"]["at"], "2026-12-20T10:40:00", "a later reading moved the time the CI passed")
+                st["ci"]["state"] = "pending"  # a pushed fix: the next green is a new one
+                self.assertEqual(stip.wait_ci(s, "alpha", st), "pass")
+                self.assertNotEqual(st["ci"]["at"], "2026-12-20T10:40:00")
+            self.assertEqual(len(saved), 2, "a reading that changed nothing wrote an event")
 
     def test_only_the_spec_files_and_docs_are_owned(self):
         owned = ["src/alpha.py", "docs/", "pkg/*.go", "./lib"]

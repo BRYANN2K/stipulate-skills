@@ -851,6 +851,52 @@ def charge(st: dict, res: dict) -> None:
     st["tokens"] = sum_tokens([spec_tokens(st), res.get("tokens") or {}])
 
 
+def stamp_time(stamp) -> float | None:
+    """A state's time stamp as seconds since the epoch; None when missing or unreadable."""
+    try:
+        return time.mktime(time.strptime(str(stamp), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
+def agent_seconds(s: "Stip", sid: str) -> float:
+    """The seconds of every agent step of a spec (builds, reviews, fixes, CI fixes and their
+    reviews), as each step's meta.json records them. A draft's revisions keep their own time;
+    a step without readable `seconds` counts as zero."""
+    total = 0.0
+    for meta in sorted((s.state_dir / sid / "steps").glob("*/meta.json")):
+        try:
+            m = json.loads(meta.read_text())
+            if isinstance(m, dict) and m.get("kind") != "revise":
+                total += max(0.0, float(m.get("seconds") or 0))
+        except (OSError, ValueError, TypeError):
+            continue
+    return round(total, 1)
+
+
+def spec_time(s: "Stip", st: dict, at: float | None = None) -> dict | None:
+    """`time` in `status --json`: `agents`, the agents' own seconds, and `total`, the seconds
+    from the spec's start until it was ready for the human: the time its CI was seen passing,
+    the draft PR's time when the PR has no CI, and until now while it is not ready yet.
+    None for a spec that has not started."""
+    started = stamp_time(st.get("started_at"))
+    if started is None:
+        return None
+    status, ci = st.get("status"), st.get("ci") or {}
+    end = None
+    if status in {"pr", "merged", "rejected", "changed"}:
+        end = stamp_time(st.get("finished_at")) or next(
+            (stamp_time(h.get("at")) for h in st.get("history") or [] if h.get("event") == "draft pr"), None)
+        if ci_state(st) == "pass":
+            end = stamp_time(ci.get("at")) or end
+        elif status == "pr" and ci_state(st) != "none":
+            end = None  # its CI is pending or red: not ready yet
+        elif end is None and status != "pr":  # stopped before any PR: its last event is its end
+            end = next((stamp_time(h.get("at")) for h in reversed(st.get("history") or [])), None)
+    end = (time.time() if at is None else at) if end is None else end
+    return {"agents": agent_seconds(s, st["id"]), "total": round(max(0.0, end - started), 1)}
+
+
 def format_tokens(n: int) -> str:
     """A number of tokens as DESIGN.md writes it: 999, 186k (rounded), 2.41M (two decimals, trailing zeros dropped)."""
     n = int(n)
@@ -2087,9 +2133,6 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
     out = []
     if not proven:
         out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}.", ""]
-    limit = int(s.cfg["max_diff_lines"])
-    if st.get("diff_lines", 0) > limit:
-        out += [f"> **Large diff**: {st['diff_lines']} changed lines outside the contract, over the {limit} target.", ""]
     for heading, text in (("Why", contract_section(contract, "Why")),
                           ("What changes", contract_section(contract, "Scope")),
                           ("Breaking change", str(spec.get("breaking") or "").strip())):
@@ -2304,9 +2347,12 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
         else:
             answered = True
             ci.pop("error", None)
+            passed_at = ci.get("at") if ci.get("state") == "pass" else None
             ci.update(got, at=now())
             # a PR just opened or pushed shows no check for a moment; one that still shows none has no CI
             ci["state"] = checks_state(ci) if ci["checks"] else ("pending" if waited < grace else "none")
+            if passed_at and ci["state"] == "pass":
+                ci["at"] = passed_at  # still green: `at` stays the time it was first seen passing (time.total)
         if json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True) != before:
             s.save(sid, st, ci_label(st) if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
         else:

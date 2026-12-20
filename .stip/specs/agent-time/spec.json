@@ -1,0 +1,40 @@
+{
+  "id": "agent-time",
+  "title": "show the agents' time and the total time of each spec",
+  "type": "feat",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "skills/stip-build/scripts/stip.py",
+    "skills/stip-build/scripts/stip_tui.py",
+    "skills/stip-define/scripts/stip.py",
+    "skills/stip-define/scripts/stip_tui.py",
+    "tests/test_stip3_engine.py",
+    "tests/test_stip3_status_json.py",
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "low",
+  "max_attempts": 4,
+  "max_cost_usd": 5.0,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go build -o /tmp/stip-cockpit ./cmd/stip-cockpit && cd ../.. && /tmp/stip-cockpit",
+    "scenarios": [
+      "On the home, a merged spec's COST row reads agents X min · total Y min.",
+      "python3 .stip/stip.py status --json shows time.agents and time.total on each started spec.",
+      "Failure case: a spec only approved shows no agents time and nothing breaks."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#home"
+  ]
+}
