@@ -118,6 +118,27 @@ type Review struct {
 	Undone   string    `json:"undone"`
 }
 
+// Evidence is what the engine ran on the commit it tested; nil with an
+// engine older than it.
+type Evidence struct {
+	Head       string        `json:"head"`
+	Acceptance *EvidenceRun  `json:"acceptance"`
+	Check      *EvidenceRun  `json:"check"` // nil: the project has no check
+	Docs       []EvidenceDoc `json:"docs"`
+}
+
+// EvidenceRun is one command the engine ran, with its exit code.
+type EvidenceRun struct {
+	Cmd  string `json:"cmd"`
+	Code int    `json:"code"`
+}
+
+// EvidenceDoc is one doc the spec had to update: there or missing.
+type EvidenceDoc struct {
+	Path string `json:"path"`
+	OK   bool   `json:"ok"`
+}
+
 type Live struct {
 	Activity string `json:"activity"`
 	Step     string `json:"step"`
@@ -195,6 +216,7 @@ type Spec struct {
 	Error          string      `json:"error"`
 	Decisions      []Decision  `json:"decisions"`
 	Review         Review      `json:"review"`
+	Evidence       *Evidence   `json:"evidence"`
 	Findings       string      `json:"findings"`
 	Live           Live        `json:"live"`
 	Worktree       string      `json:"worktree"`

@@ -1,0 +1,32 @@
+{
+  "id": "cockpit-pr-evidence",
+  "title": "show the engine's evidence on the PR screen",
+  "type": "feat",
+  "scope": "cockpit",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [
+    "packages/cockpit/README.md"
+  ],
+  "risk": "low",
+  "max_attempts": 4,
+  "max_cost_usd": 5.0,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go build -o /tmp/stip-cockpit ./cmd/stip-cockpit && cd ../.. && /tmp/stip-cockpit",
+    "scenarios": [
+      "Open a PR (p): EVIDENCE sits under PROVEN BY THE ENGINE, with the commit and each command's exit.",
+      "WHAT THE BUILDER DECIDED shows each decision with its why under it.",
+      "h on the PR screen explains EVIDENCE.",
+      "Failure case: a spec built before pr-conventional shows no EVIDENCE block and nothing breaks."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#pr-checklist",
+    "DESIGN.md#components"
+  ]
+}
