@@ -166,7 +166,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "inputs": sorted(st.get("inputs") or {}), "changed_inputs": st.get("changed_inputs") or [],
         "contract_path": str(contract_dir(s, sid, st) / "contract.md"), "tests_path": str(tests_dir(s, sid, st)),
         "acceptance_tail": ((last.get("acceptance") or {}).get("tail") or "") if last else "",
-        "try": spec_try(s, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
+        "try": spec_try(s, engine, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
     }
 
 
@@ -196,10 +196,11 @@ def tests_dir(s, sid: str, st: dict) -> Path:
     return s.draft(sid) / "tests"
 
 
-def spec_try(s, sid: str, st: dict) -> dict:
+def spec_try(s, engine, sid: str, st: dict) -> dict:
     t = read_json(contract_dir(s, sid, st) / "spec.json").get("try") or {}
-    return {"command": t.get("command", ""), "scenarios": list(t.get("scenarios") or []),
-            "last_try": st.get("last_try")}
+    scenarios = list(t.get("scenarios") or [])
+    return {"command": t.get("command", ""), "scenarios": scenarios,
+            "checks": engine.try_checks(scenarios, st), "last_try": st.get("last_try")}
 
 
 def drafts(s, engine, states: dict) -> list[dict]:
