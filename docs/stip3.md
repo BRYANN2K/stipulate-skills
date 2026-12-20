@@ -29,7 +29,8 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
    - `python3 .stip/stip.py status`;
    - read the draft PRs;
    - `try <id> --run` (in a sandbox when the spec is a web app and sbx-burner is installed: see [Trying a PR](#trying-a-pr));
-   - then `accept <id>`, `answer <id> "..."` or `reject <id> "..."`.
+   - tick each scenario you checked: `try <id> --ok <n>`, or `try <id> --failed <n> --note "..."`;
+   - then `accept <id>` (every scenario ok, or `--reason "..."`), `answer <id> "..."` or `reject <id> "..."`.
 
 The base branch should exist before the first run. Specs start from it, and their PRs target it. `init` picks `dev` when it exists, otherwise the current branch.
 
@@ -68,7 +69,7 @@ The engine reads per-criterion results from the runner's output when tests are n
 It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes. Every action is a `stip.py` command (or `git diff`, the try kit, your editor), run from the project's root. A decision (approve, answer, reject, merge) shows a wait screen that says what the engine is doing, such as running the draft's tests, which must fail. Home comes back by itself when it succeeds, with the engine's own words in the status line; a refusal stays on screen with its reasons. `esc` leaves the wait screen at once, and the decision keeps running. The diff, the try kit and your editor open in an embedded terminal, as sbx-burner does, so the cockpit never leaves the screen. Two guards slow the reflex approval:
 
 - `a` approves only once the contract and its tests have been scrolled to the end.
-- `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`.
+- `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`. The engine also refuses the merge while a try scenario is not ticked ok: see [the checklist](#trying-a-pr).
 
 The home's detail shows the CI of the selected spec's PR in a `CI` row, under the `PR` row, as the engine follows it (`ci` in `status --json`):
 
@@ -266,6 +267,7 @@ python3 .stip/stip.py promote staging --json      # the result, for a tool
 - **The body** has one table row per spec: its id, its title (from its `spec.json`), its number of criteria, and its try record, read from `.stip/state` on your machine:
   - `tried by the human`: you ran `try <id> --run`;
   - `merged without a try: <reason>`: you accepted it with `accept <id> --untried "<reason>"`;
+  - `merged with <k> try checks not ok: <reason>`: you accepted it with `accept <id> --reason "<reason>"` while k try scenarios were not ticked ok;
   - `no try record`: neither, or this machine has no state for the spec (another clone, a spec merged by hand).
 
   When a spec has both, the later one is shown. The body also gives the number of commits (the count, not the list) and a short "Before you merge" checklist, which names the `stip-verify` check (see [CI and branch rules](#ci-and-branch-rules)).
@@ -311,7 +313,7 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
    - opens a draft PR, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub;
    - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
-4. **Morning review** (you). Use `status`, `try <id> [--run]`, then `accept <id>` to merge, `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
+4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok, or `--reason "<why>"`), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
 
 ## Trying a PR
 
@@ -341,6 +343,39 @@ burner preview <folder> --app-cmd <try.command> --app-port <try.port> [--app-hea
 - **An agent** (`STIP_AGENT` set) never starts a sandbox and never records a try.
 
 A try that ran saves `tried by the human` in the spec's history, wherever it ran, so the cockpit's merge guard and `promote` treat both the same. It also records `last_try` in the spec's state: `{"where": "sandbox", "url", "sandbox", "at"}` or `{"where": "local", "at"}`. `status --json` shows it as `try.last_try` on each spec, `null` before any try.
+
+**The checklist.** Running the try says that you started it, not what you saw. So you tick each scenario of a PR, by its number as `try <id>` prints it:
+
+```sh
+python3 .stip/stip.py try <id> --ok 1
+python3 .stip/stip.py try <id> --failed 2 --note "the next event was lost"
+```
+
+- **`--ok <n>`** marks scenario n ok. **`--failed <n> --note "<text>"`** marks it failed with what you saw. A new mark replaces the one before.
+- **Refused, exit 1, nothing recorded:** `--failed` without a note, a number that is not a scenario's, `--ok` and `--failed` together, a mark combined with `--run`, a spec that is not a PR, and an agent (`STIP_AGENT` set): the marks are yours.
+- **`try <id>`** shows each scenario with its mark: `✓` ok, `✗` failed with its note, `·` untried.
+
+```
+✓ 1. answer() returns 42
+✗ 2. the docs say how to call it — the docs are silent
+· 3. Failure case: a wrong import is explained
+```
+
+`status --json` shows the checklist as `try.checks` on each spec, one item per scenario, in order:
+
+| Field | Meaning |
+|---|---|
+| `n` | The scenario's number, from 1. |
+| `scenario` | Its text, as in `try.scenarios`. |
+| `state` | `ok`, `failed` or `untried`. |
+| `note` | What you saw, for a failed scenario; `""` otherwise. |
+| `at` | When it was marked; `null` when untried. |
+
+The marks live in the spec's state (`try_checks`), and each one adds a history entry (`try check 2 failed: <note>`). A mark belongs to the text of its scenario: when the scenario changes, it is untried again.
+
+**The checklist and the merge.** `accept <id>` merges only when every scenario is ok. Otherwise it exits 1, merges nothing, and names each failed scenario with its note and each untried one. To merge anyway, give the reason: `accept <id> --reason "<why>"` merges and keeps `merged with <k> try checks not ok: <why>` in the history, where k counts the scenarios that are not ok. `--untried "<why>"` is the same option under its former name. A spec whose try kit has no scenario merges as before; with a reason, its history keeps `merged without a try: <why>`.
+
+`reject <id> "<why>"` adds each failed scenario and its note to the rejection it records, under your reason, then clears the marks: the next build is other code, so its scenarios are untried again.
 
 ## Project inputs
 
@@ -402,6 +437,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - the event stream (`tests/test_stip3_events.py`, `tests/acceptance/events-log/`): one line per save, a framed run, parallel builds and several processes writing together, a torn line, `events` with its three options;
   - the gate (`tests/test_stip3_verify.py`, `tests/acceptance/verify-gate/`): `verify` on merged specs, in a fresh clone and in a worktree, a failing spec and a failing check, `verify --json`, the workflow written once by `init --ci github`, and `protect` printed, applied through a fake `gh`, and refused to an agent. Not observed yet: the workflow running on GitHub, and `protect --apply` against a real repository;
   - promotion (`tests/test_stip3_promote.py`, `tests/acceptance/promote/`): the carried specs and their try records, the chain, origin refs after a fetch, a PR created or updated through a fake `gh`, the `promotion` event, the refusals, `promote --json`. Not observed yet: a promotion PR opened on GitHub;
+  - the try checklist (`tests/test_stip3_try.py`, `tests/acceptance/try-checklist/`): `--ok`, `--failed` with its note, the refused marks, an agent, `try.checks`, a mark untried again when its scenario changes, `accept` refused or merged with a reason, the rejection that carries the failed scenarios. Local merges only: not observed on a GitHub PR, and the cockpit does not show the checklist yet;
   - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;

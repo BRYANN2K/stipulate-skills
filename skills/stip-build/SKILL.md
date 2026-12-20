@@ -27,7 +27,7 @@ When the run ends, read `python3 .stip/stip.py status`. Present each spec in one
 - **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
 - **Waiting or error**: the reason the engine gives. A spec that waits for the CI of its dependency starts on a later run, once that CI is green.
 
-Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and merges with `! python3 .stip/stip.py accept <id>`, or sends it back. Merging a PR can unblock waiting specs, so offer another run afterwards.
+Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and ticks each scenario themselves with `! python3 .stip/stip.py try <id> --ok <n>` or `try <id> --failed <n> --note "<what they saw>"`: never tick one for them. They merge with `! python3 .stip/stip.py accept <id>`, which needs every scenario ok or `--reason "<why>"`, or send it back; a rejection carries the failed scenarios and their notes. Merging a PR can unblock waiting specs, so offer another run afterwards.
 
 Every decision is the user's. When the user says in the chat that they send back a spec they name, run `python3 .stip/stip.py reject <id> "<reason>" --said "<their words>"` for exactly that spec, quoting their message as written; the same holds for approving a named spec with `python3 .stip/stip.py approve <id> --said "<their words>"`. Do not do either on inference, on silence or on your own judgment. The cockpit and the terminal remain possible.
 
