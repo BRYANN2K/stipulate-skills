@@ -132,7 +132,7 @@ The cockpit is the tech lead's terminal view of a Stip 3 project. These screens 
 - Right, `TRY IT` with `k/N ok · f failed`: one item per try scenario of the spec. `✓` ok, `·` not tried, `✗` failed with `you: <note>` in `red`. The selected item shows the try command (`$ <command>`). `enter` runs it, `space` marks it ok, `x` marks it failed and asks for a note.
 - Then `DECIDE`: `m` merge into `<base>`, `when all N are ok, or with a reason` (with an item not ok, `m` asks for the reason); `r` send it back, with the failed items and their notes; `d` the diff; `o` open on GitHub.
 - Keys: `↑↓` check · `enter` run · `space` ok · `x` failed · `m` merge · `r` send back · `d` diff · `esc` back · `h` help.
-- Empty: a spec without try scenarios shows `No try scenario: m merges with a reason.`
+- Empty: a spec without try scenarios shows `No try scenario to check.`; `m` merges it at once.
 - Error: a merge the engine refuses stays on the wait screen with its reasons.
 
 ### Live
