@@ -267,7 +267,8 @@ python3 .stip/stip.py promote staging --json      # the result, for a tool
 - **The body** has one table row per spec: its id, its title (from its `spec.json`), its number of criteria, and its try record, read from `.stip/state` on your machine:
   - `tried by the human`: you ran `try <id> --run`;
   - `merged without a try: <reason>`: you accepted it with `accept <id> --untried "<reason>"`;
-  - `merged with <k> try checks not ok: <reason>`: you accepted it with `accept <id> --reason "<reason>"` while k try scenarios were not ticked ok;
+  - `merged with <k> try checks not ok: <reason>`: you accepted it with `accept <id> --reason "<reason>"` while k try scenarios were not ticked ok (k is 0 when a reason came with every scenario ok);
+  - `merged with an unreadable try kit: <reason>`: you accepted it with a reason while its try kit could not be read;
   - `no try record`: neither, or this machine has no state for the spec (another clone, a spec merged by hand).
 
   When a spec has both, the later one is shown. The body also gives the number of commits (the count, not the list) and a short "Before you merge" checklist, which names the `stip-verify` check (see [CI and branch rules](#ci-and-branch-rules)).
@@ -373,7 +374,7 @@ python3 .stip/stip.py try <id> --failed 2 --note "the next event was lost"
 
 The marks live in the spec's state (`try_checks`), and each one adds a history entry (`try check 2 failed: <note>`). A mark belongs to the text of its scenario: when the scenario changes, it is untried again.
 
-**The checklist and the merge.** `accept <id>` merges only when every scenario is ok. Otherwise it exits 1, merges nothing, and names each failed scenario with its note and each untried one. To merge anyway, give the reason: `accept <id> --reason "<why>"` merges and keeps `merged with <k> try checks not ok: <why>` in the history, where k counts the scenarios that are not ok. `--untried "<why>"` is the same option under its former name. A spec whose try kit has no scenario merges as before; with a reason, its history keeps `merged without a try: <why>`.
+**The checklist and the merge.** `accept <id>` merges only when every scenario is ok. Otherwise it exits 1, merges nothing, and names each failed scenario with its note and each untried one. To merge anyway, give the reason: `accept <id> --reason "<why>"` merges and keeps `merged with <k> try checks not ok: <why>` in the history, where k counts the scenarios that are not ok. `--untried "<why>"` is the same option under its former name. A reason given while every scenario is ok is kept the same way, with k at 0. A spec whose try kit has no scenario merges as before; with a reason, its history keeps `merged without a try: <why>`. A try kit that cannot be read (a `spec.json` that is missing, is not JSON, or whose `try` or `scenarios` has the wrong shape) is not an empty checklist: `accept <id>` exits 1 and merges nothing until the file is repaired, or `--reason "<why>"` merges and keeps `merged with an unreadable try kit: <why>`.
 
 `reject <id> "<why>"` adds each failed scenario and its note to the rejection it records, under your reason, then clears the marks: the next build is other code, so its scenarios are untried again.
 
