@@ -1,0 +1,179 @@
+{
+ "schema_version": "1",
+ "run": {
+  "id": "20261221-220943-agent-dev",
+  "recipe": "dev/agent-dev",
+  "agent": "claude",
+  "sandbox": "lab-agent-dev-220943",
+  "scope_id": null,
+  "scope": null,
+  "target": {
+   "kind": "path",
+   "path": "/home/agent/target",
+   "identity": {
+    "files": 41,
+    "sha256": "2d7513b0084d490f6f5f2061dfd7a700159a37f853c42ebc94cf9a9ba041f38f",
+    "git_head": "33f47766a554fec11d7de96330a7a9fe9e84ef73",
+    "dirty": false
+   }
+  },
+  "policy": {
+   "allow": [
+    "api.anthropic.com:443"
+   ],
+   "deny": []
+  },
+  "started": "2026-12-21T22:09:43+01:00",
+  "finished": "2026-12-21T22:11:49+01:00",
+  "status": "completed",
+  "steps": [
+   {
+    "step": "create",
+    "argv": [
+     "sbx",
+     "create",
+     "--name",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "policy-allow-install",
+    "argv": [
+     "sbx",
+     "policy",
+     "allow",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "policy-allow",
+    "argv": [
+     "sbx",
+     "policy",
+     "allow",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "tools",
+    "argv": [
+     "sbx",
+     "exec",
+     "--workdir",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "policy-close:deb.debian.org:80",
+    "argv": [
+     "sbx",
+     "policy",
+     "rm",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "policy-close:security.debian.org:80",
+    "argv": [
+     "sbx",
+     "policy",
+     "rm",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "agent",
+    "argv": [
+     "sbx",
+     "exec",
+     "--workdir",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "policy-log",
+    "argv": [
+     "sbx",
+     "policy",
+     "log",
+     "..."
+    ],
+    "exit_code": 0
+   },
+   {
+    "step": "destroy",
+    "argv": [
+     "sbx",
+     "rm",
+     "--force",
+     "..."
+    ],
+    "exit_code": 0
+   }
+  ],
+  "operator_notes": [],
+  "asks": []
+ },
+ "summary": "Recorded from a real burner run dev/agent-dev on 2026-12-21, shortened.",
+ "counts": {
+  "findings": 0,
+  "hypotheses": 0,
+  "by_severity": {
+   "critical": 0,
+   "high": 0,
+   "medium": 0,
+   "low": 0,
+   "info": 0
+  }
+ },
+ "findings": [],
+ "hypotheses": [],
+ "tools_run": [],
+ "artifacts": [
+  {
+   "path": "artifacts/tests-before.txt",
+   "description": "Test command on the untouched copy (node missing, exit 127)",
+   "sha256": "d9825f26d2a22328bd833f3d982e24696ba6210f2d9795096fde74a96e40ea88"
+  },
+  {
+   "path": "artifacts/tests-after.txt",
+   "description": "Same test command on the final code (node missing, exit 127)",
+   "sha256": "d9825f26d2a22328bd833f3d982e24696ba6210f2d9795096fde74a96e40ea88"
+  },
+  {
+   "path": "artifacts/changes.patch",
+   "description": "The change, written by devpatch.py make",
+   "sha256": "744fa092704d361d7026278897f8905409e7643a728e283b4d879f7408d3b85c"
+  },
+  {
+   "path": "artifacts/summary.md",
+   "description": "Change, tests, dependencies, commit message, noticed",
+   "sha256": "6a42b192805694764996ab50c9aa529dc2213812451d7196f22dc224cdb2d168"
+  },
+  {
+   "path": "artifacts/reply.json",
+   "description": "Final JSON reply in the shape the task asked for",
+   "sha256": "255e510bceda6d7857d8c9fe87229363ae0d0740e25ee79007af7d7ed8208fac"
+  }
+ ],
+ "metrics": {
+  "tests_failed_before": -1,
+  "tests_failed_after": -1,
+  "files_changed": 5,
+  "lines_added": 350,
+  "lines_removed": 0
+ },
+ "gate": {
+  "schema_errors": [],
+  "demoted": [],
+  "warnings": [],
+  "redactions": 0
+ }
+}
