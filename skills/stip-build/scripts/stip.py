@@ -750,15 +750,121 @@ class Stip:
         return list(dict.fromkeys(str(b).strip() for b in [self.base, *(promotion or [])] if str(b).strip()))
 
     # Agents ---------------------------------------------------------------
-    def agent(self, role: str, prompt: str, cwd: Path, sid: str, kind: str) -> dict:
-        """Start one agent process for one step and keep a record of it:
-        prompt, command, output, duration, cost."""
-        cmd = list(self.cfg["agents"][role])
+    def builder_sandbox(self) -> str | None:
+        """The burner recipe the builder steps run in, or None when they run on this machine.
+        A value that is not a recipe id is refused: a builder never falls back to the host."""
+        value = self.cfg.get("builder_sandbox")
+        if value is None or value == "":
+            return None
+        if not (isinstance(value, str) and QA_RECIPE.match(value)):
+            raise StipError(f"builder_sandbox in .stip/config.json must be a burner recipe id such as "
+                            f"\"dev/agent-dev\", not {value!r}")
+        return value
+
+    def step_dir(self, sid: str, kind: str, prompt: str) -> Path:
+        """A new folder for one step's record, with its prompt."""
         steps = self.state_dir / sid / "steps"
         steps.mkdir(parents=True, exist_ok=True)
         sdir = steps / f"{len(list(steps.iterdir())) + 1:02d}-{kind}"
         sdir.mkdir()
         (sdir / "prompt.md").write_text(prompt)
+        return sdir
+
+    def sandbox_step(self, recipe: str, prompt: str, wt: Path, sid: str, kind: str) -> dict:
+        """One builder step in a burner sandbox, in place of `agents.builder`: burner works on a
+        copy of the worktree and returns a patch, which is applied here. Same record and same
+        result as `agent`, plus `sandbox_error` when nothing could be applied. Only `type`,
+        `name` and `report` are read from burner's events, and `metrics.cost_usd` from report.json."""
+        sdir = self.step_dir(sid, kind, prompt)
+        burner = shutil.which("burner")
+        cmd = [burner or "burner", "run", recipe, "--target", str(wt), "--prompt-file", str(sdir / "prompt.md"),
+               "--runs-dir", str(self.state_dir / sid / "sandbox"), "--events", "-"]
+        (sdir / "command.txt").write_text(shlex.join(cmd) + "\n")
+        if not burner:
+            raise StipError(BUILDER_SANDBOX_NO_BURNER)
+        started = now()
+        live_path = self.state_dir / sid / "live.json"
+        live = {"step": sdir.name, "role": "builder", "kind": kind, "started": started,
+                "activity": "starting the sandbox", "at": started, "events": 0, "ended": None}
+        write_json(live_path, live)
+        done: list[dict] = []
+
+        def on_line(line: str) -> None:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                return
+            if not isinstance(event, dict):
+                return
+            live["events"] += 1
+            if event.get("type") == "done":
+                done.append(event)
+            elif event.get("type") == "step" and event.get("name"):
+                live.update(activity=f"sandbox: {' '.join(str(event['name']).split())}"[:160], at=now())
+                write_json(live_path, live)
+
+        # the builder itself is inside the sandbox; STIP_AGENT still marks whatever burner starts here
+        r = run(cmd, self.root, timeout=float(self.cfg["step_timeout_s"]),
+                env={**os.environ, "STIP_AGENT": "builder", "STIP_SPEC": sid}, on_line=on_line)
+        live.update(ended=now(), activity="timed out" if r.timed_out else "finished")
+        write_json(live_path, live)
+        last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
+        detail = (": " + tail("\n".join(last), 500)) if last else ""
+        text, cost, error, run_dir = "", 0.0, "", None
+        report = done[-1].get("report") if done else None
+        if r.timed_out:
+            error = f"{SANDBOX_NO_REPORT}: burner ran longer than the step timeout{detail}"
+        elif not done:
+            error = f"{SANDBOX_NO_REPORT}: burner gave no done event (exit {r.code}){detail}"
+        elif not (isinstance(report, str) and report):
+            error = f"{SANDBOX_NO_REPORT}: burner ended without a report (exit {r.code}){detail}"
+        else:
+            run_dir = (Path(report) if Path(report).is_absolute() else self.root / report).parent
+            if not run_dir.is_dir():
+                error, run_dir = f"{SANDBOX_NO_REPORT}: {run_dir} is not a folder (exit {r.code}){detail}", None
+        applied = ""
+        if run_dir is not None:
+            try:
+                metrics = json.loads((run_dir / "report.json").read_text()).get("metrics") or {}
+                value = metrics.get("cost_usd") if isinstance(metrics, dict) else None
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf"):
+                    cost = float(value)
+            except (OSError, ValueError, AttributeError):
+                pass  # no readable cost: 0, as for an agent CLI that reports none
+            patch = run_dir / "artifacts" / "changes.patch"
+            if patch.is_file() and patch.stat().st_size and patch.read_bytes().strip():
+                # git apply is all or nothing: a patch that fails leaves the worktree as it was
+                p = run(["git", "apply", "--whitespace=nowarn", str(patch.resolve())], wt)
+                if p.code != 0:
+                    error = f"{SANDBOX_BAD_PATCH}: {tail((p.err or p.out).strip(), 1500) or f'git apply exit {p.code}'}"
+                else:
+                    applied = str(patch)
+            if not error:
+                for name in ("reply.json", "summary.md"):
+                    try:
+                        text = (run_dir / "artifacts" / name).read_text()
+                        break
+                    except (OSError, ValueError):
+                        continue
+        if error:
+            text = error
+        (sdir / "output.txt").write_text(r.out + (f"\n--- stderr ---\n{r.err}" if r.err.strip() else ""))
+        meta = {"role": "builder", "kind": kind, "started": started, "seconds": round(r.seconds, 1),
+                "exit": r.code, "timed_out": r.timed_out, "cost_usd": cost, "tokens": no_tokens(),
+                "session_id": None,
+                "sandbox": {"recipe": recipe, "run_dir": str(run_dir) if run_dir else None,
+                            "patch": applied or None, "error": error or None}}
+        (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
+        return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost, "tokens": no_tokens(),
+                "seconds": r.seconds, "err": r.err, "step": sdir.name, "sandbox_error": error}
+
+    def agent(self, role: str, prompt: str, cwd: Path, sid: str, kind: str) -> dict:
+        """Start one agent process for one step and keep a record of it:
+        prompt, command, output, duration, cost."""
+        if role == "builder" and kind != "revise" and self.builder_sandbox():
+            return self.sandbox_step(self.builder_sandbox(), prompt, cwd, sid, kind)
+        cmd = list(self.cfg["agents"][role])
+        sdir = self.step_dir(sid, kind, prompt)
         if Path(cmd[0]).name == "claude":
             # an agent never decides for the human: denied here, and refused again under STIP_AGENT
             cmd = with_agent_deny(cmd, cwd, role,
@@ -811,6 +917,9 @@ class Stip:
 
 
 TOKEN_KEYS = ("in", "out", "cache")
+BUILDER_SANDBOX_NO_BURNER = "builder_sandbox is set but burner is not found"
+SANDBOX_BAD_PATCH = "the sandbox patch did not apply"
+SANDBOX_NO_REPORT = "the sandbox gave no report"
 
 
 def whole(n: object) -> int:
@@ -1958,6 +2067,9 @@ def build_spec(s: Stip, sid: str) -> None:
         if ok:
             break
         timeout_note = "Your last attempt hit the step timeout. " if res["timed_out"] else ""
+        if res.get("sandbox_error"):
+            timeout_note += (f"Nothing of your last attempt reached the worktree: {res['sandbox_error']}\n"
+                             "Work from the worktree as it is now. ")
         situation = (f"This is attempt {n + 1} of {st['max_attempts']}. {timeout_note}After your last attempt the "
                      f"engine ran the checks and they failed:\n```\n{failure_text(ev)}\n```\nFix the cause.")
     if ok:
@@ -2027,8 +2139,14 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
         tampered = restore_contract(s, sid, st)
         tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, "the review fix")
-        ok, _ = evaluate(s, sid, st)
-        if ok and not tampered:
+        lost = res.get("sandbox_error")
+        if lost:
+            # Nothing reached the worktree: the round fixed nothing and there is nothing to undo or
+            # to check again. The round is spent all the same: the review gets one, never a retry.
+            review["fixed"] = False
+            review["undone"] = lost.splitlines()[0]
+            review["note"] = f"the fix round was lost: {review['undone']}"
+        elif evaluate(s, sid, st)[0] and not tampered:
             review["fixed"] = True
         else:
             git(wt, "reset", "-q", "--hard", before)
@@ -2558,6 +2676,8 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
         return "parked", ""
     if tampered:
         return undo("it changed the locked contract, acceptance tests or project inputs")
+    if res.get("sandbox_error"):
+        return undo(res["sandbox_error"])
     outside = drop_outside(s, sid, st, before)
     if outside:
         say(f"{sid}: CI fix: undid changes outside the spec's files: {', '.join(outside)}")
@@ -2672,6 +2792,8 @@ def cmd_run(s: Stip, a) -> None:
         for sid, why in waiting.items():
             print(f"- {sid}: {why}")
         return
+    if s.builder_sandbox() and not shutil.which("burner"):
+        raise StipError(BUILDER_SANDBOX_NO_BURNER)  # before anything starts: a builder never falls back to the host
     lock = take_lock(s)
     s.run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.urandom(3).hex()}"
     s.emit("run", status="start")
