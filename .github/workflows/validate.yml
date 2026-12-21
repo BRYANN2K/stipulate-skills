@@ -1,5 +1,9 @@
 name: Core validation
-on: [push, pull_request]
+# A branch with a pull request is tested once, by the pull request.
+on:
+  push:
+    branches: [main, stip3]
+  pull_request:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
