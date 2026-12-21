@@ -295,14 +295,14 @@ class EngineTest(unittest.TestCase):
         lab.spec("alpha", files=["src/alpha.py"])
         lab.spec("beta", files=["src/beta.py"])
         lab.spec("gamma", files=["src/alpha.py", "src/gamma.py"])
-        lab.plan(delay=1.5)
+        lab.plan(meet=["alpha", "beta"])
         dry = lab.stip("run", "--dry-run").stdout
         self.assertIn("Ready now: alpha, beta", dry)
         self.assertIn("gamma: shares files with alpha", dry)
         lab.stip("run")
         builds = {c["sid"]: c for c in lab.calls() if c["role"] == "builder"}
-        self.assertLess(builds["beta"]["start"], builds["alpha"]["end"])
-        self.assertLess(builds["alpha"]["start"], builds["beta"]["end"])
+        self.assertIs(builds["alpha"].get("met"), True, builds)  # each waited until the other was running too
+        self.assertIs(builds["beta"].get("met"), True, builds)
         self.assertEqual(lab.state("gamma")["status"], "approved")
         self.assertIn("shares files with alpha", lab.stip("status").stdout)
 
