@@ -778,7 +778,7 @@ class Stip:
         sdir = self.step_dir(sid, kind, prompt)
         burner = shutil.which("burner")
         cmd = [burner or "burner", "run", recipe, "--target", str(wt), "--prompt-file", str(sdir / "prompt.md"),
-               "--runs-dir", str(self.state_dir / sid / "sandbox"), "--events", "-"]
+               "--runs-dir", str(self.state_dir / sid / "sandbox"), *BURNER_MACHINE_FLAGS]
         (sdir / "command.txt").write_text(shlex.join(cmd) + "\n")
         if not burner:
             raise StipError(BUILDER_SANDBOX_NO_BURNER)
@@ -810,10 +810,18 @@ class Stip:
         write_json(live_path, live)
         last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
         detail = (": " + tail("\n".join(last), 500)) if last else ""
-        text, cost, error, run_dir = "", 0.0, "", None
+        text, cost, error, run_dir, refused = "", 0.0, "", None, ""
         report = done[-1].get("report") if done else None
         if r.timed_out:
             error = f"{SANDBOX_NO_REPORT}: burner ran longer than the step timeout{detail}"
+        elif not done and r.code == 2:
+            # burner's usage error: the same command would be refused again, so no attempt can fix it
+            # the contract's test for a refusal. Without a usage listing it may be a crash that exits 2:
+            # still parked, since nothing tells the two apart, but said so, with the last lines.
+            line, usage = burner_error_line(r.err)
+            where = "" if usage else (f", no usage listing: burner may have crashed; see "
+                                      f"{os.path.relpath(sdir / 'output.txt', self.root)}")
+            error = refused = f"{SANDBOX_REFUSED} (exit 2{where}): {line or 'burner gave no message'}"
         elif not done:
             error = f"{SANDBOX_NO_REPORT}: burner gave no done event (exit {r.code}){detail}"
         elif not (isinstance(report, str) and report):
@@ -856,7 +864,8 @@ class Stip:
                             "patch": applied or None, "error": error or None}}
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
         return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost, "tokens": no_tokens(),
-                "seconds": r.seconds, "err": r.err, "step": sdir.name, "sandbox_error": error}
+                "seconds": r.seconds, "err": r.err, "step": sdir.name, "sandbox_error": error,
+                "sandbox_refused": refused}
 
     def agent(self, role: str, prompt: str, cwd: Path, sid: str, kind: str) -> dict:
         """Start one agent process for one step and keep a record of it:
@@ -920,6 +929,20 @@ TOKEN_KEYS = ("in", "out", "cache")
 BUILDER_SANDBOX_NO_BURNER = "builder_sandbox is set but burner is not found"
 SANDBOX_BAD_PATCH = "the sandbox patch did not apply"
 SANDBOX_NO_REPORT = "the sandbox gave no report"
+SANDBOX_REFUSED = "burner refused the run"
+# The machine mode of the `burner` command: never prompt, events as NDJSON on stdout.
+BURNER_MACHINE_FLAGS = ("--yes", "--json")
+
+
+def burner_error_line(err: str) -> tuple[str, bool]:
+    """Where burner says why it refused a run, and whether it printed its usage listing.
+    With a usage listing: the line before it. Without one, no line is known to be the error
+    (a crash ends on a stack, not on its cause): the last lines, joined."""
+    lines = [" ".join(x.split()) for x in err.splitlines() if x.strip()]
+    for i, line in enumerate(lines):
+        if line.lower().startswith("usage"):
+            return (tail(lines[i - 1], 300) if i else ""), True
+    return tail(" | ".join(lines[-5:]), 500), False
 
 
 def whole(n: object) -> int:
@@ -2049,6 +2072,12 @@ def build_spec(s: Stip, sid: str) -> None:
         tampered = restore_contract(s, sid, st)
         tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, f"attempt {n}")
+        if res.get("sandbox_refused"):
+            st["status"] = "parked"
+            st["question"] = res["sandbox_refused"]
+            s.save(sid, st, "parked: burner refused the run")
+            say(f"{sid}: parked: {st['question']}")
+            return
         if verdict.get("status") == "park" and not tampered:
             st["status"] = "parked"
             st["question"] = str(verdict.get("question") or "(the builder parked without a question)")
@@ -2674,6 +2703,12 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
         back("parked", "parked")  # the PR's branch stays as it was pushed
         say(f"{sid}: parked: {st['question']}")
         return "parked", ""
+    if res.get("sandbox_refused"):
+        st["question"] = res["sandbox_refused"]
+        ci["parked"] = True  # the answer resumes the CI fix, not the build
+        back("parked", "parked: burner refused the run")
+        say(f"{sid}: parked: {st['question']}")
+        return "parked", ""
     if tampered:
         return undo("it changed the locked contract, acceptance tests or project inputs")
     if res.get("sandbox_error"):
@@ -3102,7 +3137,7 @@ def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[
         cmd += ["--app-health", str(t["health"])]
     for prompt in prompts:
         cmd += ["--prompt-file", str(prompt)]
-    cmd += ["--runs-dir", str(runs_dir), "--events", "-"]
+    cmd += ["--runs-dir", str(runs_dir), *BURNER_MACHINE_FLAGS]
     minutes = float(s.cfg["qa_timeout_minutes"])
     r = run(cmd, s.root, timeout=minutes * 60)
     last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
