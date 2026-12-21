@@ -816,7 +816,12 @@ class Stip:
             error = f"{SANDBOX_NO_REPORT}: burner ran longer than the step timeout{detail}"
         elif not done and r.code == 2:
             # burner's usage error: the same command would be refused again, so no attempt can fix it
-            error = refused = f"{SANDBOX_REFUSED} (exit 2): {burner_error_line(r.err) or 'burner gave no message'}"
+            # the contract's test for a refusal. Without a usage listing it may be a crash that exits 2:
+            # still parked, since nothing tells the two apart, but said so, with the last lines.
+            line, usage = burner_error_line(r.err)
+            where = "" if usage else (f", no usage listing: burner may have crashed; see "
+                                      f"{os.path.relpath(sdir / 'output.txt', self.root)}")
+            error = refused = f"{SANDBOX_REFUSED} (exit 2{where}): {line or 'burner gave no message'}"
         elif not done:
             error = f"{SANDBOX_NO_REPORT}: burner gave no done event (exit {r.code}){detail}"
         elif not (isinstance(report, str) and report):
@@ -929,15 +934,15 @@ SANDBOX_REFUSED = "burner refused the run"
 BURNER_MACHINE_FLAGS = ("--yes", "--json")
 
 
-def burner_error_line(err: str) -> str:
-    """The line where burner says why it refused a run: the one before its usage listing,
-    or its last line when it prints no usage."""
+def burner_error_line(err: str) -> tuple[str, bool]:
+    """Where burner says why it refused a run, and whether it printed its usage listing.
+    With a usage listing: the line before it. Without one, no line is known to be the error
+    (a crash ends on a stack, not on its cause): the last lines, joined."""
     lines = [" ".join(x.split()) for x in err.splitlines() if x.strip()]
     for i, line in enumerate(lines):
         if line.lower().startswith("usage"):
-            lines = lines[:i]
-            break
-    return tail(lines[-1], 300) if lines else ""
+            return (tail(lines[i - 1], 300) if i else ""), True
+    return tail(" | ".join(lines[-5:]), 500), False
 
 
 def whole(n: object) -> int:

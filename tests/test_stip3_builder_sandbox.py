@@ -21,6 +21,7 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 #   nodone    no done event, a line on stderr, exit 5
 #   noreport  a done event without a report
 #   refuse    like the real CLI given a flag it does not know: a note, the error, the usage, exit 2
+#   crash2    exit 2 with no done event and no usage listing: a crash, or a refusal said another way
 #   exit2     exit 2 after a done event with a report: a run, not a refusal
 #   hang      never ends
 #   park      no patch, a reply that parks
@@ -50,6 +51,12 @@ if mode == "refuse":
     print("flag provided but not defined: -bogus", file=sys.stderr)
     print("Usage of run:\n  -agent string\n    \t (default \"claude\")\n  -yes\n    \t", file=sys.stderr)
     print("usage: burner run <recipe> [flags]", file=sys.stderr)
+    sys.exit(2)
+if mode == "crash2":
+    print("panic: runtime error: index out of range", file=sys.stderr)
+    print("goroutine 1 [running]:", file=sys.stderr)
+    print("main.run(0x1400011e000)", file=sys.stderr)
+    print("\t/src/cmd/burner/run.go:88 +0x1c4", file=sys.stderr)
     sys.exit(2)
 if mode == "noreport":
     print(json.dumps({"type": "done", "exit_code": 1}), flush=True)
@@ -207,6 +214,21 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         meta = json.loads((self.step(lab, "build-1") / "meta.json").read_text())
         self.assertEqual(meta["sandbox"]["error"], st["question"])
         self.assertIn("usage: burner run", (self.step(lab, "build-1") / "output.txt").read_text())
+
+    def test_exit_2_without_a_usage_listing_parks_and_says_it_may_be_a_crash(self):
+        lab = self.lab("crash2,right")
+        lab.spec("alpha", max_attempts=4)
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("parked", 1), st.get("history"))
+        self.assertEqual(len(self.burner_calls()), 1)
+        question = st["question"]
+        self.assertTrue(question.startswith("burner refused the run (exit 2, no usage listing: burner may have "
+                                            "crashed; see "), question)
+        self.assertIn(f"{self.step(lab, 'build-1').name}/output.txt", question)
+        # not only the last line, which may say nothing: the last lines, the panic among them
+        self.assertIn("panic: runtime error: index out of range", question)
+        self.assertIn("run.go:88", question)
 
     def test_exit_2_with_a_done_event_is_not_a_refusal(self):
         lab = self.lab("exit2")
