@@ -20,6 +20,8 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 #   empty     an empty changes.patch
 #   nodone    no done event, a line on stderr, exit 5
 #   noreport  a done event without a report
+#   refuse    like the real CLI given a flag it does not know: a note, the error, the usage, exit 2
+#   exit2     exit 2 after a done event with a report: a run, not a refusal
 #   hang      never ends
 #   park      no patch, a reply that parks
 #   cifix     a patch that adds the marker the fake CI looks for
@@ -43,6 +45,12 @@ if mode == "hang":
 if mode == "nodone":
     print("sbx: the sandbox died", file=sys.stderr)
     sys.exit(5)
+if mode == "refuse":
+    print("recipe catalog updated: a \u2192 b", file=sys.stderr)
+    print("flag provided but not defined: -bogus", file=sys.stderr)
+    print("Usage of run:\n  -agent string\n    \t (default \"claude\")\n  -yes\n    \t", file=sys.stderr)
+    print("usage: burner run <recipe> [flags]", file=sys.stderr)
+    sys.exit(2)
 if mode == "noreport":
     print(json.dumps({"type": "done", "exit_code": 1}), flush=True)
     sys.exit(1)
@@ -78,6 +86,8 @@ if mode != "summary":
 (run_dir / "report.md").write_text("# report\n")
 print(json.dumps({"type": "done", "report": "ignored: an earlier done event"}), flush=True)
 print(json.dumps({"type": "done", "report": str(run_dir / "report.md")}), flush=True)
+if mode == "exit2":
+    sys.exit(2)
 """
 
 
@@ -176,6 +186,36 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertEqual(meta["cost_usd"], 0)
         self.assertEqual(self.builder_calls(lab), [])
 
+    def test_the_public_machine_flags_are_passed(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        argv = self.burner_calls()[0]["argv"]
+        self.assertIn("--yes", argv)
+        self.assertIn("--json", argv)
+        self.assertNotIn("--events", argv)
+        self.assertNotIn("--events", (self.step(lab, "build-1") / "command.txt").read_text())
+
+    def test_a_refused_build_step_parks_the_spec_at_once(self):
+        lab = self.lab("refuse,right")
+        lab.spec("alpha", max_attempts=4)
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("parked", 1), st.get("history"))
+        self.assertEqual(st["question"], "burner refused the run (exit 2): flag provided but not defined: -bogus")
+        self.assertEqual(len(self.burner_calls()), 1)
+        meta = json.loads((self.step(lab, "build-1") / "meta.json").read_text())
+        self.assertEqual(meta["sandbox"]["error"], st["question"])
+        self.assertIn("usage: burner run", (self.step(lab, "build-1") / "output.txt").read_text())
+
+    def test_exit_2_with_a_done_event_is_not_a_refusal(self):
+        lab = self.lab("exit2")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertTrue(st["proven"])
+        self.assertEqual(st["attempts"], 1)
+
     def test_a_done_event_without_a_report_is_a_red_attempt(self):
         lab = self.lab("noreport,right")
         lab.spec("alpha")
@@ -269,6 +309,27 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         on_origin = subprocess.run(["git", "--git-dir", str(gh_dir / "origin.git"), "show", "bot/alpha:src/alpha.py"],
                                    capture_output=True, text=True).stdout
         self.assertIn("# ci ok", on_origin)
+
+    def test_a_refused_ci_fix_parks_the_spec_at_once(self):
+        gh_dir = self.tmp / "gh"
+        (gh_dir / "bin").mkdir(parents=True)
+        (gh_dir / "bin" / "gh").write_text(CI_GH)
+        (gh_dir / "bin" / "gh").chmod(0o755)
+        subprocess.run(["git", "init", "-q", "--bare", str(gh_dir / "origin.git")], check=True)
+        (gh_dir / "ci.json").write_text(json.dumps({"required": ["test"], "checks": [
+            {"name": "test", "bucket": "marker", "link": "https://ci.example.invalid/build/1"}]}))
+        lab = self.lab("right,refuse,cifix", ci_poll_s=0.1, ci_wait_s=20)
+        lab.env.update(PATH=f"{gh_dir / 'bin'}{os.pathsep}{lab.env['PATH']}", CI_GH_DIR=str(gh_dir))
+        lab.git("remote", "add", "origin", str(gh_dir / "origin.git"))
+        lab.git("push", "-q", "origin", "dev")
+        lab.spec("alpha", max_attempts=5)
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("parked", 2), st.get("history"))
+        self.assertTrue(st["question"].startswith("burner refused the run"), st["question"])
+        self.assertIn("flag provided but not defined: -bogus", st["question"])
+        self.assertTrue(st["ci"]["parked"])
+        self.assertEqual(len(self.burner_calls()), 2)
 
     def test_a_draft_revision_is_not_a_builder_step(self):
         lab = self.lab()
