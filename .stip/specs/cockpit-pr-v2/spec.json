@@ -1,0 +1,31 @@
+{
+  "id": "cockpit-pr-v2",
+  "title": "The cockpit PR screen holds the try checklist and merges with all ok or a reason",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "cockpit-contract-v2"
+  ],
+  "files": [
+    "packages/cockpit/cmd/stip-cockpit/*.go"
+  ],
+  "docs": [
+    "packages/cockpit/README.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 5,
+  "max_cost_usd": 8.0,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go build -o /tmp/stip-cockpit ./cmd/stip-cockpit && cd ../.. && /tmp/stip-cockpit",
+    "scenarios": [
+      "Open a PR (p): TRY IT lists its scenarios with ✓ · ✗, and the selected one shows its command.",
+      "space on a scenario: it turns ✓; x, type a note, enter: it turns ✗ with you: and the note.",
+      "m with all ok merges; m with one untried asks why, then merges with the reason in the history.",
+      "Failure case: x then esc records nothing."
+    ]
+  },
+  "inputs": [
+    "DESIGN.md#pr-checklist",
+    "DESIGN.md#components"
+  ]
+}

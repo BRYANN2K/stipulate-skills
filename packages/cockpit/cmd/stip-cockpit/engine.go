@@ -37,7 +37,16 @@ type Model struct {
 	Merged         int     `json:"merged"`
 	Count          int     `json:"count"`
 	Cost           float64 `json:"cost"`
+	Tokens         *Tokens `json:"tokens"` // every spec's tokens; nil with an engine that does not count them
 	Events         []Event `json:"events"`
+}
+
+// Tokens are what the agents read (in), wrote (out) and read again from the
+// cache. Floats, so a number the engine prints as 1.0 still parses.
+type Tokens struct {
+	In    float64 `json:"in"`
+	Out   float64 `json:"out"`
+	Cache float64 `json:"cache"`
 }
 
 type Run struct {
@@ -48,9 +57,46 @@ type Run struct {
 
 type Criterion struct {
 	ID    string `json:"id"`
+	Title string `json:"title"` // the readable name; empty with an older engine
 	Text  string `json:"text"`
 	OK    bool   `json:"ok"`
 	Known bool   `json:"known"`
+	// The test plan, in plain words; empty with an engine older than it.
+	Steps  []string `json:"steps"`
+	Expect []string `json:"expect"`
+	Tests  []string `json:"tests"`
+}
+
+// Comment is one comment of the tech lead on a line of contract.md. State is
+// open until a revision reads it, then applied or not_applied, with what the
+// LLM did (or why it did nothing) in Outcome.
+type Comment struct {
+	ID      string  `json:"id"`
+	Line    float64 `json:"line"`
+	Section string  `json:"section"`
+	Quote   string  `json:"quote"`
+	Text    string  `json:"text"`
+	State   string  `json:"state"`
+	Outcome string  `json:"outcome"`
+}
+
+func (c Comment) open() bool { return c.State == "" || c.State == "open" }
+
+// Revision is the LLM's last rewrite of a contract from its comments: what
+// it cost, and the whole base contract as a diff.
+type Revision struct {
+	N       float64    `json:"n"`
+	Cost    float64    `json:"cost_usd"`
+	Seconds float64    `json:"seconds"`
+	Tokens  *Tokens    `json:"tokens"`
+	Changes float64    `json:"changes"`
+	Diff    []DiffLine `json:"diff"`
+}
+
+// DiffLine is one line of a revision's diff: Op is "-", "+" or " ".
+type DiffLine struct {
+	Op   string `json:"op"`
+	Text string `json:"text"`
 }
 
 type Decision struct {
@@ -72,6 +118,40 @@ type Review struct {
 	Undone   string    `json:"undone"`
 }
 
+// Evidence is what the engine ran on the commit it tested; nil with an
+// engine older than it.
+type Evidence struct {
+	Head       string        `json:"head"`
+	Acceptance *EvidenceRun  `json:"acceptance"`
+	Check      *EvidenceRun  `json:"check"` // nil: the project has no check
+	Docs       []EvidenceDoc `json:"docs"`
+}
+
+// QAResult is one QA recipe of a spec, as the engine left it: passed, failed,
+// unavailable or error, with its counts and the reason when there is one.
+type QAResult struct {
+	Recipe  string `json:"recipe"`
+	State   string `json:"state"`
+	Passed  int    `json:"passed"`
+	Failed  int    `json:"failed"`
+	Blocked int    `json:"blocked"`
+	Runs    int    `json:"runs"`
+	Report  string `json:"report"`
+	Reason  string `json:"reason"`
+}
+
+// EvidenceRun is one command the engine ran, with its exit code.
+type EvidenceRun struct {
+	Cmd  string `json:"cmd"`
+	Code int    `json:"code"`
+}
+
+// EvidenceDoc is one doc the spec had to update: there or missing.
+type EvidenceDoc struct {
+	Path string `json:"path"`
+	OK   bool   `json:"ok"`
+}
+
 type Live struct {
 	Activity string `json:"activity"`
 	Step     string `json:"step"`
@@ -79,8 +159,43 @@ type Live struct {
 }
 
 type TryKit struct {
-	Command   string   `json:"command"`
-	Scenarios []string `json:"scenarios"`
+	Command   string     `json:"command"`
+	Scenarios []string   `json:"scenarios"`
+	Checks    []TryCheck `json:"checks"` // the manual try, one check per scenario; none with an older engine
+}
+
+// TryCheck is one scenario of the manual try: untried, ok or failed.
+type TryCheck struct {
+	N        int    `json:"n"`
+	Scenario string `json:"scenario"`
+	State    string `json:"state"`
+	Note     string `json:"note"`
+}
+
+// list is the checklist: the engine's checks, or, with an engine older than
+// them, its scenarios, all untried.
+func (t TryKit) list() []TryCheck {
+	if len(t.Checks) > 0 || len(t.Scenarios) == 0 {
+		return t.Checks
+	}
+	out := make([]TryCheck, len(t.Scenarios))
+	for i, sc := range t.Scenarios {
+		out[i] = TryCheck{N: i + 1, Scenario: sc, State: "untried"}
+	}
+	return out
+}
+
+// tally counts the checks marked ok and failed; the rest are untried.
+func (t TryKit) tally() (ok, failed int) {
+	for _, c := range t.Checks {
+		switch c.State {
+		case "ok":
+			ok++
+		case "failed":
+			failed++
+		}
+	}
+	return ok, failed
 }
 
 type Event struct {
@@ -103,7 +218,9 @@ type Spec struct {
 	Passing        int         `json:"passing"`
 	Total          int         `json:"total"`
 	Cost           float64     `json:"cost"`
+	Tokens         *Tokens     `json:"tokens"`
 	Elapsed        *float64    `json:"elapsed"`
+	Time           *SpecTime   `json:"time"`
 	DiffLines      int         `json:"diff_lines"`
 	PR             string      `json:"pr"`
 	PRLabel        string      `json:"pr_label"`
@@ -113,6 +230,8 @@ type Spec struct {
 	Error          string      `json:"error"`
 	Decisions      []Decision  `json:"decisions"`
 	Review         Review      `json:"review"`
+	Evidence       *Evidence   `json:"evidence"`
+	QA             []QAResult  `json:"qa"` // absent or empty: no QA
 	Findings       string      `json:"findings"`
 	Live           Live        `json:"live"`
 	Worktree       string      `json:"worktree"`
@@ -125,7 +244,32 @@ type Spec struct {
 	AcceptanceTail string      `json:"acceptance_tail"`
 	Try            TryKit      `json:"try"`
 	History        []Event     `json:"history"`
+	CI             CI          `json:"ci"`
+	Comments       []Comment   `json:"comments"` // none with an engine older than comments
+	Revision       *Revision   `json:"revision"` // nil unless the LLM revised the contract
 }
+
+// CI is the CI of the spec's PR, as the engine follows it. State is pass,
+// pending, fail or none; an older engine prints no `ci`, which reads as none.
+type CI struct {
+	State   string  `json:"state"`
+	Checks  []Check `json:"checks"`
+	Reruns  int     `json:"reruns"`
+	Fixes   int     `json:"fixes"`
+	Counted string  `json:"counted"` // "all" when the base branch requires no check: every check counts
+}
+
+type Check struct {
+	Name     string `json:"name"`
+	Bucket   string `json:"bucket"` // pass, fail, cancel, pending, skipping
+	Required bool   `json:"required"`
+	Link     string `json:"link"`
+}
+
+func (c Check) red() bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
+
+// counts reports whether a check decides the CI's state.
+func (ci CI) counts(c Check) bool { return c.Required || ci.Counted == "all" }
 
 type Draft struct {
 	ID           string      `json:"id"`
@@ -136,6 +280,8 @@ type Draft struct {
 	ContractPath string      `json:"contract_path"`
 	TestsPath    string      `json:"tests_path"`
 	Rejected     string      `json:"rejected"`
+	Comments     []Comment   `json:"comments"`
+	Revision     *Revision   `json:"revision"`
 }
 
 // Need is one thing that waits for the tech lead, with the engine commands that settle it.
@@ -162,19 +308,6 @@ func (m *Model) draft(id string) *Draft {
 		}
 	}
 	return nil
-}
-
-// tried reports whether the human ran the spec's try kit since its PR opened.
-func (s *Spec) tried() bool {
-	for i := len(s.History) - 1; i >= 0; i-- {
-		switch s.History[i].Event {
-		case "tried by the human":
-			return true
-		case "draft pr":
-			return false
-		}
-	}
-	return false
 }
 
 // Engine runs the project's stip.py. Every action of the cockpit is one of its commands.
@@ -325,3 +458,10 @@ func readLines(path string) []string {
 }
 
 func expandTabs(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+
+// SpecTime is the two durations of a started spec: the agents' own seconds,
+// and the seconds from its start until it was ready for the human.
+type SpecTime struct {
+	Agents float64 `json:"agents"`
+	Total  float64 `json:"total"`
+}

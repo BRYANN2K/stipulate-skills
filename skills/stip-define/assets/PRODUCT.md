@@ -19,6 +19,21 @@ Ready when:
 
 <!-- One line per kind of user: who they are, what they want, what they already know. -->
 
+<!--
+Then one persona per kind of user worth testing as. The promotion QA (`stip.py promote <target> --qa`)
+gives this file to an agent that walks the MVP journeys as each persona, so write what changes how
+that person uses the product.
+-->
+
+### Persona: <name>
+
+- Goal: <what this person comes to get done, in their words>
+- Digital ease: <low, medium or high, and what they are used to>
+- Device: <phone, laptop, shared computer, screen size, connection>
+- Accessibility needs: <screen reader, keyboard only, large text, low contrast vision, or none known>
+- Patience: <how long they try before they give up, and what makes them leave>
+- Language: <the language they read, and the words they would not understand>
+
 ## MVP
 
 <!-- The journeys of the first version, in build order. One heading per journey, so a spec can cite it. -->

@@ -26,6 +26,7 @@ var (
 	colBlue   = lipgloss.Color("#7aa2f7")
 	colRed    = lipgloss.Color("#e06c75")
 	colViolet = lipgloss.Color("#a98bf5")
+	colGreen  = lipgloss.Color("#5fd787")
 )
 
 var (
@@ -37,6 +38,7 @@ var (
 	sBlue   = lipgloss.NewStyle().Foreground(colBlue)
 	sRed    = lipgloss.NewStyle().Foreground(colRed)
 	sViolet = lipgloss.NewStyle().Foreground(colViolet)
+	sGreen  = lipgloss.NewStyle().Foreground(colGreen)
 	sBold   = lipgloss.NewStyle().Foreground(colText).Bold(true)
 	sSel    = lipgloss.NewStyle().Background(colSel).Foreground(colText)
 
@@ -104,7 +106,11 @@ func hintsSep(sep string, pairs ...string) string {
 
 // keyBar is a screen's last-but-one line: every command, "q quit" on the right.
 func keyBar(w int, quit string, keys ...string) string {
-	right := sSoft.Render("q") + " " + sDim.Render(quit) + " "
+	return keyBarRight(w, sSoft.Render("q")+" "+sDim.Render(quit)+" ", keys...)
+}
+
+// keyBarRight is keyBar with its own right part, which is never cut.
+func keyBarRight(w int, right string, keys ...string) string {
 	cmds := hints(keys...)
 	if lipgloss.Width(cmds)+lipgloss.Width(right)+2 > w {
 		cmds = hintsSep("  ", keys...) // narrow: drop the separators, keep every command

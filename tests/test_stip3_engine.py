@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,9 +127,68 @@ class EngineTest(unittest.TestCase):
         steps = sorted(p.name for p in (lab.root / ".stip/state/alpha/steps").iterdir())
         self.assertEqual(steps, ["01-build-1", "02-build-2", "03-review"])
         body = (lab.root / st["pr"]).read_text()
-        self.assertIn("| answer() returns 42 | the contract asks for it |", body)
         self.assertNotIn("NOT PROVEN", body)
-        self.assertIn("2 attempt(s)", body)
+        self.assertNotIn("the contract asks for it", body)  # the engine's notes are not the PR's description
+        notes = (lab.root / ".stip/state/alpha/notes.md").read_text()
+        self.assertIn("| answer() returns 42 | the contract asks for it |", notes)
+        self.assertIn("2 attempt(s)", notes)
+        self.assertEqual(st["pr_title"], "feat(alpha): answer alpha")
+
+    def test_notes_that_cannot_be_written_are_kept_as_an_error_in_the_state(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        (lab.root / ".stip/state/alpha/notes.md").mkdir(parents=True)  # a directory: the notes cannot be written
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["status"], "pr", "the notes are a record, never a gate")
+        self.assertIn("notes.md", st["notes_error"])
+        self.assertTrue(any(h["event"].startswith("notes not written") for h in st["history"]), st["history"])
+
+    def test_the_pr_title_defaults_and_marks_a_breaking_change(self):
+        e = stip
+        self.assertEqual(e.pr_title({"title": "add  the\nanswer"}, "alpha"), "feat(alpha): add the answer")
+        self.assertEqual(e.pr_title({"type": "fix", "scope": "api", "breaking": "x", "title": "t"}, "alpha"), "fix(api)!: t")
+        self.assertEqual(e.pr_title({"scope": "", "breaking": " "}, "alpha", "from the state"), "feat(alpha): from the state")
+        self.assertEqual(e.pr_title_problems({"title": "t"}, "alpha"), [])  # the fields are optional
+        self.assertEqual(len(e.pr_title_problems({"type": "feature", "scope": "a b", "title": "t" * 80}, "alpha")), 3)
+        self.assertEqual(len(e.pr_title_problems({"scope": "api\n", "title": "t"}, "alpha")), 1)
+        self.assertEqual(e.pr_number("https://github.com/o/r/pull/12"), "12")
+        self.assertEqual(e.pr_number(".stip/state/alpha/PR.md"), "")
+
+    def test_evidence_from_before_the_docs_were_listed_shows_the_missing_ones(self):
+        ev = stip.monitor().evidence_view({"head": "abc", "acceptance": {"cmd": "t", "code": 1, "tail": "x"},
+                                     "check": {"cmd": "c", "code": 0, "tail": "y"}, "docs_missing": ["docs/a.md"]})
+        self.assertEqual(ev, {"head": "abc", "acceptance": {"cmd": "t", "code": 1},
+                              "check": {"cmd": "c", "code": 0}, "docs": [{"path": "docs/a.md", "ok": False}]})
+
+    def test_a_contract_section_is_read_up_to_the_next_heading_and_not_from_a_fence(self):
+        e = stip
+        text = "# t\n\n```\n## Why\nan example\n```\n\n## Why\nthe reason\n\n### detail\nmore\n\n## Scope\n- one\n"
+        self.assertEqual(e.contract_section(text, "Why"), "the reason\n\n### detail\nmore")
+        self.assertEqual(e.contract_section(text, "scope"), "- one")
+        self.assertEqual(e.contract_section(text, "Risks and rollback"), "")
+
+    def test_a_contract_without_sections_gives_a_body_without_them_and_a_local_stack_names_the_branch(self):
+        lab = self.lab()
+        lab.spec("alpha", files=["src/alpha.py"])
+        lab.spec("beta", files=["src/beta.py"], depends_on=["alpha"])
+        lab.stip("run")
+        body = (lab.root / lab.state("beta")["pr"]).read_text()
+        self.assertIn("## How to test", body)
+        self.assertNotIn("## What changes", body)
+        self.assertNotIn("## Breaking change", body)
+        self.assertIn("Stacked on `bot/alpha`", body)
+
+    def test_a_pr_opened_before_titles_were_kept_merges_under_its_spec_title(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        del st["pr_title"]
+        (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
+        lab.stip("accept", "alpha")
+        self.assertEqual(lab.git("log", "-1", "--format=%s", "dev"), "feat(alpha): answer alpha")
 
     def test_changed_acceptance_tests_are_restored_and_cost_an_attempt(self):
         lab = self.lab()
@@ -142,6 +203,8 @@ class EngineTest(unittest.TestCase):
         self.assertFalse((wt / "tests/acceptance/alpha/extra_test.py").exists())
         log = subprocess.run(["git", "log", "--format=%s"], cwd=wt, capture_output=True, text=True).stdout
         self.assertIn("revert(alpha): restore the approved contract and acceptance tests", log)
+        # every commit the engine makes uses a Conventional Commits type, so commitlint passes on the PR
+        self.assertIn("chore(alpha): approved contract and acceptance tests", log)
         second_prompt = (lab.root / ".stip/state/alpha/steps/02-build-2/prompt.md").read_text()
         self.assertIn("changed the locked contract", second_prompt)
 
@@ -205,7 +268,7 @@ class EngineTest(unittest.TestCase):
         self.assertIn("review changes: 1 medium", events)
         self.assertIn("review fix undone: it broke the checks", events)
         self.assertIn("return 42", (Path(st["worktree"]) / "src/alpha.py").read_text())
-        self.assertIn("magic number", (lab.root / st["pr"]).read_text())
+        self.assertIn("magic number", (lab.root / ".stip/state/alpha/notes.md").read_text())
 
     def test_a_good_review_fix_is_kept(self):
         lab = self.lab()
@@ -263,8 +326,99 @@ class EngineTest(unittest.TestCase):
         lab.stip("accept", "alpha")
         lab.stip("accept", "beta")
         log = lab.git("log", "--format=%s", "dev")
-        self.assertIn("merge(alpha)", log)
-        self.assertIn("merge(beta)", log)
+        self.assertIn("feat(alpha): answer alpha", log)
+        self.assertIn("feat(beta): answer beta", log)
+        self.assertEqual(lab.state("beta")["base"], "dev")
+
+    def test_a_chain_of_stacked_specs_sharing_files_builds_in_one_run(self):
+        lab = self.lab()
+        lab.spec("alpha", files=["src/*.py"])
+        lab.spec("beta", files=["src/*.py"], depends_on=["alpha"])
+        lab.spec("gamma", files=["src/*.py"], depends_on=["beta"])
+        lab.stip("run")
+        self.assertEqual(lab.state("gamma")["status"], "pr", lab.stip("run", "--dry-run").stdout)
+        self.assertEqual(lab.state("gamma")["base"], "bot/beta")
+
+    def test_accept_on_github_uses_the_merge_method_the_repository_allows(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        st["pr"] = "https://github.com/o/lab/pull/1"
+        (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        log = self.tmp / "gh.jsonl"
+        gh = bin_dir / "gh"
+        gh.write_text(  # a repository like sbx-burner: no merge commits, and a PR already ready for review
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "open(os.environ['GH_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "if sys.argv[1:3] == ['repo', 'view']:\n"
+            "    print(json.dumps({'mergeCommitAllowed': False, 'squashMergeAllowed': True, 'rebaseMergeAllowed': True}))\n"
+            "if sys.argv[1:3] == ['pr', 'view']:\n"
+            "    print(json.dumps({'isDraft': False}))\n")
+        gh.chmod(0o755)
+        lab.stip("accept", "alpha", env={**lab.env, "PATH": f"{bin_dir}{os.pathsep}{lab.env['PATH']}", "GH_LOG": str(log)})
+        calls = [json.loads(x) for x in log.read_text().splitlines()]
+        merge = next(c for c in calls if c[:2] == ["pr", "merge"])
+        self.assertIn("--squash", merge)
+        self.assertNotIn("--merge", merge)
+        self.assertEqual([c for c in calls if c[:2] == ["pr", "ready"]], [], "a PR already ready was marked again")
+        self.assertEqual(lab.state("alpha")["status"], "merged")
+
+    def fake_gh(self, prs_on=None) -> tuple[dict, Path]:
+        """A gh that logs its calls and answers like GitHub. prs_on maps a base branch to its open PR URLs."""
+        bin_dir, log = self.tmp / "bin", self.tmp / "gh.jsonl"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "a = sys.argv[1:]\n"
+            "open(os.environ['GH_LOG'], 'a').write(json.dumps(a) + '\\n')\n"
+            f"prs_on = {json.dumps(prs_on or {})}\n"
+            "if a[:2] == ['repo', 'view']:\n"
+            "    print(json.dumps({'name': 'lab', 'mergeCommitAllowed': True}))\n"
+            "if a[:2] == ['pr', 'view']:\n"
+            "    print(json.dumps({'isDraft': True}))\n"
+            "if a[:2] == ['pr', 'list']:\n"
+            "    print(json.dumps([{'url': u} for u in prs_on.get(a[a.index('--base') + 1], [])]))\n"
+            "if a[:2] == ['pr', 'create']:\n"
+            "    print('https://github.com/o/lab/pull/' + a[a.index('--head') + 1].split('/')[-1])\n"
+            "if a[:2] == ['pr', 'checks']:\n"
+            "    sys.exit('no checks reported on this branch')\n")
+        gh.chmod(0o755)
+        return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(log)}, log
+
+    def test_accept_moves_the_prs_stacked_on_a_spec_before_gh_deletes_its_branch(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        st["pr"] = "https://github.com/o/lab/pull/1"
+        (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
+        env, log = self.fake_gh({"bot/alpha": ["https://github.com/o/lab/pull/2"]})
+        lab.stip("accept", "alpha", env={**lab.env, **env})
+        calls = [json.loads(x) for x in log.read_text().splitlines()]
+        moved = ["pr", "edit", "https://github.com/o/lab/pull/2", "--base", st["base"]]
+        self.assertIn(moved, calls, "the PR stacked on alpha was left on a branch gh deletes")
+        merge = next(i for i, c in enumerate(calls) if c[:2] == ["pr", "merge"])
+        self.assertLess(calls.index(moved), merge)
+        self.assertEqual(lab.state("alpha")["status"], "merged")
+
+    def test_a_stacked_spec_whose_base_was_merged_opens_its_pr_on_the_base(self):
+        lab = self.lab(ci_poll_s=0.1, ci_wait_s=0.3)
+        origin = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        lab.git("remote", "add", "origin", str(origin))
+        lab.git("push", "-q", "origin", "main", "dev")
+        lab.spec("alpha")
+        lab.spec("beta", depends_on=["alpha"])
+        lab.plan(alpha=["right"], beta=["merged-below:alpha"])
+        env, log = self.fake_gh()
+        lab.stip("run", env={**lab.env, **env})
+        calls = [json.loads(x) for x in log.read_text().splitlines()]
+        create = next(c for c in calls if c[:2] == ["pr", "create"] and "bot/beta" in c)
+        self.assertEqual(create[create.index("--base") + 1], "dev", "beta's PR targets the deleted bot/alpha")
         self.assertEqual(lab.state("beta")["base"], "dev")
 
     def test_a_step_timeout_stops_the_agent_and_its_children(self):
@@ -287,6 +441,101 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("human's command", p.stderr)
 
+    def test_the_human_words_behind_a_decision_are_kept_in_the_history(self):
+        lab = self.lab()
+        lab.spec("alpha", approve=False)
+        lab.stip("approve", "alpha", "--said", "je valide alpha")
+        lab.stip("reject", "alpha", "too wide", "--said", "non, trop large")
+        hist = lab.state("alpha")["history"]
+        self.assertEqual([(h["event"], h.get("said")) for h in hist],
+                         [("approved", "je valide alpha"), ("rejected", "non, trop large")])
+        lab.spec("beta")
+        self.assertNotIn("said", lab.state("beta")["history"][-1])
+
+    def test_init_lets_the_chat_approve_and_keeps_the_other_deny_rules(self):
+        lab = self.lab()
+        sp = lab.root / ".claude" / "settings.json"
+        sp.parent.mkdir(exist_ok=True)
+        mine = "Bash(rm -rf /*)"
+        sp.write_text(json.dumps({"model": "opus", "permissions": {"allow": ["Bash(ls*)"], "deny": [
+            "Bash(*stip.py approve*)", mine, "Bash(*stip.py reject*)", "Bash(*stip.py answer*)"]}}))
+        subprocess.run([sys.executable, str(ENGINE), "init"], cwd=lab.root, env=lab.env, check=True,
+                       capture_output=True)
+        settings = json.loads(sp.read_text())
+        deny = settings["permissions"]["deny"]
+        self.assertEqual([r for r in deny if "approve" in r or "reject" in r], [])
+        self.assertEqual(deny[:2], [mine, "Bash(*stip.py answer*)"])
+        for rule in ("Bash(*stip.py accept*)", "Bash(gh pr merge*)", "Edit(**/tests/acceptance/**)"):
+            self.assertIn(rule, deny)
+        self.assertEqual((settings["model"], settings["permissions"]["allow"]), ("opus", ["Bash(ls*)"]))
+
+    def test_a_claude_agent_is_denied_the_human_commands(self):
+        self.claude_agent_settings(isolate=True)
+
+    def test_a_claude_agent_is_denied_the_human_commands_without_isolation(self):
+        self.claude_agent_settings(isolate=False)
+
+    OWN_SETTINGS = {"model": "opus", "permissions": {"allow": ["Bash(ls*)"], "deny": ["Bash(rm*)"]}}
+
+    def test_a_claude_agent_with_its_own_settings_is_still_denied_the_human_commands(self):
+        self.own_agent_settings(["--settings", json.dumps(self.OWN_SETTINGS)])
+
+    def test_a_claude_agent_with_settings_after_an_equals_sign_is_still_denied(self):
+        self.own_agent_settings(["--settings=" + json.dumps(self.OWN_SETTINGS)])
+
+    def test_a_claude_agent_with_a_settings_file_is_still_denied(self):
+        self.own_agent_settings(["--settings", "own-settings.json"])
+
+    def own_agent_settings(self, args: list[str]) -> None:
+        settings = self.claude_agent_settings(isolate=True, extra=args, own=self.OWN_SETTINGS)
+        self.assertEqual((settings["model"], settings["permissions"]["allow"]), ("opus", ["Bash(ls*)"]))
+        self.assertIn("Bash(rm*)", settings["permissions"]["deny"])
+
+    def test_a_claude_agent_whose_settings_cannot_be_read_stops_before_it_starts(self):
+        lab = self.lab()
+        cfg_path = lab.root / ".stip" / "config.json"
+        cfg = json.loads(cfg_path.read_text())
+        cfg.update(agents={r: ["claude", "-p", "--settings", "missing.json"] for r in ("builder", "reviewer")})
+        cfg_path.write_text(json.dumps(cfg, indent=2))
+        lab.git("add", "-A")
+        lab.git("commit", "-q", "-m", "chore: agents with unreadable settings")
+        lab.spec("alpha", max_attempts=1)
+        p = lab.stip("run", check=False)
+        self.assertIn("missing.json", p.stdout + p.stderr)
+        self.assertIn("deny rules", p.stdout + p.stderr)
+
+    def claude_agent_settings(self, isolate: bool, extra: list[str] | None = None, own: dict | None = None) -> dict:
+        lab = self.lab()
+        bin_dir = lab.root.parent / f"bin-{isolate}"
+        bin_dir.mkdir()
+        log = bin_dir / "argv.jsonl"
+        fake = bin_dir / "claude"
+        fake.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
+                        "open(os.environ['FAKE_CLAUDE_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                        "sys.stdin.read()\n")
+        fake.chmod(0o755)
+        lab.env.update(PATH=f"{bin_dir}{os.pathsep}{lab.env['PATH']}", FAKE_CLAUDE_LOG=str(log))
+        cfg_path = lab.root / ".stip" / "config.json"
+        cfg = json.loads(cfg_path.read_text())
+        command = ["claude", "-p", *(extra or [])]
+        cfg.update(agents={"builder": command, "reviewer": command}, isolate=isolate)
+        cfg_path.write_text(json.dumps(cfg, indent=2))
+        if own is not None:
+            (lab.root / "own-settings.json").write_text(json.dumps(own))
+        lab.git("add", "-A")
+        lab.git("commit", "-q", "-m", "chore: fake claude agents")
+        lab.spec("alpha", max_attempts=1)
+        lab.stip("run", check=False)
+        argv = json.loads(log.read_text().splitlines()[0])
+        self.assertEqual(len([a for a in argv if a.startswith("--settings")]), 1, argv)
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual("claudeMdExcludes" in settings, isolate and own is None)
+        deny = settings["permissions"]["deny"]
+        for word in ("stip.py approve", "stip.py answer", "stip.py reject", "stip.py accept", "gh pr merge",
+                     "stip.py comment", "stip.py revise"):
+            self.assertTrue([r for r in deny if word in r], f"{word}: {deny}")
+        return settings
+
     def test_approval_refuses_template_open_questions_and_tests_that_already_pass(self):
         lab = self.lab()
         lab.stip("new", "raw", "--title", "raw")
@@ -308,6 +557,181 @@ class EngineTest(unittest.TestCase):
         lab.stip("run")
         self.assertEqual(lab.state("alpha")["status"], "changed")
         self.assertIn("approve it again", lab.stip("status").stdout)
+
+
+class ReviseTest(unittest.TestCase):
+    """Comments on a draft and its revision by the define agent (here the builder: no agents.define)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.lab = Lab(Path(self._tmp.name))
+        self.lab.spec("alpha", approve=False)
+        self.draft = self.lab.root / ".stip/drafts/alpha"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def view(self) -> dict:
+        model = json.loads(self.lab.stip("status", "--json").stdout)
+        return next(x for x in model["drafts"] + model["specs"] if x["id"] == "alpha")
+
+    def states(self) -> list[tuple[str, str]]:
+        return [(c["id"], c["state"]) for c in self.view()["comments"]]
+
+    def test_delete_removes_an_open_comment_and_ids_are_never_reused(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "4", "one")
+        lab.stip("comment", "alpha", "--line", "7", "two")
+        lab.stip("comment", "alpha", "--delete", "c1")
+        lab.stip("comment", "alpha", "--line", "1", "three")
+        self.assertEqual(self.states(), [("c2", "open"), ("c3", "open")])
+        self.assertEqual(lab.stip("comment", "alpha", "--delete", "c1", check=False).returncode, 1)
+        self.assertEqual(lab.stip("comment", "alpha", "--line", "4", check=False).returncode, 1)
+        self.assertEqual(lab.stip("comment", "alpha", "--line", "4", "  ", check=False).returncode, 1)
+        self.assertEqual(lab.stip("comment", "nope", "--line", "1", "x", check=False).returncode, 1)
+        lab.stip("revise", "alpha")
+        p = lab.stip("comment", "alpha", "--delete", "c2", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.states(), [("c2", "applied"), ("c3", "applied")])
+
+    def test_without_agents_define_the_builder_revises(self):
+        self.lab.stip("comment", "alpha", "--line", "7", "one")
+        self.lab.stip("revise", "alpha")
+        self.assertIn("AC-9", (self.draft / "contract.md").read_text())
+        v = self.view()
+        self.assertEqual(v["comments"][0]["outcome"], "did c1")
+        self.assertEqual((v["revision"]["n"], v["revision"]["comments"]), (1, ["c1"]))
+        self.assertIn("tests/extra_test.py", v["revision"]["files"])
+        step = self.lab.root / ".stip/state/alpha/steps/01-revise"
+        self.assertIn("one", (step / "prompt.md").read_text())
+
+    def test_an_answer_nobody_can_read_keeps_the_draft_and_the_revision_before_it(self):
+        lab = self.lab
+        original = (self.draft / "contract.md").read_text()
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.stip("revise", "alpha")
+        revised = (self.draft / "contract.md").read_text()
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        lab.plan(**{"define:alpha": "nojson"})
+        p = lab.stip("revise", "alpha", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no answer", p.stderr)
+        self.assertEqual((self.draft / "contract.md").read_text(), revised)
+        self.assertEqual(sorted(x.name for x in (self.draft / "tests").iterdir()), ["alpha_test.py", "extra_test.py"])
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+        self.assertEqual(self.view()["revision"]["n"], 1)
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual((self.draft / "contract.md").read_text(), original)
+        self.assertEqual(self.states(), [("c1", "open"), ("c2", "open")])
+
+    def test_undo_goes_back_one_revision_only(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.stip("revise", "alpha")
+        revised = (self.draft / "contract.md").read_text()
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        lab.stip("revise", "alpha")
+        self.assertEqual(self.view()["revision"]["n"], 2)
+        self.assertEqual(self.view()["revision"]["changes"], 1)
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual((self.draft / "contract.md").read_text(), revised)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+        self.assertIsNone(self.view()["revision"])
+        self.assertEqual(lab.stip("revise", "alpha", "--undo", check=False).returncode, 1)
+        lab.stip("revise", "alpha")
+        self.assertEqual(self.view()["revision"]["n"], 2)
+
+    def test_outside_the_draft_clean_files_are_restored_and_the_humans_work_is_left(self):
+        lab = self.lab
+        (lab.root / "wip.txt").write_text("my work in progress\n")
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.plan(**{"define:alpha": "outside"})
+        p = lab.stip("revise", "alpha")
+        self.assertEqual((lab.root / "README.md").read_text(), "# lab\n")
+        self.assertFalse((lab.root / "new.txt").exists())
+        self.assertEqual(lab.git("status", "--porcelain"), "?? wip.txt")
+        self.assertEqual((lab.root / "wip.txt").read_text(), "the agent's words\n")
+        for name in ("README.md", "new.txt", "wip.txt"):
+            self.assertIn(name, p.stdout + p.stderr)
+        self.assertEqual(self.view()["revision"]["n"], 1)
+        kept = lab.root / ".stip/state/alpha/steps/01-revise/outside"  # nothing the engine removes is lost
+        self.assertEqual((kept / "README.md").read_text(), "# rewritten by the agent\n")
+        self.assertEqual((kept / "new.txt").read_text(), "new\n")
+        self.assertFalse((kept / "wip.txt").exists())
+        self.assertIn(".stip/state/alpha/steps/01-revise/outside", p.stdout)
+        self.assertEqual(lab.git("status", "--porcelain"), "?? wip.txt")
+
+    def slow_revision(self) -> subprocess.Popen:
+        """Start `revise alpha` with a define agent that works until define.go appears."""
+        lab = self.lab
+        lab.plan(**{"define:alpha": "wait"})
+        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "revise", "alpha"], cwd=lab.root,
+                             env=lab.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
+        started, deadline = lab.plan_path.with_name("define.started"), time.time() + 30
+        while not started.exists():
+            self.assertIsNone(p.poll(), "revise ended before its agent started")
+            self.assertLess(time.time(), deadline, "the define agent never started")
+            time.sleep(0.05)
+        return p
+
+    def end_revision(self, p: subprocess.Popen) -> str:
+        self.lab.plan_path.with_name("define.go").write_text("")
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out + err)
+        return out
+
+    def test_a_comment_added_while_a_revision_runs_is_kept_open(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        p = self.slow_revision()
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        self.end_revision(p)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+        v = self.view()
+        self.assertEqual(v["revision"]["comments"], ["c1"])
+        self.assertEqual((v["comments"][1]["text"], v["comments"][1]["outcome"]), ("two", ""))
+        lab.stip("comment", "alpha", "--line", "1", "three")
+        self.assertEqual(self.states()[-1], ("c3", "open"))
+
+    def test_while_a_revision_runs_a_second_one_an_undo_and_a_delete_are_refused(self):
+        lab = self.lab
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        lab.stip("revise", "alpha")
+        lab.stip("comment", "alpha", "--line", "4", "two")
+        p = self.slow_revision()
+        for args in (("revise", "alpha"), ("revise", "alpha", "--undo"), ("comment", "alpha", "--delete", "c2")):
+            r = lab.stip(*args, check=False)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("is running", r.stderr, args)
+        self.end_revision(p)
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "applied")])
+        self.assertEqual(self.view()["revision"]["n"], 2)
+        self.assertEqual(len(list((lab.root / ".stip/state/alpha/steps").iterdir())), 2)  # the refused one started no agent
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual(self.states(), [("c1", "applied"), ("c2", "open")])
+
+    def test_undoing_the_revision_of_an_approved_spec_brings_its_approval_back(self):
+        lab = self.lab
+        lab.stip("approve", "alpha")
+        lab.stip("comment", "alpha", "--line", "7", "one")
+        self.assertIn("approve alpha again", lab.stip("revise", "alpha").stdout)
+        self.assertEqual(self.view()["status"], "changed")
+        lab.stip("revise", "alpha", "--undo")
+        self.assertEqual(self.view()["status"], "approved")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["status"], "pr")
+        p = lab.stip("revise", "alpha", "--undo", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("locked", p.stderr)
+
+    def test_revise_waits_for_a_run_to_end(self):
+        self.lab.stip("comment", "alpha", "--line", "7", "one")
+        (self.lab.root / ".stip/run.lock").write_text(str(os.getpid()))
+        p = self.lab.stip("revise", "alpha", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("run", p.stderr)
+        self.assertEqual(self.states(), [("c1", "open")])
 
 
 class MonitorTest(unittest.TestCase):
@@ -452,6 +876,248 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(stip.last_json(text, "status")["decisions"][0]["why"], "y")
         self.assertIsNone(stip.last_json("no json {here", "status"))
         self.assertEqual(stip.last_json('{"verdict": "ok"} then {"other": 1}', "verdict"), {"verdict": "ok"})
+
+
+CI_GH = r'''#!/usr/bin/env python3
+"""A gh for the CI tests: checks come from ci.json, `marker` checks turn green once the PR's branch holds `# ci ok`."""
+import json, os, subprocess, sys
+from pathlib import Path
+d, a = Path(os.environ["CI_GH_DIR"]), sys.argv[1:]
+with open(d / "gh.jsonl", "a") as f:
+    f.write(json.dumps(a) + "\n")
+sc = json.loads((d / "ci.json").read_text())
+if a[:2] == ["repo", "view"]:
+    print(json.dumps({"name": "lab"}))
+elif a[:2] == ["pr", "create"]:
+    print("https://github.com/o/lab/pull/" + a[a.index("--head") + 1])
+elif a[:2] == ["run", "view"] and "--json" in a:  # the commit a run tested: the old one for the first `stale_reads`
+    git = lambda *x: subprocess.run(["git", "--git-dir", str(d / "origin.git"), *x], capture_output=True, text=True).stdout
+    sha = git("for-each-ref", "--count=1", "--format=%(objectname)", "refs/heads/bot").strip()
+    seen = d / "stale.count"
+    n = int(seen.read_text()) if seen.exists() else 0
+    if "# ci ok" in git("grep", "-h", "ci ok", sha, "--", "src") and n < int(sc.get("stale_reads", 0)):
+        seen.write_text(str(n + 1))
+        sha = git("rev-parse", sha + "^").strip()
+    print(json.dumps({"headSha": sha}))
+elif a[:2] == ["run", "view"]:
+    print("the log of the failed job")
+elif a[:2] == ["run", "rerun"]:
+    sys.exit(int(sc.get("rerun_exit", 0)))
+elif a[:2] == ["pr", "checks"]:
+    if sc.get("broken"):
+        sys.exit("unknown flag: --json")
+    if not sc["checks"]:
+        sys.exit("no checks reported on this branch")
+    if "--required" in a and sc.get("required") is None:
+        sys.exit("no required checks reported on this branch")
+    head = a[2].split("/pull/")[1]
+    mod = head.split("/")[1].replace("-", "_")
+    src = subprocess.run(["git", "--git-dir", str(d / "origin.git"), "show", f"{head}:src/{mod}.py"],
+                         capture_output=True, text=True).stdout
+    seen = d / "stale.count"  # GitHub still lists the old commit's red result for the first `stale_reads`
+    stale = (int(seen.read_text()) if seen.exists() else 0) < int(sc.get("stale_reads", 0))
+    out = [{"name": c["name"], "link": c.get("link", ""), "workflow": "ci", "state": "",
+            "bucket": ("pass" if "# ci ok" in src and not stale else "fail") if c["bucket"] == "marker" else c["bucket"]}
+           for c in sc["checks"] if "--required" not in a or c["name"] in sc["required"]]
+    print(json.dumps(out))
+    sys.exit(1 if any(c["bucket"] == "fail" for c in out) else 0)
+else:
+    sys.exit(f"fake gh: unsupported {a}")
+'''
+
+RED = {"name": "test", "bucket": "marker", "link": "https://github.com/o/lab/actions/runs/7/job/8"}
+
+
+class CiTest(unittest.TestCase):
+    """The PR's CI, with a fake gh and a bare origin."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.gh_dir = self.tmp / "gh"
+        (self.gh_dir / "bin").mkdir(parents=True)
+        gh = self.gh_dir / "bin" / "gh"
+        gh.write_text(CI_GH)
+        gh.chmod(0o755)
+        subprocess.run(["git", "init", "-q", "--bare", str(self.gh_dir / "origin.git")], check=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def lab(self, checks: list, required=("test",), wait_s: float = 20, **scenario) -> Lab:
+        self.scenario(checks, required, **scenario)
+        lab = Lab(self.tmp, ci_poll_s=0.1, ci_wait_s=wait_s)
+        lab.env.update(PATH=f"{self.gh_dir / 'bin'}{os.pathsep}{lab.env['PATH']}", CI_GH_DIR=str(self.gh_dir))
+        lab.git("remote", "add", "origin", str(self.gh_dir / "origin.git"))
+        lab.git("push", "-q", "origin", "dev")
+        return lab
+
+    def scenario(self, checks: list, required=("test",), **more) -> None:
+        (self.gh_dir / "ci.json").write_text(json.dumps(
+            {"checks": checks, "required": None if required is None else list(required), **more}))
+
+    def gh_calls(self, *prefix: str) -> list[list[str]]:
+        calls = [json.loads(x) for x in (self.gh_dir / "gh.jsonl").read_text().splitlines()]
+        return [c for c in calls if c[:len(prefix)] == list(prefix)]
+
+    def on_origin(self, sid: str, path: str) -> str:
+        return subprocess.run(["git", "--git-dir", str(self.gh_dir / "origin.git"), "show", f"bot/{sid}:{path}"],
+                              capture_output=True, text=True).stdout
+
+    def test_checks_with_the_same_name_merge_into_the_worst_result(self):
+        listed = [{"name": "test", "bucket": "pass", "link": "https://github.com/o/r/actions/runs/1/job/2"},
+                  {"name": "test", "bucket": "fail", "link": "https://github.com/o/r/actions/runs/3/job/4"},
+                  {"name": "lint", "bucket": "fail", "link": "https://github.com/o/r/actions/runs/5/job/6"},
+                  {"name": "scan", "bucket": "pending", "link": "https://scan.example.invalid/"}]
+        checks, runs = stip.merge_checks(listed, {"test"})
+        by_name = {c["name"]: c for c in checks}
+        self.assertEqual((by_name["test"]["bucket"], by_name["test"]["required"]), ("fail", True))
+        self.assertTrue(by_name["test"]["link"].endswith("/runs/3/job/4"))
+        self.assertEqual(runs, ["3"], "only the red required run is rerun")
+        self.assertEqual(stip.checks_state({"checks": checks, "counted": "required"}), "fail")
+        self.assertEqual(stip.checks_state({"checks": checks, "counted": "all"}), "pending")
+        self.assertEqual(stip.merge_checks(listed, set())[1], ["3", "5"], "without rules every red run counts")
+
+    def test_a_green_ci_read_again_keeps_the_time_it_was_first_seen_passing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = []
+            s = types.SimpleNamespace(cfg={"ci_poll_s": 0.05, "ci_wait_s": 0.2}, state_path=lambda sid: Path(tmp) / f"{sid}.json",
+                                      save=lambda sid, st, event: saved.append(event))
+            st = {"id": "alpha", "pr": "https://github.com/o/lab/pull/1",
+                  "ci": {"state": "pending", "checks": [], "at": None}}
+            green = {"checks": [{"name": "test", "bucket": "pass", "required": True, "link": ""}], "counted": "required"}
+            with mock.patch.object(stip, "read_ci", lambda s, pr: json.loads(json.dumps(green))):
+                self.assertEqual(stip.wait_ci(s, "alpha", st), "pass")
+                self.assertTrue(st["ci"]["at"], "the first green reading is timed")
+                st["ci"]["at"] = "2026-12-20T10:40:00"
+                self.assertEqual(stip.wait_ci(s, "alpha", st), "pass")
+                self.assertEqual(st["ci"]["at"], "2026-12-20T10:40:00", "a later reading moved the time the CI passed")
+                st["ci"]["state"] = "pending"  # a pushed fix: the next green is a new one
+                self.assertEqual(stip.wait_ci(s, "alpha", st), "pass")
+                self.assertNotEqual(st["ci"]["at"], "2026-12-20T10:40:00")
+            self.assertEqual(len(saved), 2, "a reading that changed nothing wrote an event")
+
+    def test_only_the_spec_files_and_docs_are_owned(self):
+        owned = ["src/alpha.py", "docs/", "pkg/*.go", "./lib"]
+        for path in ("src/alpha.py", "docs/a/b.md", "pkg/x.go", "lib/x.py"):
+            self.assertTrue(stip.owned_by(owned, path), path)
+        for path in (".github/workflows/ci.yml", "src/alpha.py.bak", "src/beta.py", "library/x.py"):
+            self.assertFalse(stip.owned_by(owned, path), path)
+
+    def test_a_pr_without_any_check_has_no_ci_and_blocks_nobody(self):
+        lab = self.lab([], wait_s=0.4)
+        lab.spec("alpha")
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["ci"]["state"], "none")
+        self.assertEqual(lab.state("beta")["status"], "pr")
+
+    def test_a_gh_that_cannot_list_checks_leaves_the_ci_pending_with_the_reason(self):
+        lab = self.lab([RED], wait_s=0.4, broken=True)
+        lab.spec("alpha")
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        ci = lab.state("alpha")["ci"]
+        self.assertEqual(ci["state"], "pending")
+        self.assertIn("unknown flag", ci["error"])
+        self.assertEqual(lab.state("alpha")["status"], "pr")
+        self.assertEqual(lab.state("beta")["status"], "approved", "beta started on a CI nobody read")
+        self.assertEqual(self.gh_calls("run"), [])
+
+    def test_a_fix_that_breaks_the_acceptance_tests_is_undone_and_costs_an_attempt(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix-break", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 3, "pass", 1))
+        self.assertIn("return 42", self.on_origin("alpha", "src/alpha.py"))
+        fixes = [c for c in lab.calls() if c["role"] == "builder" and c["ci_fix"]]
+        self.assertEqual([c["undone"] for c in fixes], [False, True], "the second fix was not told why the first was undone")
+        self.assertTrue(all(e["acceptance"]["code"] == 0 for e in st["evidence"][-2:]), "red evidence of an undone fix was kept")
+
+    def test_a_fix_with_a_medium_finding_is_undone_and_never_pushed(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["right", "cifix"], **{"ci-review:alpha": "changes"})
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "fail", 0))
+        self.assertNotIn("# ci ok", self.on_origin("alpha", "src/alpha.py"))
+        self.assertNotIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text())
+        self.assertEqual(st["review"]["verdict"], "ok", "the PR's own review was replaced by the fix's review")
+        notes = (lab.root / ".stip/state/alpha/notes.md").read_text()
+        self.assertIn("2 attempt(s)", notes, "the notes still count the attempts as the PR was opened")
+        self.assertIn("## CI fix", notes)
+        self.assertIn("Attempt 2: undone", notes)
+
+    def test_a_fix_that_only_touches_other_files_changes_nothing_and_is_undone(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["right", "cifix-outside-only"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), (2, "fail", 0))
+        self.assertEqual(self.on_origin("alpha", "lint.cfg"), "")
+        self.assertFalse((Path(st["worktree"]) / "lint.cfg").exists())
+        self.assertEqual(len([c for c in lab.calls() if c["role"] == "reviewer"]), 1, "an empty fix was reviewed")
+
+    def test_an_answer_to_a_parked_ci_fix_resumes_the_fix_on_the_same_pr(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cipark", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["ci"]["state"]), ("parked", "fail"))
+        self.assertNotIn("half a fix", (Path(st["worktree"]) / "src/alpha.py").read_text())
+        lab.stip("answer", "alpha", "The secret is set now.")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"]), ("pr", 3, "pass"))
+        self.assertTrue(st["pr"].startswith("https://"), st["pr"])
+        self.assertEqual(len(self.gh_calls("pr", "create")), 1, "the resumed spec opened a second PR")
+        last = [c for c in lab.calls() if c["role"] == "builder"][-1]
+        self.assertTrue(last["ci_fix"])
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1, "the same commit was rerun twice")
+
+    def test_a_red_ci_the_human_fixed_is_read_green_by_the_next_run(self):
+        lab = self.lab([RED])
+        lab.spec("alpha", max_attempts=1)
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["ci"]["state"], lab.state("beta")["status"]), ("fail", "approved"))
+        self.assertIn("blocked by the CI of alpha (fail, budget spent)", lab.stip("run", "--dry-run").stdout)
+        self.scenario([{**RED, "bucket": "pass"}])
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["ci"]["state"], lab.state("beta")["status"]), ("pass", "pr"))
+        self.assertEqual(lab.state("alpha")["attempts"], 1)
+
+    def test_a_check_without_a_run_link_goes_straight_to_the_fix(self):
+        lab = self.lab([{**RED, "link": "https://ci.example.invalid/build/1"}])
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(self.gh_calls("run"), [])
+        self.assertEqual((st["ci"]["state"], st["ci"]["reruns"], st["ci"]["fixes"]), ("pass", 0, 1))
+
+    def test_the_old_commits_red_result_read_after_a_push_costs_no_rerun_and_no_fix(self):
+        lab = self.lab([RED], stale_reads=2)
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1, "the free rerun went to the previous commit's run")
+        self.assertEqual((st["attempts"], st["ci"]["state"], st["ci"]["reruns"], st["ci"]["fixes"]), (2, "pass", 1, 1))
+
+    def test_a_result_that_stays_the_old_commits_is_left_pending_for_a_later_run(self):
+        lab = self.lab([RED], wait_s=0.6, stale_reads=10 ** 6)
+        lab.spec("alpha", max_attempts=3)
+        lab.plan(alpha=["right", "cifix"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(len(self.gh_calls("run", "rerun")), 1)
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pending", 1))
 
 
 if __name__ == "__main__":

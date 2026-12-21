@@ -21,7 +21,8 @@ func main() {
 	rootFlag := flag.String("root", "", "the project (default: the nearest folder above with .stip/config.json)")
 	engineFlag := flag.String("engine", "", "the engine to run (default: <root>/.stip/stip.py)")
 	python := flag.String("python", "python3", "the Python interpreter")
-	once := flag.Bool("once", false, "print one frame of the home screen and exit")
+	once := flag.Bool("once", false, "print one frame and exit: the home screen, or where --keys leads")
+	keys := flag.String("keys", "", "with --once: keys to replay before the frame, comma-separated (enter, esc, tab, space, up, down, left, right, backspace, or text to type)")
 	width := flag.Int("width", 140, "the width of the --once frame")
 	height := flag.Int("height", 44, "the height of the --once frame")
 	showVersion := flag.Bool("version", false, "print the version")
@@ -29,6 +30,9 @@ func main() {
 	if *showVersion {
 		fmt.Println("stip-cockpit", version)
 		return
+	}
+	if *keys != "" && !*once {
+		fail(fmt.Errorf("--keys replays keys before the frame of --once: pass --once too"))
 	}
 	root, err := findRoot(*rootFlag)
 	if err != nil {
@@ -51,6 +55,10 @@ func main() {
 			fail(err)
 		}
 		m.m, m.w, m.h = mod, *width, *height
+		if *keys != "" {
+			replaying = true
+			m = m.replay(parseKeys(*keys))
+		}
 		fmt.Println(m.View())
 		return
 	}

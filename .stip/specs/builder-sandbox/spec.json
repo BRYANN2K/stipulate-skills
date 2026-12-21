@@ -1,0 +1,35 @@
+{
+  "id": "builder-sandbox",
+  "title": "run the builders in a burner sandbox",
+  "type": "feat",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "promote-qa"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    "skills/stip-build/**",
+    "skills/stip-define/**",
+    "tests/**",
+    "docs/stip3.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "high",
+  "max_attempts": 6,
+  "max_cost_usd": 12.0,
+  "questions": [],
+  "try": {
+    "command": "python3 -m unittest discover -s tests/acceptance/builder-sandbox -p '*_test.py' -v",
+    "scenarios": [
+      "In a throwaway project, set \"builder_sandbox\": \"dev/agent-dev\" in .stip/config.json and move burner off PATH: stip.py run exits 1 and says builder_sandbox is set but burner is not found.",
+      "With burner on PATH and sbx login done, approve a small spec and run: the step's output.txt shows burner's events, and the branch has the patch's changes.",
+      "status --json shows builder_sandbox: dev/agent-dev.",
+      "Failure path: remove builder_sandbox; a run calls agents.builder as before."
+    ]
+  }
+}

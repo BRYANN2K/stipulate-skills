@@ -1,6 +1,6 @@
 ---
 name: stip-build
-description: Start the unattended Stip 3 build of every approved contract, follow it, and present the morning review (draft PRs, evidence, parked questions, try kits). Use when the user asks to run the build, build tonight, or see what the last run produced. Approving, answering and merging stay with the user.
+description: Start the unattended Stip 3 build of every approved contract, follow it, and present the morning review (draft PRs, evidence, parked questions, try kits). Use when the user asks to run the build, build tonight, or see what the last run produced. Answering and merging stay with the user, and so does every decision.
 license: Apache-2.0
 metadata:
   version: "3.0.0-preview"
@@ -9,7 +9,7 @@ metadata:
 
 # stip-build
 
-The engine runs the build, not you. `python3 .stip/stip.py run` takes every approved spec whose dependencies are ready and builds the independent ones in parallel, each in its own worktree. Every attempt is a fresh agent process. The engine runs the acceptance tests itself, counts attempts and cost, has a fresh reviewer read the diff, and opens a draft PR with the evidence. A question outside the contract parks the spec and the run moves on.
+The engine runs the build, not you. `python3 .stip/stip.py run` takes every approved spec whose dependencies are ready and builds the independent ones in parallel, each in its own worktree. Every attempt is a fresh agent process. The engine runs the acceptance tests itself, counts attempts and cost, has a fresh reviewer read the diff, and opens a draft PR with the evidence. On GitHub it then follows the PR's CI: it waits for the required checks, reruns a red one once, and has a builder fix it within the spec's budget. A question outside the contract parks the spec and the run moves on.
 
 ## Start a run
 
@@ -23,10 +23,14 @@ Do not build, fix or review the specs yourself during a run. The engine owns the
 
 When the run ends, read `python3 .stip/stip.py status`. Present each spec in one line, by status:
 
-- **PR**: link, attempts, cost, diff size, and whether it is proven. For a NOT PROVEN or oversized PR, say so first.
+- **PR**: link, title, attempts, cost, diff size, whether it is proven, and its CI (`CI pass`, `CI pending`, or `CI fail` with the red checks). For a NOT PROVEN or oversized PR, or a red CI, say so first. A red CI with the budget spent is the user's: they fix it on the PR's branch or send the spec back, and the next run reads the CI again. Do not rerun or fix the CI yourself.
 - **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
-- **Waiting or error**: the reason the engine gives.
+- **Waiting or error**: the reason the engine gives. A spec that waits for the CI of its dependency starts on a later run, once that CI is green.
 
-Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and merges with `! python3 .stip/stip.py accept <id>`, or sends it back with `reject`. Merging a PR can unblock waiting specs, so offer another run afterwards.
+The PR's description is public: why, what changes, how to test and the risk. The engine's own notes on the spec (evidence, decisions made without the user and their why, the fresh review, cost) are in `.stip/state/<id>/notes.md`, which `status --json` gives as `notes_path`: read them there, and tell the user the decisions and the review findings that matter.
 
-Approving, answering, rejecting and merging are the user's commands. Never run `approve`, `answer`, `reject`, `accept` or `gh pr merge`.
+Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try <id>`, or `try <id> --run` to start it). The user reads the diff, tries it, and ticks each scenario themselves with `! python3 .stip/stip.py try <id> --ok <n>` or `try <id> --failed <n> --note "<what they saw>"`: never tick one for them. They merge with `! python3 .stip/stip.py accept <id>`, which needs every scenario ok or `--reason "<why>"`, or send it back; a spec that lists `qa` also had its try scenarios played in a burner sandbox before the PR opened, so report each QA line of `status --json` (`qa`: state, counts, report path), say that a `failed` recipe blocks `accept` without `--reason`, and offer `python3 .stip/stip.py qa <id>` to run it again; a rejection carries the failed scenarios and their notes. Merging a PR can unblock waiting specs, so offer another run afterwards.
+
+Every decision is the user's. When the user says in the chat that they send back a spec they name, run `python3 .stip/stip.py reject <id> "<reason>" --said "<their words>"` for exactly that spec, quoting their message as written; the same holds for approving a named spec with `python3 .stip/stip.py approve <id> --said "<their words>"`. Do not do either on inference, on silence or on your own judgment. The cockpit and the terminal remain possible.
+
+Answering and merging are the user's own commands. Never run `answer`, `accept` or `gh pr merge`, even when the user asks in the chat: give them the command to type.

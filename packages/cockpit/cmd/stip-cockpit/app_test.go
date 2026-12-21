@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -74,7 +76,7 @@ func key(k string) tea.KeyMsg {
 }
 
 // press sends keys and returns the model and the engine command the last
-// key would run in the embedded terminal (nil when none). The Spec screen
+// key would run, in the background or the embedded terminal (nil when none). The Spec screen
 // learns what was read while drawing, so each key is followed by a frame.
 func press(t *testing.T, m model, keys ...string) (model, []string) {
 	t.Helper()
@@ -85,8 +87,11 @@ func press(t *testing.T, m model, keys ...string) (model, []string) {
 		m.View()
 		ran = nil
 		if cmd != nil {
-			if o, ok := cmd().(openTermMsg); ok {
+			switch o := cmd().(type) {
+			case openTermMsg:
 				ran = o.argv[2:] // drop the interpreter and stip.py
+			case bgRunMsg:
+				ran = o.argv[2:]
 			}
 		}
 	}
@@ -133,7 +138,7 @@ func TestApprovalWaitsUntilTheContractAndTestsAreReadToTheEnd(t *testing.T) {
 		t.Fatalf("enter on a draft should open its contract, got screen %d spec %q", m.scr, m.spec.id)
 	}
 	m, ran := press(t, m, "a")
-	if ran != nil || !strings.Contains(m.View(), "read both to the end") {
+	if ran != nil || strings.Contains(m.View(), "read to the end") || !strings.Contains(m.View(), " %") {
 		t.Fatalf("approved before reading: ran %v", ran)
 	}
 	_, ran = press(t, m, "G", "a") // the contract read; the short tests fit on screen
@@ -142,26 +147,26 @@ func TestApprovalWaitsUntilTheContractAndTestsAreReadToTheEnd(t *testing.T) {
 	}
 }
 
-func TestAMergeWithoutATryAsksWhyAndKeepsTheReason(t *testing.T) {
+// beta comes from an engine older than the checklist: scenarios, no checks.
+func TestAMergeWithAScenarioNotOkAsksWhyAndKeepsTheReason(t *testing.T) {
 	m := fixture(t, 5)
 	m, _ = press(t, m, "right", "down", "enter") // beta, a proven PR
 	if m.scr != scrPR {
 		t.Fatalf("enter on a review should open the PR, got %d", m.scr)
 	}
 	m, ran := press(t, m, "m")
-	if m.ask == nil || m.ask.kind != "untried" || ran != nil {
-		t.Fatalf("m without a try should ask why, ran %v", ran)
+	if m.ask == nil || m.ask.kind != "reason" || ran != nil {
+		t.Fatalf("m with an untried scenario should ask why, ran %v", ran)
 	}
 	_, ran = press(t, m, "o", "k", "enter")
-	if strings.Join(ran, "|") != "accept|beta|--untried|ok" {
+	if strings.Join(ran, "|") != "accept|beta|--reason|ok" {
 		t.Fatalf("ran %v", ran)
 	}
 }
 
-func TestATriedPRMergesAtOnce(t *testing.T) {
+func TestAPRWithEveryScenarioOkMergesAtOnce(t *testing.T) {
 	m := fixture(t, 5)
-	beta := m.m.spec("beta")
-	beta.History = append(beta.History, Event{Event: "tried by the human"})
+	m.m.spec("beta").Try.Checks = []TryCheck{{N: 1, Scenario: "it runs", State: "ok"}}
 	_, ran := press(t, m, "right", "down", "enter", "m")
 	if strings.Join(ran, " ") != "accept beta" {
 		t.Fatalf("ran %v", ran)
@@ -254,5 +259,102 @@ func TestTheLogReadsLikeALiveRun(t *testing.T) {
 	}
 	if strings.Contains(joined, "**") {
 		t.Error("markdown markers should be rendered, not shown")
+	}
+}
+
+// A cockpit opened on another project (--root) must run its commands there,
+// or stip.py approves, answers or merges in the folder it was started from.
+func TestEngineCommandsRunInTheProjectRoot(t *testing.T) {
+	m := fixture(t, 3)
+	m, _, _ = m.updateTerm(openTermMsg{title: "pwd", argv: []string{"sh", "-c", "pwd -P > where.txt"}})
+	want, _ := filepath.EvalSymlinks(m.eng.Root)
+	out := filepath.Join(m.eng.Root, "where.txt")
+	for i := 0; i < 100; i++ {
+		if b, err := os.ReadFile(out); err == nil && len(b) > 0 {
+			if got := strings.TrimSpace(string(b)); got != want {
+				t.Fatalf("command ran in %s, want the project root %s", got, want)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the command never ran in the project root %s", want)
+}
+
+// A decision shows a wait screen while the engine works: Home comes back by
+// itself on success; a refusal stays on screen with its reasons.
+func TestADecisionWaitsOnScreenThenHomeComesBack(t *testing.T) {
+	m := fixture(t, 3)
+	m, _ = press(t, m, "right", "down", "down", "enter", "G")
+	nm, cmd := m.Update(key("a"))
+	m = nm.(model)
+	run, ok := cmd().(bgRunMsg)
+	if !ok {
+		t.Fatalf("a should start the approval, got %T", cmd())
+	}
+	nm, _ = m.Update(run)
+	m = nm.(model)
+	if v := m.View(); m.scr != scrWait || !strings.Contains(v, "Approving gamma") || !strings.Contains(v, "must fail") {
+		t.Fatalf("expected the wait screen, screen %d", m.scr)
+	}
+	if m, _ = press(t, m, "enter"); m.scr != scrWait {
+		t.Fatal("enter must not leave while the approval runs")
+	}
+	nm, _ = m.Update(bgDoneMsg{line: run.line, out: "Approval refused:\n- open questions: ['CSV or JSON?']\n", err: errors.New("exit status 1")})
+	m = nm.(model)
+	if v := m.View(); m.scr != scrWait || !strings.Contains(v, "open questions") || !strings.Contains(v, "refused") || len(m.busy) != 0 {
+		t.Fatalf("a refusal should stay on screen with its reason, screen %d busy %v", m.scr, m.busy)
+	}
+	if m, _ = press(t, m, "enter"); m.scr != scrHome {
+		t.Fatal("enter after a refusal goes back to Home")
+	}
+	nm, _ = m.Update(run)
+	m = nm.(model)
+	nm, _ = m.Update(bgDoneMsg{line: run.line, out: "Contract gamma approved. The next run builds it.\n"})
+	m = nm.(model)
+	if m.scr != scrHome || !strings.Contains(m.View(), "gamma approved") {
+		t.Fatalf("success should bring Home back with the engine's words, screen %d", m.scr)
+	}
+}
+
+// esc leaves the wait screen at once; the decision keeps running and the
+// status line shows it.
+func TestEscLeavesTheWaitScreenAndTheDecisionRunsOn(t *testing.T) {
+	m := fixture(t, 3)
+	nm, _ := m.Update(bgRunMsg{line: "stip.py approve gamma", busy: "approving gamma: its tests run, they must fail",
+		argv: []string{"python3", "/x/stip.py", "approve", "gamma"}})
+	m = nm.(model)
+	m, _ = press(t, m, "esc")
+	if m.scr != scrHome || !strings.Contains(m.View(), "approving gamma") {
+		t.Fatalf("esc should go Home with the approval still shown running, screen %d", m.scr)
+	}
+	for _, size := range [][2]int{{80, 24}, {200, 60}} {
+		m.w, m.h = size[0], size[1]
+		nm, _ = m.Update(bgRunMsg{line: "x", busy: "x", argv: []string{"python3", "/x/stip.py", "approve", "gamma"}})
+		w := nm.(model)
+		if n := len(strings.Split(w.View(), "\n")); n != w.h {
+			t.Errorf("%dx%d wait screen: %d lines", w.w, w.h, n)
+		}
+	}
+}
+
+// A reason or an answer is free text: one that starts with a dash must reach
+// the engine as text, not as an option, so it goes after the end-of-options
+// marker.
+func TestARejectReasonOrAnAnswerStartingWithADashIsSentAsText(t *testing.T) {
+	for _, c := range []struct{ kind, id, text, want string }{
+		{"reject", "beta", "-1 is wrong", "reject beta -- -1 is wrong"},
+		{"reject", "beta", "--said", "reject beta -- --said"},
+		{"reject", "beta", "not ready - yet", "reject beta not ready - yet"},
+		{"answer", "alpha", "-1", "answer alpha -- -1"},
+		{"answer", "alpha", "42", "answer alpha 42"},
+	} {
+		m := fixture(t, 5)
+		m.ask = newAsk(c.kind, c.id, "?")
+		m.ask.input.SetValue(c.text)
+		_, ran := press(t, m, "enter")
+		if got := strings.Join(ran, " "); got != c.want {
+			t.Errorf("%s %q ran %q, want %q", c.kind, c.text, got, c.want)
+		}
 	}
 }

@@ -1,0 +1,26 @@
+{
+  "id": "cockpit-release",
+  "title": "Signed cockpit binaries on a cockpit-v tag",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "packages/cockpit/**",
+    ".github/workflows/cockpit-release.yml"
+  ],
+  "docs": [
+    "packages/cockpit/README.md"
+  ],
+  "risk": "low",
+  "max_attempts": 6,
+  "max_cost_usd": 8.0,
+  "questions": [],
+  "try": {
+    "command": "bash packages/cockpit/scripts/build-release.sh 0.1.0-rc.1 /tmp/stip-cockpit-dist && ls -l /tmp/stip-cockpit-dist && cat /tmp/stip-cockpit-dist/checksums.txt",
+    "scenarios": [
+      "Four archives and checksums.txt appear. cd /tmp/stip-cockpit-dist && shasum -a 256 -c checksums.txt: four OK.",
+      "tar xzf the darwin_arm64 archive, then ./stip-cockpit --version: stip-cockpit 0.1.0-rc.1.",
+      "Read .github/workflows/cockpit-release.yml: it runs only on a cockpit-v tag. Read the new section of packages/cockpit/README.md.",
+      "Nothing is published until you push a tag. Afterwards: rm -rf /tmp/stip-cockpit-dist."
+    ]
+  }
+}

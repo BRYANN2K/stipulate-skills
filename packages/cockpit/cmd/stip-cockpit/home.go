@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,68 +19,139 @@ var isMac = runtime.GOOS == "darwin"
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// The home screen is sbx-burner's home, for specs: the logo box, then three
-// joined columns. VIEW groups the specs, SPEC lists the view, and the last
-// column shows the selected spec in detail.
-
-var views = []string{"needs you", "in progress", "PR", "merged", "drafts", "all"}
+// The home screen is sbx-burner's home, for specs: the logo box, then two
+// joined columns. The first lists every spec in groups, as DESIGN.md#home
+// shows it (what needs you, what builds, what waits, the drafts, what is
+// merged); the second shows the selected spec in detail.
 
 type homeModel struct {
-	col  int // 0: VIEW, 1: SPEC
-	view int
-	row  int
+	row int    // the cursor, counted over the items of every group
+	id  string // the item under the cursor, followed when the project is read again
+	grp string
 }
 
-// item is one row of the SPEC column.
+// item is one row of the list.
 type item struct {
 	id    string
-	kind  string // the reason it needs you, in "needs you"
+	kind  string // the reason it needs you, under NEEDS YOU
 	draft bool
+	group string
+}
+
+// group is a titled part of the list.
+type group struct {
+	title string
+	items []item
+}
+
+const (
+	grpNeeds    = "NEEDS YOU"
+	grpBuilding = "BUILDING"
+	grpWaiting  = "WAITING"
+	grpDrafts   = "DRAFTS"
+	grpMerged   = "MERGED"
+)
+
+// groups places every spec and draft, each once: each item of needs_you
+// under NEEDS YOU, in the engine's order; then, of those that do not need
+// you, a spec that builds or resumes, and a PR (its CI still runs), under
+// BUILDING; an approved spec not started under WAITING; a draft under
+// DRAFTS, which is left out when empty; a merged spec under MERGED, the
+// latest first.
+func (m *Model) groups() []group {
+	needs, building, waiting := group{title: grpNeeds}, group{title: grpBuilding}, group{title: grpWaiting}
+	drafts, merged := group{title: grpDrafts}, group{title: grpMerged}
+	needed := map[string]bool{}
+	for _, n := range m.NeedsYou {
+		needed[n.ID] = true
+		needs.items = append(needs.items, item{id: n.ID, kind: n.Kind, draft: m.draft(n.ID) != nil && m.spec(n.ID) == nil, group: grpNeeds})
+	}
+	// A spec is listed once: one that needs you is under NEEDS YOU alone,
+	// and one that has its group is not repeated by its draft.
+	var sentBack []item
+	placed := map[string]bool{}
+	for _, s := range m.Specs {
+		if needed[s.ID] {
+			continue
+		}
+		g := grpBuilding // a PR; or a state the engine did not put in needs_you, so that no spec is hidden
+		switch s.Status {
+		case "approved":
+			g = grpWaiting
+		case "merged":
+			g = grpMerged
+		case "rejected": // sent back to its contract: its draft stands for it, when it has one
+			if m.draft(s.ID) == nil {
+				sentBack = append(sentBack, item{id: s.ID, group: grpDrafts})
+			}
+			continue
+		}
+		placed[s.ID] = true
+		switch g {
+		case grpBuilding:
+			building.items = append(building.items, item{id: s.ID, group: g})
+		case grpWaiting:
+			waiting.items = append(waiting.items, item{id: s.ID, group: g})
+		case grpMerged:
+			merged.items = append(merged.items, item{id: s.ID, group: g})
+		}
+	}
+	for _, d := range m.Drafts {
+		if !needed[d.ID] && !placed[d.ID] {
+			drafts.items = append(drafts.items, item{id: d.ID, draft: m.spec(d.ID) == nil, group: grpDrafts})
+		}
+	}
+	drafts.items = append(drafts.items, sentBack...)
+	sort.SliceStable(merged.items, func(i, j int) bool {
+		return m.spec(merged.items[i].id).lastAt() > m.spec(merged.items[j].id).lastAt()
+	})
+	out := []group{needs, building, waiting}
+	if len(drafts.items) > 0 {
+		out = append(out, drafts)
+	}
+	return append(out, merged)
+}
+
+// lastAt is when the spec last changed: for a merged spec, when it was merged.
+func (s *Spec) lastAt() string {
+	if s == nil || len(s.History) == 0 {
+		return ""
+	}
+	return s.History[len(s.History)-1].At
 }
 
 func (h *homeModel) items(m *Model) []item {
 	var out []item
-	add := func(s Spec) { out = append(out, item{id: s.ID}) }
-	switch views[h.view] {
-	case "needs you":
-		for _, n := range m.NeedsYou {
-			out = append(out, item{id: n.ID, kind: n.Kind, draft: m.draft(n.ID) != nil && m.spec(n.ID) == nil})
-		}
-	case "in progress":
-		for _, s := range m.Specs {
-			if s.Status != "pr" && s.Status != "merged" && s.Status != "rejected" {
-				add(s)
-			}
-		}
-	case "PR":
-		for _, s := range m.Specs {
-			if s.Status == "pr" {
-				add(s)
-			}
-		}
-	case "merged":
-		for _, s := range m.Specs {
-			if s.Status == "merged" {
-				add(s)
-			}
-		}
-	case "drafts":
-		for _, d := range m.Drafts {
-			out = append(out, item{id: d.ID, draft: true})
-		}
-	default:
-		for _, s := range m.Specs {
-			add(s)
-		}
-		for _, d := range m.Drafts {
-			out = append(out, item{id: d.ID, draft: true})
-		}
+	for _, g := range m.groups() {
+		out = append(out, g.items...)
 	}
 	return out
 }
 
+// clamp keeps the cursor on its spec when the project is read again: a spec
+// that changed group is followed, one that left the list gives its row away.
 func (h *homeModel) clamp(m *Model) {
-	h.row = min(h.row, max(0, len(h.items(m))-1))
+	its := h.items(m)
+	if h.id != "" && (h.row >= len(its) || its[h.row].id != h.id) {
+		found := -1
+		for i, it := range its {
+			if it.id == h.id && (found < 0 || it.group == h.grp) {
+				found = i
+			}
+		}
+		if found >= 0 {
+			h.row = found
+		}
+	}
+	h.row = max(0, min(h.row, len(its)-1))
+	h.remember(its)
+}
+
+func (h *homeModel) remember(its []item) {
+	h.id, h.grp = "", ""
+	if h.row < len(its) {
+		h.id, h.grp = its[h.row].id, its[h.row].group
+	}
 }
 
 func (h *homeModel) current(m *Model) (item, bool) {
@@ -100,24 +173,18 @@ func (m model) updateHome(msg tea.Msg) (tea.Model, tea.Cmd) {
 	h := m.home
 	switch k.String() {
 	case "up", "k":
-		if h.col == 0 {
-			h.view, h.row = max(0, h.view-1), 0
-		} else {
-			h.row = max(0, h.row-1)
-		}
+		h.row = max(0, h.row-1)
+		h.remember(h.items(m.m))
 		return m, nil
 	case "down", "j":
-		if h.col == 0 {
-			h.view, h.row = min(len(views)-1, h.view+1), 0
-		} else {
-			h.row = min(max(0, len(h.items(m.m))-1), h.row+1)
-		}
+		its := h.items(m.m)
+		h.row = min(max(0, len(its)-1), h.row+1)
+		h.remember(its)
 		return m, nil
-	case "left", "h":
-		h.col = 0
+	case "h":
+		m.help = true
 		return m, nil
-	case "right", "tab":
-		h.col = 1
+	case "left", "right", "tab": // one list: there is no other column to go to
 		return m, nil
 	}
 	it, ok := h.current(m.m)
@@ -127,10 +194,6 @@ func (m model) updateHome(msg tea.Msg) (tea.Model, tea.Cmd) {
 	s := m.m.spec(it.id)
 	switch k.String() {
 	case "enter":
-		if h.col == 0 {
-			h.col = 1
-			return m, nil
-		}
 		return m.open(it.id, "")
 	case "c":
 		return m.open(it.id, "contract")
@@ -212,18 +275,23 @@ func (m model) headLines() []string {
 	name := sBold.Render("stip cockpit") + "  " + sDim.Render(version)
 	folder := sDim.Render(tildify(m.eng.Root))
 	if m.w < 100 || m.h < 32 {
-		return []string{header(m.w, name+"  "+folder, m.runLabel())}
+		return []string{header(m.w, name+"  "+folder, m.runLine())}
 	}
 	const padX, gap = 3, 3
 	infoW := m.w - 2 - 2*padX - logoW - gap
 	line := func(k, v string) string { return ellipsis(sDim.Render(fmt.Sprintf("%-11s", k))+v, infoW) }
+	run := []string{line("run", m.runLine())}
+	if m.m.Tokens != nil && lipgloss.Width(m.runLine()) > infoW-11 { // too narrow for one line: the tokens get their own
+		run = []string{line("run", m.runLabel()), line("tokens", tokenLine(*m.m.Tokens, " "))}
+	}
 	info := []string{name, ellipsis(folder, infoW), "",
-		line("project", sText.Render(m.m.Project)+sDim.Render(" › ")+sText.Render(m.m.Base)),
-		line("run", m.runLabel()),
+		line("project", sText.Render(m.m.Project)+sDim.Render(" › ")+sText.Render(m.m.Base))}
+	info = append(info, run...)
+	info = append(info,
 		line("needs you", m.needsLabel()),
 		line("progress", meter(m.m.MergedProgress, m.m.Progress, 24)+"  "+sDim.Render(fmt.Sprintf(
 			"%d %% proven  ·  %d %% merged  ·  criteria %d/%d  ·  specs %d/%d merged",
-			pct(m.m.Progress), pct(m.m.MergedProgress), m.m.Passing, m.m.Total, m.m.Merged, m.m.Count)))}
+			pct(m.m.Progress), pct(m.m.MergedProgress), m.m.Passing, m.m.Total, m.m.Merged, m.m.Count))))
 	logo := logoLines(m.seed, time.Since(m.start))
 	top := (len(logo) - len(info)) / 2
 	var rows []string
@@ -236,6 +304,14 @@ func (m model) headLines() []string {
 	}
 	st := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colLine).Padding(1, padX).Width(m.w - 2)
 	return strings.Split(st.Render(strings.Join(rows, "\n")), "\n")
+}
+
+// runLine is the run, its cost, then the tokens of every spec.
+func (m model) runLine() string {
+	if m.m == nil || m.m.Tokens == nil {
+		return m.runLabel()
+	}
+	return m.runLabel() + sDim.Render("  ·  tokens ") + tokenLine(*m.m.Tokens, " ")
 }
 
 func (m model) runLabel() string {
@@ -267,14 +343,22 @@ func (m model) needsLabel() string {
 	}
 	var parts []string
 	for _, k := range order {
-		parts = append(parts, fmt.Sprintf("%d %s", count[k], needNoun(k, count[k])))
+		part := sDim.Render(fmt.Sprintf("%d %s", count[k], needNoun(k, count[k])))
+		if k == "ci" { // the engine could not fix it: red, with the mark of its row in the SPEC column
+			part = sRed.Render(fmt.Sprintf("%d %s ✗", count[k], needNoun(k, count[k])))
+		}
+		parts = append(parts, part)
 	}
-	return sAmber.Render(fmt.Sprintf("%d", n)) + sDim.Render("  ·  "+strings.Join(parts, "  ·  "))
+	sep := sDim.Render("  ·  ")
+	return sAmber.Render(fmt.Sprintf("%d", n)) + sep + strings.Join(parts, sep)
 }
 
 func needNoun(kind string, n int) string {
 	noun := map[string]string{"question": "question", "review": "PR to review", "unproven": "PR not proven",
-		"changed": "changed spec", "approve": "draft to approve", "error": "error", "warning": "warning"}[kind]
+		"changed": "changed spec", "approve": "draft to approve", "error": "error", "warning": "warning", "ci": "red CI"}[kind]
+	if noun == "" {
+		noun = kind
+	}
 	if n > 1 {
 		noun = strings.Replace(noun+"s", "PR to reviews", "PRs to review", 1)
 		noun = strings.Replace(noun, "PR not provens", "PRs not proven", 1)
@@ -286,7 +370,6 @@ func needNoun(kind string, n int) string {
 func pct(f float64) int { return int(clamp(f)*100 + 0.5) }
 
 func (m model) viewHome() string {
-	h := m.home
 	w := m.w
 	var b strings.Builder
 	b.WriteString(strings.Join(m.headLines(), "\n") + "\n")
@@ -295,60 +378,14 @@ func (m model) viewHome() string {
 		bodyH -= 4
 	}
 	bodyH = max(6, bodyH)
-	viewW, listW := 22, 34
+	listW := 56
 	showDetail := w >= 100
 	if !showDetail {
-		listW = w - viewW
+		listW = w
 	}
-	detW := w - viewW - listW
+	detW := w - listW
 
-	var vl []string
-	vl = append(vl, sDim.Render("VIEW"))
-	for i, v := range views {
-		h2 := *h
-		h2.view = i
-		n := len(h2.items(m.m))
-		label := fmt.Sprintf("%-12s", v) + sDim.Render(fmt.Sprintf("%3d", n))
-		if v == "needs you" && n > 0 {
-			label = sAmber.Render(fmt.Sprintf("%-12s", v)) + sAmber.Render(fmt.Sprintf("%3d", n))
-		}
-		switch {
-		case i == h.view && h.col == 0:
-			vl = append(vl, sel(viewW-4, "❯ "+label))
-		case i == h.view:
-			vl = append(vl, sText.Render("› ")+label)
-		default:
-			vl = append(vl, "  "+sSoft.Render(label))
-		}
-	}
-
-	var sl []string
-	sl = append(sl, sDim.Render("SPEC"))
-	its := h.items(m.m)
-	visible := bodyH - 3
-	start := 0
-	if h.row >= visible {
-		start = h.row - visible + 1
-	}
-	for i := start; i < len(its) && i < start+visible; i++ {
-		it := its[i]
-		mark, label := m.rowMark(it)
-		name := truncate(it.id, listW-18)
-		row := mark + " " + padRight(name, listW-18) + " " + label
-		if i == h.row && h.col == 1 {
-			sl = append(sl, sel(listW-4, "❯ "+row))
-		} else {
-			sl = append(sl, "  "+row)
-		}
-	}
-	if len(its) == 0 {
-		sl = append(sl, sDim.Render("  "+emptyView(views[h.view])))
-	}
-
-	cols := []string{
-		col(viewW, bodyH, strings.Join(vl, "\n"), "left"),
-		col(listW, bodyH, strings.Join(sl, "\n"), mid(showDetail)),
-	}
+	cols := []string{col(listW, bodyH, strings.Join(m.homeList(listW-4, bodyH-2), "\n"), map[bool]string{true: "left", false: ""}[showDetail])}
 	if showDetail {
 		cols = append(cols, col(detW, bodyH, m.detail(detW-4), "right"))
 	}
@@ -356,59 +393,145 @@ func (m model) viewHome() string {
 	if m.ask != nil {
 		b.WriteString(m.askBox() + "\n")
 	} else {
-		b.WriteString(keyBar(w, "quit", "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
-			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓ ←→", "move") + "\n")
+		// h help and q quit stay on the right, where a narrow terminal never cuts them.
+		right := sSoft.Render("h") + " " + sDim.Render("help  │  ") + sSoft.Render("q") + " " + sDim.Render("quit") + " "
+		b.WriteString(keyBarRight(w, right, "enter", "open", "c", "contract", "p", "PR", "l", "live", "a", "answer",
+			"d", "diff", "t", "try", "m", "merge", "r", "reject", "↑↓", "move") + "\n")
 	}
 	b.WriteString(m.statusLine())
 	return b.String()
 }
 
-func mid(detail bool) string {
-	if detail {
-		return "mid"
-	}
-	return "right"
-}
-
-func emptyView(v string) string {
-	switch v {
-	case "needs you":
-		return "nothing waits for you"
-	case "drafts":
-		return "no draft: /stip-define writes them"
-	}
-	return "none"
-}
-
-// rowMark is a spec's glyph and short status for the SPEC column. Text
-// symbols only, no emoji (sbx-burner's rule).
-func (m model) rowMark(it item) (string, string) {
-	if it.kind != "" {
-		switch it.kind {
-		case "question":
-			return sAmber.Render("?"), sAmber.Render("question")
-		case "review":
-			return sViolet.Render("◆"), sViolet.Render("review")
-		case "unproven":
-			return sRed.Render("!"), sRed.Render("not proven")
-		case "changed":
-			return sRed.Render("!"), sRed.Render("changed")
-		case "approve":
-			return sBlue.Render("○"), sBlue.Render("approve")
-		case "error":
-			return sRed.Render("✗"), sRed.Render("error")
-		case "warning":
-			return sAmber.Render("!"), sAmber.Render("input")
+// homeList is the list in groups, w cells wide: a title per group, then its
+// rows, or what an empty group says. A list longer than h lines scrolls with
+// the cursor.
+func (m model) homeList(w, h int) []string {
+	groups := m.m.groups()
+	nameW := 8
+	for _, g := range groups {
+		for _, it := range g.items {
+			nameW = max(nameW, lipgloss.Width(it.id))
 		}
+	}
+	nameW = min(nameW, 24, max(8, w-18))
+	var lines []string
+	at, n := 0, 0 // the cursor's line, and the items counted so far
+	for gi, g := range groups {
+		if gi > 0 {
+			lines = append(lines, "")
+		}
+		title := sDim.Render(g.title)
+		if len(g.items) > 0 {
+			if g.title == grpNeeds {
+				title = sAmber.Render(g.title)
+			}
+			title += sDim.Render("  " + itoa(len(g.items)))
+		}
+		lines = append(lines, title)
+		if len(g.items) == 0 {
+			empty := "none"
+			if g.title == grpNeeds {
+				empty = "nothing waits for you"
+			}
+			lines = append(lines, sDim.Render("  "+empty))
+		}
+		for _, it := range g.items {
+			mark, note := m.rowMark(it)
+			row := mark + " " + padRight(truncate(it.id, nameW), nameW) + " " + ellipsis(note, w-nameW-5)
+			if n == m.home.row {
+				at = len(lines)
+				lines = append(lines, sel(w, "❯ "+row))
+			} else {
+				lines = append(lines, "  "+row)
+			}
+			n++
+		}
+	}
+	if h > 0 && at >= h {
+		lines = lines[at-h+1:]
+	}
+	return lines
+}
+
+var ciCountRE = regexp.MustCompile(`CI \d+/\d+`)
+
+// ciCount is a running CI as "CI k/n", k checks done of n: in the engine's
+// words when its detail says so, or else counted from the checks.
+func ciCount(s *Spec) string {
+	if c := ciCountRE.FindString(s.Detail); c != "" {
+		return c
+	}
+	var counted, done int
+	for _, c := range s.CI.Checks {
+		if s.CI.counts(c) {
+			counted++
+			if c.Bucket != "pending" {
+				done++
+			}
+		}
+	}
+	return fmt.Sprintf("CI %d/%d", done, counted)
+}
+
+// prNumber is the spec's PR as "#8", or "" when it has no numbered PR.
+func prNumber(s *Spec) string {
+	if s != nil && strings.HasPrefix(s.PRLabel, "#") {
+		return s.PRLabel
+	}
+	return ""
+}
+
+// rowMark is a row's glyph and what the list says after its id: the reason
+// and the PR number under NEEDS YOU, the step or the CI under BUILDING, what
+// it waits for under WAITING. Text symbols only, no emoji (sbx-burner's rule).
+func (m model) rowMark(it item) (string, string) {
+	s := m.m.spec(it.id)
+	if it.kind != "" {
+		mark, label := needMark(it.kind)
+		if pr := prNumber(s); pr != "" {
+			label += sDim.Render("  " + pr)
+		}
+		return mark, label
 	}
 	if it.draft {
 		return sBlue.Render("○"), sBlue.Render("draft")
 	}
-	s := m.m.spec(it.id)
 	if s == nil {
 		return " ", ""
 	}
+	switch {
+	case it.group == grpBuilding && s.Status == "building" && s.Live.Step != "":
+		return sAmber.Render(m.spin()), sAmber.Render(s.Live.Step)
+	case it.group == grpBuilding && s.Status == "pr" && s.CI.State == "pending":
+		return sAmber.Render(m.spin()), sAmber.Render(ciCount(s)) + sDim.Render(strings.TrimRight("  "+prNumber(s), " "))
+	case it.group == grpWaiting && s.Detail != "":
+		return sBlue.Render("○"), sDim.Render(s.Detail)
+	case it.group == grpMerged && prNumber(s) != "":
+		return sDim.Render("✓"), sDim.Render(prNumber(s))
+	}
 	return statusMark(m, s)
+}
+
+func needMark(kind string) (string, string) {
+	switch kind {
+	case "question":
+		return sAmber.Render("?"), sAmber.Render("question")
+	case "review":
+		return sViolet.Render("◆"), sViolet.Render("review")
+	case "unproven":
+		return sRed.Render("!"), sRed.Render("not proven")
+	case "changed":
+		return sRed.Render("!"), sRed.Render("changed")
+	case "approve":
+		return sBlue.Render("○"), sBlue.Render("approve")
+	case "error":
+		return sRed.Render("✗"), sRed.Render("error")
+	case "ci":
+		return sRed.Render("✗"), sRed.Render("CI red")
+	case "warning":
+		return sAmber.Render("!"), sAmber.Render("input")
+	}
+	return sAmber.Render("!"), sAmber.Render(kind)
 }
 
 func statusMark(m model, s *Spec) (string, string) {
@@ -486,13 +609,19 @@ func (m model) detail(w int) string {
 	}
 	add(kv("stage", stageLine(s.Stage), w, sText)...)
 	tries := fmt.Sprintf("try %d/%d", s.Attempts, s.MaxAttempts)
+	if s.Time != nil {
+		tries += " · agents " + minutes(s.Time.Agents) + " · total " + minutes(s.Time.Total)
+	} else if s.Elapsed != nil { // an older engine: one duration
+		tries += " · " + minutes(*s.Elapsed)
+	}
 	if s.Cost > 0 {
-		tries += fmt.Sprintf("  ·  $%.2f", s.Cost)
+		add(kv("COST", fmt.Sprintf("$%.2f · ", s.Cost)+tries, w, sText)...)
+	} else {
+		add(kv("budget", tries, w, sText)...)
 	}
-	if s.Elapsed != nil {
-		tries += "  ·  " + clock(time.Duration(*s.Elapsed)*time.Second)
+	if s.Tokens != nil {
+		add(tokenRow(*s.Tokens, w)...)
 	}
-	add(kv("budget", tries, w, sText)...)
 	if s.Live.Activity != "" {
 		add(kv("agent", m.spin()+" "+s.Live.Activity, w, sAmber)...)
 	} else if s.Detail != "" {
@@ -511,21 +640,159 @@ func (m model) detail(w int) string {
 	if s.Warning != "" {
 		add(kv("inputs", s.Warning, w, sAmber)...)
 	}
-	if s.Try.Command != "" {
-		state := "not tried yet"
-		if s.tried() {
-			state = "tried"
-		}
-		add(kv("try", "$ "+s.Try.Command+"  ·  "+state, w, sText)...)
-	}
 	if s.PR != "" {
 		add(kv("PR", s.PR, w, sBlue)...)
 	}
-	add("", sDim.Render(fmt.Sprintf("criteria  %d/%d  ", s.Passing, s.Total))+dots(s.Passing, s.Total, 20))
-	for _, c := range s.Criteria {
-		add(kvMark(critMark(c), c.ID+" "+c.Text, w)...)
+	if v, style := ciRow(s.CI); v != "" {
+		add(kv("CI", v, w, style)...)
+	}
+	add(tryRow(s.Try, w)...)
+	if len(s.Criteria) > 0 {
+		add("", sDim.Render(fmt.Sprintf("ACCEPTANCE CRITERIA  %d/%d  ", s.Passing, s.Total))+dots(s.Passing, s.Total, 20))
+		for _, c := range s.Criteria {
+			add(kvMark(critSign(c), c.ID+" "+c.name(), w)...)
+		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// tryRow is where the manual try of the PR stands, from the engine's
+// checklist: nothing tried, a failure, or every check ok. A spec without
+// checks (no scenario, or an older engine) has no try row.
+func tryRow(t TryKit, w int) []string {
+	n := len(t.Checks)
+	if n == 0 {
+		return nil
+	}
+	ok, failed := t.tally()
+	const open = " · p opens the checklist"
+	sign, text := sFaint.Render("·"), fmt.Sprintf("not tried 0/%d checks", n)+open
+	switch {
+	case failed > 0:
+		sign, text = sRed.Render("✗"), fmt.Sprintf("%d failed · %d/%d ok", failed, ok, n)+open
+	case ok == n:
+		sign, text = sGreen.Render("✓"), fmt.Sprintf("tried %d/%d ok", ok, n)
+	case ok > 0:
+		text = fmt.Sprintf("tried %d/%d checks", ok, n) + open
+	}
+	var out []string
+	for i, l := range wrap(text, max(10, w-12)) {
+		key, lead := "", "  "
+		if i == 0 {
+			key, lead = "try", sign+" "
+		}
+		out = append(out, sDim.Render(padRight(key, 10))+lead+sText.Render(l))
+	}
+	return out
+}
+
+// tokenRow is the detail's TOKENS row: one line, or one figure per line
+// when the column is too narrow for the three.
+func tokenRow(t Tokens, w int) []string {
+	key := sDim.Render(padRight("TOKENS", 10))
+	for _, sep := range []string{" · ", " "} {
+		if line := tokenLine(t, sep); lipgloss.Width(line) <= w-10 {
+			return []string{key + line}
+		}
+	}
+	blank := strings.Repeat(" ", 10)
+	return []string{key + tokenPart(t.In, "in"), blank + tokenPart(t.Out, "out"), blank + tokenPart(t.Cache, "cache")}
+}
+
+// tokenLine is "<in> in <out> out <cache> cache": numbers in soft, words in dim.
+func tokenLine(t Tokens, sep string) string {
+	return tokenPart(t.In, "in") + sDim.Render(sep) + tokenPart(t.Out, "out") + sDim.Render(sep) + tokenPart(t.Cache, "cache")
+}
+
+func tokenPart(n float64, word string) string {
+	return sSoft.Render(tokens(n)) + sDim.Render(" "+word)
+}
+
+// tokens writes a token count as DESIGN.md#typography says: the plain number
+// under 1,000, rounded thousands under a million (186k), then millions with
+// two decimals and no trailing zero (2.41M, 1.1M).
+func tokens(n float64) string {
+	if n < 0 {
+		n = 0
+	}
+	if n < 999.5 {
+		return strconv.Itoa(int(n + 0.5))
+	}
+	if k := int(n/1000 + 0.5); k < 1000 {
+		return strconv.Itoa(k) + "k"
+	}
+	return strconv.FormatFloat(float64(int(n/10000+0.5))/100, 'f', -1, 64) + "M"
+}
+
+// minutes is a duration in a detail: "28 min", "2 h 05 min".
+func minutes(seconds float64) string {
+	min := int(seconds/60 + 0.5)
+	if min >= 60 {
+		return fmt.Sprintf("%d h %02d min", min/60, min%60)
+	}
+	return fmt.Sprintf("%d min", min)
+}
+
+// ciRow is the value of the detail's CI row and its colour; "" when the PR
+// has no CI to show. The engine decides the state; the row only says which
+// checks stand behind it.
+func ciRow(ci CI) (string, lipgloss.Style) {
+	var counted, done, passing int
+	var failed, optional []string
+	for _, c := range ci.Checks {
+		if !ci.counts(c) {
+			if c.red() {
+				optional = append(optional, checkName(c.Name)+" (optional)")
+			}
+			continue
+		}
+		counted++
+		if c.Bucket != "pending" {
+			done++
+		}
+		switch {
+		case c.red():
+			failed = append(failed, checkName(c.Name))
+		case c.Bucket != "pending":
+			passing++
+		}
+	}
+	var parts []string
+	style := sSoft
+	switch ci.State {
+	case "pass":
+		parts = append(parts, fmt.Sprintf("✓ %d/%d", passing, counted))
+		if len(optional) > 0 {
+			parts = append(parts, "failed: "+shortList(optional))
+		}
+	case "pending":
+		style = sAmber
+		parts = append(parts, fmt.Sprintf("pending %d/%d", done, counted))
+	case "fail":
+		style = sRed
+		parts = append(parts, strings.TrimSpace("✗ "+shortList(failed)))
+	default:
+		return "", style
+	}
+	if ci.State == "fail" || ci.Reruns > 0 {
+		parts = append(parts, fmt.Sprintf("rerun %d", ci.Reruns))
+	}
+	if ci.State == "fail" || ci.Fixes > 0 {
+		parts = append(parts, fmt.Sprintf("fix %d", ci.Fixes))
+	}
+	return strings.Join(parts, "  ·  "), style
+}
+
+// checkName keeps a check's name readable in a list: its first 32 cells.
+func checkName(name string) string { return truncate(strings.Join(strings.Fields(name), " "), 32) }
+
+// shortList joins the first four names and counts the rest.
+func shortList(names []string) string {
+	const keep = 4
+	if len(names) <= keep {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:keep], ", ") + fmt.Sprintf(", +%d more", len(names)-keep)
 }
 
 // kvMark is a criterion or a question: a mark, then the text wrapped under itself.
@@ -549,6 +816,26 @@ func critMark(c Criterion) string {
 		return sRed.Render("✗")
 	}
 	return sFaint.Render("·")
+}
+
+// critSign is a criterion's sign on the home: ✓ proven in green, ✗ failed
+// in red, · not run yet.
+func critSign(c Criterion) string {
+	switch {
+	case c.OK:
+		return sGreen.Render("✓")
+	case c.Known:
+		return sRed.Render("✗")
+	}
+	return sFaint.Render("·")
+}
+
+// name is the criterion's title, or its text when it has none.
+func (c Criterion) name() string {
+	if strings.TrimSpace(c.Title) != "" {
+		return c.Title
+	}
+	return c.Text
 }
 
 func stageLine(stage int) string {

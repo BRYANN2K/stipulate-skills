@@ -1,0 +1,44 @@
+{
+  "id": "pr-conventional",
+  "title": "open conventional PRs and keep the engine's notes private",
+  "type": "feat",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "revise"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "skills/stip-build/scripts/stip.py",
+    "skills/stip-build/scripts/stip_tui.py",
+    "skills/stip-define/scripts/stip.py",
+    "skills/stip-define/scripts/stip_tui.py",
+    "tests/test_stip3_engine.py",
+    "tests/test_stip3_status_json.py",
+    "tests/fixtures/stip3_fake_agent.py",
+    "skills/stip-define/SKILL.md",
+    "skills/stip-build/SKILL.md",
+    ".github/pull_request_template.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 5,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "python3 .stip/stip.py status --json",
+    "scenarios": [
+      "The next PR the engine opens is titled type(scope): summary, and its body has Why, What changes, How to test and Risk.",
+      "The PR body has no Evidence, Decisions, Fresh review or Cost; .stip/state/<id>/notes.md has them.",
+      "status --json shows notes_path and evidence on a spec in PR.",
+      "Accepting it lands on the base as type(scope): summary (#N), not Merge pull request.",
+      "Failure case: approve refuses a draft whose type is feature, with the problem named."
+    ]
+  }
+}

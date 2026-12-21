@@ -92,9 +92,24 @@ def run_state(s) -> dict:
     return {"state": "interrupted", "label": f"run interrupted · last sign of life {ago(age)}"}
 
 
+def evidence_view(last: dict) -> dict | None:
+    """The spec's last evidence, as the engine measured it: the commit, the acceptance
+    command and the repository check with their exit codes, and each listed doc."""
+    if not last:
+        return None
+    part = lambda r: {"cmd": r.get("cmd", ""), "code": r.get("code")} if isinstance(r, dict) else None
+    docs = last.get("docs")
+    if not isinstance(docs, list):  # evidence from before the docs were listed: only the missing ones are known
+        docs = [{"path": d, "ok": False} for d in last.get("docs_missing") or []]
+    return {"head": last.get("head", ""), "acceptance": part(last.get("acceptance")) or {"cmd": "", "code": None},
+            "check": part(last.get("check")), "docs": docs}
+
+
 def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
     sid, status = st["id"], st["status"]
-    criteria = st.get("criteria") or engine.contract_criteria(s.contract_text(sid, st))
+    contract = s.contract_text(sid, st)
+    criteria = engine.planned_criteria(st.get("criteria") or engine.contract_criteria(contract), contract,
+                                       tests_dir(s, sid, st))
     evidence = st.get("evidence") or []
     last = evidence[-1] if evidence else {}
     results = last.get("criteria") or {}
@@ -114,14 +129,20 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         glyph, label, colour = "◐", "review", "magenta"
     if status == "pr" and not st.get("proven"):
         label, colour = "PR !", "red"
+    ci = ci_view(engine, st)
+    if status == "pr" and st.get("proven") and ci["state"] == "fail":
+        label, colour = "CI !", "red"
     started, finished = parse_time(st.get("started_at")), parse_time(st.get("finished_at"))
     if not finished and status in {"pr", "merged"}:  # older states: the "draft pr" event is the end
         finished = next((parse_time(h["at"]) for h in st.get("history", []) if h.get("event") == "draft pr"), None)
     elapsed = (finished or now) - started if started and status in {"building", "pr", "parked", "error"} else None
     pr = st.get("pr", "")
+    notes = engine.notes_path(s, sid)
     pr_label = f"#{pr.rstrip('/').rsplit('/', 1)[-1]}" if pr.startswith("http") else ("PR.md" if pr and status == "pr" else "")
     if status == "pr":
         detail = f"{pr_label} {'proven' if st.get('proven') else 'NOT PROVEN: ' + st.get('unproven_reason', '')}"
+        if ci["state"] != "none":
+            detail += f" · {engine.ci_label(st)}"
     elif status == "parked":
         detail = f"“{st.get('question', '')}”"
     elif status == "error":
@@ -146,7 +167,8 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "attempts": st.get("attempts", 0), "max_attempts": st.get("max_attempts", 0),
         "criteria": [{**c, "ok": c["id"] in passing, "known": proven or c["id"] in results} for c in criteria],
         "passing": len(passing & {c["id"] for c in criteria}), "total": len(criteria),
-        "cost": st.get("cost_usd", 0.0), "elapsed": elapsed, "diff_lines": st.get("diff_lines"),
+        "cost": st.get("cost_usd", 0.0), "tokens": engine.spec_tokens(st), "elapsed": elapsed,
+        "time": engine.spec_time(s, st, now), "diff_lines": st.get("diff_lines"),
         "pr": pr, "pr_label": pr_label, "detail": detail, "proven": bool(st.get("proven")),
         "question": st.get("question"), "error": st.get("error"),
         "decisions": [{"decision": d.get("decision") or d.get("text", ""), "why": d.get("why", "")}
@@ -159,8 +181,22 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "inputs": sorted(st.get("inputs") or {}), "changed_inputs": st.get("changed_inputs") or [],
         "contract_path": str(contract_dir(s, sid, st) / "contract.md"), "tests_path": str(tests_dir(s, sid, st)),
         "acceptance_tail": ((last.get("acceptance") or {}).get("tail") or "") if last else "",
-        "try": spec_try(s, sid, st), "history": (st.get("history") or [])[-20:],
+        "notes_path": str(notes) if notes.is_file() else None, "evidence": evidence_view(last),
+        "try": spec_try(s, engine, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
+        "qa": [q for q in st.get("qa") or [] if isinstance(q, dict)],  # the QA recipes' results, [] without QA
+        **engine.review_view(s, sid, status),
     }
+
+
+def ci_view(engine, st: dict) -> dict:
+    """The CI of the spec's PR, as `status --json` shows it: `state` is `none` when there is no CI to follow."""
+    ci = st.get("ci") or {}
+    checks = [{"name": str(c.get("name", "")), "bucket": str(c.get("bucket", "")),
+               "required": bool(c.get("required")), "link": str(c.get("link", ""))}
+              for c in ci.get("checks") or [] if isinstance(c, dict)]
+    return {"state": engine.ci_state(st), "checks": checks, "reruns": int(ci.get("reruns") or 0),
+            "fixes": int(ci.get("fixes") or 0), "at": ci.get("at"), "counted": ci.get("counted", "required"),
+            "failed": engine.ci_failed(ci), "budget_left": engine.budget_left(st), "error": ci.get("error", "")}
 
 
 def contract_dir(s, sid: str, st: dict) -> Path:
@@ -178,9 +214,13 @@ def tests_dir(s, sid: str, st: dict) -> Path:
     return s.draft(sid) / "tests"
 
 
-def spec_try(s, sid: str, st: dict) -> dict:
-    t = read_json(contract_dir(s, sid, st) / "spec.json").get("try") or {}
-    return {"command": t.get("command", ""), "scenarios": list(t.get("scenarios") or [])}
+def spec_try(s, engine, sid: str, st: dict) -> dict:
+    spec = read_json(contract_dir(s, sid, st) / "spec.json")
+    t = spec.get("try") if isinstance(spec, dict) else None
+    t = t if isinstance(t, dict) else {}  # a kit that is not shaped as one shows as empty; accept refuses it
+    scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
+    return {"command": t.get("command", ""), "scenarios": scenarios,
+            "checks": engine.try_checks(scenarios, st), "last_try": st.get("last_try")}
 
 
 def drafts(s, engine, states: dict) -> list[dict]:
@@ -193,15 +233,18 @@ def drafts(s, engine, states: dict) -> list[dict]:
         spec = read_json(d / "spec.json")
         contract = (d / "contract.md").read_text() if (d / "contract.md").exists() else ""
         out.append({"id": d.name, "title": spec.get("title", d.name), "questions": list(spec.get("questions") or []),
-                    "criteria": engine.contract_criteria(contract), "inputs": list(spec.get("inputs") or []),
+                    "criteria": engine.planned_criteria(engine.contract_criteria(contract), contract, d / "tests"),
+                    "inputs": list(spec.get("inputs") or []),
                     "contract_path": str(d / "contract.md"), "tests_path": str(d / "tests"),
-                    "rejected": states.get(d.name, {}).get("rejection", "")})
+                    "rejected": states.get(d.name, {}).get("rejection", ""),
+                    **engine.review_view(s, d.name, states.get(d.name, {}).get("status"))})
     return out
 
 
 # What needs the tech lead, most urgent first: a parked builder waits for an
-# answer, a proven PR waits for a review, then the rest.
-NEEDS = ("question", "review", "unproven", "changed", "approve", "error", "warning")
+# answer, a PR with a red CI is not ready to merge, a proven PR waits for a
+# review, then the rest.
+NEEDS = ("question", "ci", "review", "unproven", "changed", "approve", "error", "warning")
 
 
 def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
@@ -216,6 +259,13 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
             text = (f"{v['pr_label'] or 'PR'} · {v['passing']}/{v['total']} AC · review {v['review'].get('verdict', '-')}"
                     if v["proven"] else f"{v['pr_label'] or 'PR'} NOT PROVEN: {v['unproven_reason']}")
             items.append({"kind": kind, "id": sid, "text": text, "commands": [f"accept {sid}", f'reject {sid} "<why>"']})
+            ci = v.get("ci") or {}
+            if ci.get("state") == "fail":
+                left = v["proven"] and ci.get("budget_left")
+                items.append({"kind": "ci", "id": sid, "commands": [f'reject {sid} "<why>"'],
+                              "text": f"{v['pr_label'] or 'PR'} · CI red: {', '.join(ci.get('failed') or []) or '?'} · "
+                                      + ("the next run reruns or fixes it" if left
+                                         else "the engine stops here: fix it on the PR's branch, or reject")})
         elif status == "changed":
             items.append({"kind": "changed", "id": sid, "text": v["detail"], "commands": [f"approve {sid}"]})
         elif status == "error":
@@ -224,14 +274,35 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
             items.append({"kind": "warning", "id": sid, "text": v["warning"].lstrip("⚠ "), "commands": []})
     for d in pending:
         text = (f"{len(d['questions'])} open question(s): approval is refused until they are settled" if d["questions"]
-                else f"{len(d['criteria'])} AC · read the contract and its tests, then approve")
+                else f"revised by the LLM · {d['revision']['changes']} change(s) · read the diff, then approve"
+                if d.get("revision") else f"{len(d['criteria'])} AC · read the contract and its tests, then approve")
         items.append({"kind": "approve", "id": d["id"], "text": text, "commands": [] if d["questions"] else [f"approve {d['id']}"]})
     return sorted(items, key=lambda i: NEEDS.index(i["kind"]))
 
 
+def stale_approval(s, st: dict) -> dict:
+    """An approved spec whose draft was edited afterwards shows as changed at
+    once, not only when a run reaches it, so the tech lead approves it again
+    first. Only the view changes: the run records it when it gets there."""
+    sid = st["id"]
+    if st.get("status") == "approved" and st.get("hash") and s.draft(sid).exists() \
+            and s.digest(s.contract_files(sid)) != st["hash"]:
+        return {**st, "status": "changed"}
+    return st
+
+
+def sandbox_recipe(s) -> str | None:
+    """The burner recipe the builders run in, or None. A malformed value is shown as written:
+    `run` refuses it, and the monitor must keep showing what it can."""
+    try:
+        return s.builder_sandbox()
+    except Exception:  # noqa: BLE001
+        return str(s.cfg.get("builder_sandbox"))
+
+
 def build_model(s, engine) -> dict:
     now = time.time()
-    states = [st for st in s.all_states() if st.get("id")]
+    states = [stale_approval(s, st) for st in s.all_states() if st.get("id")]
     try:
         _, waiting = engine.schedule(s)
     except Exception:  # noqa: BLE001 - the monitor must keep showing what it can
@@ -251,11 +322,12 @@ def build_model(s, engine) -> dict:
     pending = drafts(s, engine, {st["id"]: st for st in states})
     return {
         "project": s.root.name, "root": str(s.root), "base": s.base, "run": run_state(s), "specs": specs,
+        "builder_sandbox": sandbox_recipe(s),
         "drafts": pending, "needs_you": needs_you(specs, pending),
         "progress": passing / total if total else 0.0, "passing": passing, "total": total,
         "merged_progress": merged_crit / total if total else 0.0,
         "merged": sum(1 for v in counted if v["status"] == "merged"), "count": len(counted),
-        "cost": sum(v["cost"] for v in specs),
+        "cost": sum(v["cost"] for v in specs), "tokens": engine.sum_tokens(v["tokens"] for v in specs),
         "groups": [{"id": g, "specs": vs, "progress": (sum(x["passing"] for x in vs) / max(1, sum(x["total"] for x in vs)))}
                    for g, vs in groups.items() if len(vs) > 1],
         "events": list(reversed(events)),
@@ -331,6 +403,12 @@ def detail_lines(v: dict, width: int) -> list[str]:
     if v["pr"]:
         size = f" · {v['diff_lines']} lines" if v["diff_lines"] else ""
         out.append(f"PR: {v['pr']}{size}")
+    ci = v.get("ci") or {}
+    if ci.get("state", "none") != "none":
+        marks = {"pass": "✓", "fail": "✗", "cancel": "✗", "pending": "·"}
+        checks = "  ".join(f"{marks.get(c['bucket'], '-')} {c['name']}{'' if c['required'] or ci.get('counted') == 'all' else ' (not required)'}"
+                           for c in ci["checks"])
+        out.append(f"CI: {ci['state']} · {ci['reruns']} rerun(s) · {ci['fixes']} fix(es) · {checks}")
     return [clip(x, width) for x in out]
 
 

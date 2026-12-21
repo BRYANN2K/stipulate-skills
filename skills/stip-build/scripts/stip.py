@@ -6,16 +6,25 @@ the acceptance tests that prove them, locked together by a hash. The engine
 then runs the build itself. Each spec gets its own branch and worktree. Each
 attempt is one fresh agent process. The engine runs the tests and counts the
 attempts, has a fresh reviewer read the diff, and opens a draft pull request
-with the evidence. Independent specs are built in parallel. Nobody has to be
+with the evidence. On GitHub it then follows the PR's CI: it reruns a red
+check once, then has a builder fix it within the spec's budget.
+Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
 
-Human commands: init, approve, answer, reject, try, accept, status, tui.
+Human commands: init, approve, comment, revise, answer, reject, try, accept, protect, status, tui.
+For tools and bots: status --json, log, events.
+For CI: verify.
+Promotion (opens or updates a pull request, never merges): promote.
 Define step (an agent may run these): new, draft-test, check.
 Build: run.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import datetime
+import difflib
+import fnmatch
 import hashlib
 import json
 import os
@@ -30,13 +39,21 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # not POSIX: appends are still serialized inside one process
+    fcntl = None
+
 VERSION = "3.0.0-preview"
 TAIL = 4000
 DIFF_LIMIT = 60_000
 PRINT_LOCK = threading.Lock()
 BEAT_SECONDS = 3
+EVENTS_SCHEMA = "1"  # bump when a field of an events.ndjson line changes meaning or goes away
+EVENTS_LOCK = threading.Lock()
+FOLLOW_SECONDS = 0.5
 BAD_DEP = {"parked", "rejected", "error", "changed"}
-HUMAN_ONLY = {"approve", "answer", "reject", "accept"}
+HUMAN_ONLY = {"approve", "answer", "reject", "accept", "protect", "comment", "revise"}
 TEST_SUFFIXES = (".test.js", ".test.mjs", ".test.ts", "_test.py", "_test.go", ".spec.ts", ".spec.js")
 
 # Builders run isolated from the user's personal settings, hooks and MCP servers,
@@ -49,6 +66,7 @@ DEFAULT_INPUTS = ["PRODUCT.md", "DESIGN.md", "ARCHITECTURE.md", "AGENTS.md", "CL
 
 DEFAULT_CONFIG = {
     "base": "dev",
+    "promotion": ["staging", "main"],
     "project_inputs": DEFAULT_INPUTS,
     "acceptance": "node --test {tests}",
     "check": "",
@@ -58,15 +76,23 @@ DEFAULT_CONFIG = {
     "max_diff_lines": 400,
     "step_timeout_s": 1800,
     "test_timeout_s": 600,
+    "ci_poll_s": 60,
+    "ci_wait_s": 1800,
+    "qa_timeout_minutes": 60,
     "agents": {"builder": CLAUDE, "reviewer": CLAUDE + ["--model", "sonnet"]},
 }
 
 CLAUDE_DENY = [
     "Edit(**/tests/acceptance/**)", "Write(**/tests/acceptance/**)",
     "Edit(**/.stip/specs/**)", "Write(**/.stip/specs/**)",
-    "Bash(*stip.py approve*)", "Bash(*stip.py answer*)", "Bash(*stip.py reject*)",
-    "Bash(*stip.py accept*)", "Bash(gh pr merge*)",
+    "Bash(*stip.py answer*)", "Bash(*stip.py accept*)", "Bash(gh pr merge*)", "Bash(*stip.py protect*)",
 ]
+# The human may approve or reject by saying so in the chat, so the project no longer denies these two:
+# `init` removes them where an older version wrote them. Agents started by the engine still get them.
+CHAT_DECISIONS = ["Bash(*stip.py approve*)", "Bash(*stip.py reject*)"]
+# Comments and revisions are the human's too: asked for in the chat or the cockpit, never by an agent the engine starts.
+DRAFT_REVIEW = ["Bash(*stip.py comment*)", "Bash(*stip.py revise*)"]
+AGENT_DENY = CHAT_DECISIONS + DRAFT_REVIEW + [r for r in CLAUDE_DENY if r.startswith("Bash(")]
 
 GITIGNORE = [".stip/state/", ".stip/drafts/", ".stip/worktrees/", ".stip/run.lock", ".stip/__pycache__/"]
 
@@ -169,6 +195,14 @@ def main_root() -> Path:
     raise StipError("Repository not found.")
 
 
+def checkout_root() -> Path:
+    """The checkout the command is called from: a worktree is its own checkout."""
+    r = run(["git", "rev-parse", "--show-toplevel"], Path.cwd())
+    if r.code != 0 or not r.out.strip():
+        raise StipError("Not inside a git repository.")
+    return Path(r.out.strip())
+
+
 def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
@@ -226,15 +260,141 @@ PYTEST_AC = re.compile(r"(AC[-_]\d+)\S*\s+(PASSED|FAILED|ERROR)", re.I)
 GO_AC = re.compile(r"--- (PASS|FAIL): \S*?(AC_?\d+)", re.I)
 
 
+PLAN_HEADING = re.compile(r"^##\s+how it is tested\s*$", re.I)
+PLAN_STEP = re.compile(r"^\s*\d+[.)]\s+(.*)$")
+PLAN_EXPECT = re.compile(r"^\s*(?:→|->)\s*(.*)$")
+PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # an item of the template nobody has written yet
+CONTRACT_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+# A test is named by its definition (a function, a method, a class), never by a call, a comment or a string.
+TEST_NAME_AC = re.compile(
+    r"(?:\b(?:def|class|func|function|fun|fn|void|sub)\s+(?:\([^)\n]*\)\s*)?(test_?ac[-_]?(\d+)(?!\d)\w*)"
+    r"|^[ \t]*(test_?ac[-_]?(\d+)(?!\d)\w*)[ \t]*\([ \t]*\)[ \t]*\{)", re.I | re.M)
+TEST_TITLE_AC = re.compile(r"""\b(?:test|it|describe|Run)\s*\(\s*(["'`])(AC-(\d+)\b.*?)\1""")
+TEST_DIRS_SKIPPED = {"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__"}
+TEST_FILE_MAX = 512_000  # bytes: a bigger file is data or a bundle, not a test someone reads
+NO_PLAN = {"title": "", "steps": [], "expect": []}
+
+
+def fenced_lines(lines: list[str]) -> set[int]:
+    """The indexes of the lines of fenced code blocks, fences included. A block ends at a fence
+    of the same character, at least as long, with nothing after it. A fence that never closes
+    is plain text: it hides nothing."""
+    out: set[int] = set()
+    start = mark = None
+    for i, line in enumerate(lines):
+        m = CONTRACT_FENCE.match(line)
+        if not m:
+            continue
+        if mark is None:
+            if m.group(1)[0] == "~" or "`" not in m.group(2):
+                start, mark = i, m.group(1)
+        elif m.group(1)[0] == mark[0] and len(m.group(1)) >= len(mark) and not m.group(2).strip():
+            out.update(range(start, i + 1))
+            mark = None
+    return out
+
+
+def contract_lines(text: str):
+    """Each line of a contract with whether it belongs to its `## How it is tested` section.
+    The lines of a fenced code block are an example: they are left out, so they are never a
+    heading, a criterion or an entry."""
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    plan = False
+    for i, line in enumerate(lines):
+        if i in fenced:
+            continue
+        if line.startswith("## "):
+            plan = bool(PLAN_HEADING.match(line))
+            continue
+        yield line, plan
+
+
 def contract_criteria(text: str) -> list[dict]:
-    """The acceptance criteria of a contract: lines such as `- AC-1: When ...`."""
+    """The acceptance criteria of a contract: lines such as `- AC-1: When ...`.
+    The entries of `## How it is tested` say how a criterion is tested: they never add one."""
     out, seen = [], set()
-    for line in text.splitlines():
-        m = AC_LINE.match(line)
+    for line, plan in contract_lines(text):
+        m = None if plan else AC_LINE.match(line)
         if m and m.group(1) not in seen:
             seen.add(m.group(1))
             out.append({"id": m.group(1), "text": m.group(2).strip()})
     return out
+
+
+def test_plan(text: str) -> dict[str, dict]:
+    """The `## How it is tested` section of a contract, by criterion: a title, the numbered
+    steps and the expected results (`→` lines). A step or a result that goes on over indented
+    lines is one string. What cannot be read is left out: a bad section never fails."""
+    plan: dict[str, dict] = {}
+    entry = parts = None  # the entry being read, and the words of its item still open
+    for line, inside in contract_lines(text):
+        if not inside:
+            continue
+        ac, step, expect = AC_LINE.match(line), PLAN_STEP.match(line), PLAN_EXPECT.match(line)
+        if ac:
+            entry, parts = {"title": [ac.group(2)], "steps": [], "expect": []}, None
+            plan.setdefault(ac.group(1), entry)  # the first entry of a criterion wins
+            parts = entry["title"]
+        elif entry is not None and (step or expect):
+            parts = [(step or expect).group(1)]
+            entry["steps" if step else "expect"].append(parts)
+        elif parts is not None and line.strip() and line[:1].isspace():
+            parts.append(line)
+        else:
+            parts = None
+    join = lambda words: " ".join(" ".join(words).split())
+    return {k: {"title": join(v["title"]), "steps": [join(x) for x in v["steps"]],
+                "expect": [join(x) for x in v["expect"]]} for k, v in plan.items()}
+
+
+def plan_gap(entry: dict | None) -> str:
+    """What an entry of `## How it is tested` lacks, in the words `draft-test` prints, or `""`.
+    The template's `<...>` items are not written."""
+    entry = entry or NO_PLAN
+    written = lambda x: bool(x) and not PLACEHOLDER.match(x)
+    if any(written(x) for x in entry["steps"] + entry["expect"]):
+        return ""
+    return "no steps or results" if written(entry["title"]) else "no entry"
+
+
+def test_files(tests_dir: Path):
+    """The files of a tests folder worth reading for test names: not the vendored, built or
+    hidden trees, not the files too big to be a test."""
+    for folder, dirs, names in os.walk(tests_dir):
+        dirs[:] = sorted(d for d in dirs if d not in TEST_DIRS_SKIPPED and not d.startswith("."))
+        for name in sorted(names):
+            p = Path(folder, name)
+            try:
+                if p.is_file() and p.stat().st_size <= TEST_FILE_MAX:
+                    yield p
+            except OSError:
+                continue
+
+
+def criterion_tests(tests_dir: Path) -> dict[str, list[str]]:
+    """The tests of a folder named after a criterion, by criterion: a function, a method or a
+    class defined as `test_ac13_...` or `TestAC13...`, or a test whose name starts with `AC-13`."""
+    found: dict[str, list[str]] = {}
+    for p in sorted(test_files(tests_dir)):
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        hits = [(m.start(m.lastindex), m.group(m.lastindex + 1), m.group(m.lastindex))
+                for m in TEST_NAME_AC.finditer(text)]
+        hits += [(m.start(2), m.group(3), m.group(2)) for m in TEST_TITLE_AC.finditer(text)]
+        for _, n, name in sorted(hits):
+            names = found.setdefault(f"AC-{int(n)}", [])
+            if name not in names:
+                names.append(name)
+    return found
+
+
+def planned_criteria(criteria: list[dict], contract: str, tests_dir: Path) -> list[dict]:
+    """Criteria with how each is tested: `title`, `steps`, `expect` and `tests`, empty when unwritten."""
+    plan, tests = test_plan(contract), criterion_tests(tests_dir)
+    return [{**c, **plan.get(c["id"], NO_PLAN), "tests": tests.get(c["id"], [])} for c in criteria]
 
 
 def criteria_results(output: str, code: int, ids: list[str]) -> dict[str, bool]:
@@ -282,6 +442,64 @@ def write_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
     os.replace(tmp, path)
+
+
+# ---------- event stream -------------------------------------------------------
+# .stip/state/events.ndjson: one JSON line per state change, in sbx-burner's
+# envelope (schema_version, type, seq, ts, run_id). `seq` counts the lines from
+# 0 and serves as a cursor.
+
+def event_of(line: bytes | str) -> dict | None:
+    """The event on one line of the stream, or None when the line is not one (torn, empty, not an object)."""
+    try:
+        obj = json.loads(line)
+    except ValueError:  # includes bytes that are not UTF-8
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def event_seq(event: dict | None) -> int | None:
+    seq = (event or {}).get("seq")
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+
+
+def next_seq(fd: int, size: int) -> int:
+    """The seq after the last valid line, read from the end of the file."""
+    chunk = 8192
+    while size:
+        start = max(0, size - chunk)
+        data = os.pread(fd, size - start, start)
+        lines = data.split(b"\n")
+        if start:  # the first piece may be the end of a line cut by the chunk
+            lines = lines[1:]
+        for line in reversed(lines):
+            seq = event_seq(event_of(line)) if line.strip() else None
+            if seq is not None:
+                return seq + 1
+        if not start:
+            break
+        chunk *= 4
+    return 0
+
+
+def append_event(path: Path, run_id: str | None, kind: str, **fields) -> dict:
+    """Append one line to the event stream. The file lock keeps `seq`
+    consecutive across threads and processes, and the line goes out in a
+    single write, on a new line even when a crash left a torn one behind."""
+    with EVENTS_LOCK:
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            size = os.fstat(fd).st_size
+            event = {"schema_version": EVENTS_SCHEMA, "type": kind, "seq": next_seq(fd, size),
+                     "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                     "run_id": run_id, **fields}
+            torn = bool(size) and os.pread(fd, 1, size - 1) != b"\n"
+            os.write(fd, (("\n" if torn else "") + json.dumps(event, ensure_ascii=False) + "\n").encode())
+            return event
+        finally:
+            os.close(fd)  # closing releases the lock
 
 
 def outside_instructions(root: Path) -> list[str]:
@@ -378,8 +596,10 @@ def changed_note(stale: list[str], base: str) -> str:
 # ---------- project ----------------------------------------------------------
 
 class Stip:
-    def __init__(self) -> None:
-        self.root = main_root()
+    def __init__(self, root: Path | None = None, state: bool = True) -> None:
+        """`root` is the main checkout unless given. `state=False` leaves
+        .stip/state alone, for commands that run in a fresh clone."""
+        self.root = root or main_root()
         self.dir = self.root / ".stip"
         cfg_path = self.dir / "config.json"
         if not cfg_path.exists():
@@ -390,7 +610,10 @@ class Stip:
         self.base = self.cfg["base"]
         self.max_parallel = int(self.cfg["max_parallel"])
         self.state_dir = self.dir / "state"
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        if state:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.events_path = self.state_dir / "events.ndjson"
+        self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
 
     def draft(self, sid: str) -> Path:
         return self.dir / "drafts" / sid
@@ -409,9 +632,19 @@ class Stip:
             return {}
         return json.loads(p.read_text())
 
-    def save(self, sid: str, st: dict, event: str) -> None:
-        st.setdefault("history", []).append({"at": now(), "event": event})
+    def save(self, sid: str, st: dict, event: str, said: str | None = None) -> None:
+        """Add one history entry and write the state. `said` keeps the human's own words behind a decision."""
+        st.setdefault("history", []).append({"at": now(), "event": event, **({"said": said} if said else {})})
         write_json(self.state_path(sid), st)
+        self.emit("spec", id=sid, event=event, status=st.get("status"))
+
+    def emit(self, kind: str, **fields) -> None:
+        """One line on the event stream. The stream reports the state, it never
+        decides it: a failed append is reported and the engine goes on."""
+        try:
+            append_event(self.events_path, self.run_id, kind, **fields)
+        except OSError as e:
+            print(f"stip: event not written to {self.events_path}: {e}", file=sys.stderr)
 
     def contract_text(self, sid: str, st: dict | None = None) -> str:
         """The contract as approved: from the spec's worktree, the base branch, or the draft."""
@@ -509,18 +742,133 @@ class Stip:
         return (cmd.replace("{tests}", " ".join(rel(p) for p in files or [tests_dir]))
                    .replace("{dir}", rel(tests_dir)))
 
+    def branches(self) -> list[str]:
+        """The base, then the promotion branches above it, each once."""
+        promotion = self.cfg.get("promotion")
+        if isinstance(promotion, str):
+            promotion = [promotion]
+        return list(dict.fromkeys(str(b).strip() for b in [self.base, *(promotion or [])] if str(b).strip()))
+
     # Agents ---------------------------------------------------------------
-    def agent(self, role: str, prompt: str, cwd: Path, sid: str, kind: str) -> dict:
-        """Start one agent process for one step and keep a record of it:
-        prompt, command, output, duration, cost."""
-        cmd = list(self.cfg["agents"][role])
+    def builder_sandbox(self) -> str | None:
+        """The burner recipe the builder steps run in, or None when they run on this machine.
+        A value that is not a recipe id is refused: a builder never falls back to the host."""
+        value = self.cfg.get("builder_sandbox")
+        if value is None or value == "":
+            return None
+        if not (isinstance(value, str) and QA_RECIPE.match(value)):
+            raise StipError(f"builder_sandbox in .stip/config.json must be a burner recipe id such as "
+                            f"\"dev/agent-dev\", not {value!r}")
+        return value
+
+    def step_dir(self, sid: str, kind: str, prompt: str) -> Path:
+        """A new folder for one step's record, with its prompt."""
         steps = self.state_dir / sid / "steps"
         steps.mkdir(parents=True, exist_ok=True)
         sdir = steps / f"{len(list(steps.iterdir())) + 1:02d}-{kind}"
         sdir.mkdir()
         (sdir / "prompt.md").write_text(prompt)
-        if Path(cmd[0]).name == "claude" and self.cfg.get("isolate", True) and "--settings" not in cmd:
-            cmd += ["--settings", json.dumps({"claudeMdExcludes": outside_instructions(self.root)})]
+        return sdir
+
+    def sandbox_step(self, recipe: str, prompt: str, wt: Path, sid: str, kind: str) -> dict:
+        """One builder step in a burner sandbox, in place of `agents.builder`: burner works on a
+        copy of the worktree and returns a patch, which is applied here. Same record and same
+        result as `agent`, plus `sandbox_error` when nothing could be applied. Only `type`,
+        `name` and `report` are read from burner's events, and `metrics.cost_usd` from report.json."""
+        sdir = self.step_dir(sid, kind, prompt)
+        burner = shutil.which("burner")
+        cmd = [burner or "burner", "run", recipe, "--target", str(wt), "--prompt-file", str(sdir / "prompt.md"),
+               "--runs-dir", str(self.state_dir / sid / "sandbox"), "--events", "-"]
+        (sdir / "command.txt").write_text(shlex.join(cmd) + "\n")
+        if not burner:
+            raise StipError(BUILDER_SANDBOX_NO_BURNER)
+        started = now()
+        live_path = self.state_dir / sid / "live.json"
+        live = {"step": sdir.name, "role": "builder", "kind": kind, "started": started,
+                "activity": "starting the sandbox", "at": started, "events": 0, "ended": None}
+        write_json(live_path, live)
+        done: list[dict] = []
+
+        def on_line(line: str) -> None:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                return
+            if not isinstance(event, dict):
+                return
+            live["events"] += 1
+            if event.get("type") == "done":
+                done.append(event)
+            elif event.get("type") == "step" and event.get("name"):
+                live.update(activity=f"sandbox: {' '.join(str(event['name']).split())}"[:160], at=now())
+                write_json(live_path, live)
+
+        # the builder itself is inside the sandbox; STIP_AGENT still marks whatever burner starts here
+        r = run(cmd, self.root, timeout=float(self.cfg["step_timeout_s"]),
+                env={**os.environ, "STIP_AGENT": "builder", "STIP_SPEC": sid}, on_line=on_line)
+        live.update(ended=now(), activity="timed out" if r.timed_out else "finished")
+        write_json(live_path, live)
+        last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
+        detail = (": " + tail("\n".join(last), 500)) if last else ""
+        text, cost, error, run_dir = "", 0.0, "", None
+        report = done[-1].get("report") if done else None
+        if r.timed_out:
+            error = f"{SANDBOX_NO_REPORT}: burner ran longer than the step timeout{detail}"
+        elif not done:
+            error = f"{SANDBOX_NO_REPORT}: burner gave no done event (exit {r.code}){detail}"
+        elif not (isinstance(report, str) and report):
+            error = f"{SANDBOX_NO_REPORT}: burner ended without a report (exit {r.code}){detail}"
+        else:
+            run_dir = (Path(report) if Path(report).is_absolute() else self.root / report).parent
+            if not run_dir.is_dir():
+                error, run_dir = f"{SANDBOX_NO_REPORT}: {run_dir} is not a folder (exit {r.code}){detail}", None
+        applied = ""
+        if run_dir is not None:
+            try:
+                metrics = json.loads((run_dir / "report.json").read_text()).get("metrics") or {}
+                value = metrics.get("cost_usd") if isinstance(metrics, dict) else None
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf"):
+                    cost = float(value)
+            except (OSError, ValueError, AttributeError):
+                pass  # no readable cost: 0, as for an agent CLI that reports none
+            patch = run_dir / "artifacts" / "changes.patch"
+            if patch.is_file() and patch.stat().st_size and patch.read_bytes().strip():
+                # git apply is all or nothing: a patch that fails leaves the worktree as it was
+                p = run(["git", "apply", "--whitespace=nowarn", str(patch.resolve())], wt)
+                if p.code != 0:
+                    error = f"{SANDBOX_BAD_PATCH}: {tail((p.err or p.out).strip(), 1500) or f'git apply exit {p.code}'}"
+                else:
+                    applied = str(patch)
+            if not error:
+                for name in ("reply.json", "summary.md"):
+                    try:
+                        text = (run_dir / "artifacts" / name).read_text()
+                        break
+                    except (OSError, ValueError):
+                        continue
+        if error:
+            text = error
+        (sdir / "output.txt").write_text(r.out + (f"\n--- stderr ---\n{r.err}" if r.err.strip() else ""))
+        meta = {"role": "builder", "kind": kind, "started": started, "seconds": round(r.seconds, 1),
+                "exit": r.code, "timed_out": r.timed_out, "cost_usd": cost, "tokens": no_tokens(),
+                "session_id": None,
+                "sandbox": {"recipe": recipe, "run_dir": str(run_dir) if run_dir else None,
+                            "patch": applied or None, "error": error or None}}
+        (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
+        return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost, "tokens": no_tokens(),
+                "seconds": r.seconds, "err": r.err, "step": sdir.name, "sandbox_error": error}
+
+    def agent(self, role: str, prompt: str, cwd: Path, sid: str, kind: str) -> dict:
+        """Start one agent process for one step and keep a record of it:
+        prompt, command, output, duration, cost."""
+        if role == "builder" and kind != "revise" and self.builder_sandbox():
+            return self.sandbox_step(self.builder_sandbox(), prompt, cwd, sid, kind)
+        cmd = list(self.cfg["agents"][role])
+        sdir = self.step_dir(sid, kind, prompt)
+        if Path(cmd[0]).name == "claude":
+            # an agent never decides for the human: denied here, and refused again under STIP_AGENT
+            cmd = with_agent_deny(cmd, cwd, role,
+                                  outside_instructions(self.root) if self.cfg.get("isolate", True) else None)
         via_file = any("{prompt_file}" in c for c in cmd)
         cmd = [c.replace("{prompt_file}", str(sdir / "prompt.md")) for c in cmd]
         (sdir / "command.txt").write_text(shlex.join(cmd) + ("" if via_file else " < prompt.md") + "\n")
@@ -549,7 +897,7 @@ class Stip:
         live.update(ended=now(), activity="timed out" if r.timed_out else "finished")
         write_json(live_path, live)
         (sdir / "output.txt").write_text(r.out + (f"\n--- stderr ---\n{r.err}" if r.err.strip() else ""))
-        text, cost, session = r.out, 0.0, None
+        text, cost, session, tokens = r.out, 0.0, None, no_tokens()
         candidates = [r.out] + [ln for ln in reversed(r.out.splitlines()) if '"result"' in ln]
         for blob in candidates:
             try:
@@ -558,12 +906,141 @@ class Stip:
                 continue
             if isinstance(d, dict) and "result" in d:
                 text, cost, session = str(d.get("result") or ""), float(d.get("total_cost_usd") or 0), d.get("session_id")
+                tokens = tokens_of(d.get("usage"))
                 break
         meta = {"role": role, "kind": kind, "started": started, "seconds": round(r.seconds, 1),
-                "exit": r.code, "timed_out": r.timed_out, "cost_usd": cost, "session_id": session}
+                "exit": r.code, "timed_out": r.timed_out, "cost_usd": cost, "tokens": tokens,
+                "session_id": session}
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
-        return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost,
+        return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost, "tokens": tokens,
                 "seconds": r.seconds, "err": r.err, "step": sdir.name}
+
+
+TOKEN_KEYS = ("in", "out", "cache")
+BUILDER_SANDBOX_NO_BURNER = "builder_sandbox is set but burner is not found"
+SANDBOX_BAD_PATCH = "the sandbox patch did not apply"
+SANDBOX_NO_REPORT = "the sandbox gave no report"
+
+
+def whole(n: object) -> int:
+    """A count as a non-negative integer; anything else is zero."""
+    return int(n) if isinstance(n, (int, float)) and not isinstance(n, bool) and 0 < n < float("inf") else 0
+
+
+def no_tokens() -> dict:
+    return dict.fromkeys(TOKEN_KEYS, 0)
+
+
+def tokens_of(usage: object) -> dict:
+    """The tokens of one agent result, from its `usage`: `in` is what the model read afresh
+    (input and cache creation), `out` what it wrote, `cache` what it read from the cache.
+    A missing or unreadable number counts as zero: an agent CLI that reports differently never breaks a run."""
+    usage = usage if isinstance(usage, dict) else {}
+    return {"in": whole(usage.get("input_tokens")) + whole(usage.get("cache_creation_input_tokens")),
+            "out": whole(usage.get("output_tokens")), "cache": whole(usage.get("cache_read_input_tokens"))}
+
+
+def spec_tokens(st: dict) -> dict:
+    """The tokens a spec's steps have used so far; zeros for a state that predates them."""
+    kept = st.get("tokens")
+    kept = kept if isinstance(kept, dict) else {}
+    return {k: whole(kept.get(k)) for k in TOKEN_KEYS}
+
+
+def sum_tokens(many) -> dict:
+    total = no_tokens()
+    for one in many:
+        for k in TOKEN_KEYS:
+            total[k] += whole(one.get(k))
+    return total
+
+
+def charge(st: dict, res: dict) -> None:
+    """Add one agent step's cost and tokens to its spec's state."""
+    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    st["tokens"] = sum_tokens([spec_tokens(st), res.get("tokens") or {}])
+
+
+def stamp_time(stamp) -> float | None:
+    """A state's time stamp as seconds since the epoch; None when missing or unreadable."""
+    try:
+        return time.mktime(time.strptime(str(stamp), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
+def agent_seconds(s: "Stip", sid: str) -> float:
+    """The seconds of every agent step of a spec (builds, reviews, fixes, CI fixes and their
+    reviews), as each step's meta.json records them. A draft's revisions keep their own time;
+    a step without readable `seconds` counts as zero."""
+    total = 0.0
+    for meta in sorted((s.state_dir / sid / "steps").glob("*/meta.json")):
+        try:
+            m = json.loads(meta.read_text())
+            if isinstance(m, dict) and m.get("kind") != "revise":
+                total += max(0.0, float(m.get("seconds") or 0))
+        except (OSError, ValueError, TypeError):
+            continue
+    return round(total, 1)
+
+
+def spec_time(s: "Stip", st: dict, at: float | None = None) -> dict | None:
+    """`time` in `status --json`: `agents`, the agents' own seconds, and `total`, the seconds
+    from the spec's start until it was ready for the human: the time its CI was seen passing,
+    the draft PR's time when the PR has no CI, and until now while it is not ready yet.
+    None for a spec that has not started."""
+    started = stamp_time(st.get("started_at"))
+    if started is None:
+        return None
+    status, ci = st.get("status"), st.get("ci") or {}
+    end = None
+    if status in {"pr", "merged", "rejected", "changed"}:
+        end = stamp_time(st.get("finished_at")) or next(
+            (stamp_time(h.get("at")) for h in st.get("history") or [] if h.get("event") == "draft pr"), None)
+        if ci_state(st) == "pass":
+            end = stamp_time(ci.get("at")) or end
+        elif status == "pr" and ci_state(st) != "none":
+            end = None  # its CI is pending or red: not ready yet
+        elif end is None and status != "pr":  # stopped before any PR: its last event is its end
+            end = next((stamp_time(h.get("at")) for h in reversed(st.get("history") or [])), None)
+    end = (time.time() if at is None else at) if end is None else end
+    return {"agents": agent_seconds(s, st["id"]), "total": round(max(0.0, end - started), 1)}
+
+
+def format_tokens(n: int) -> str:
+    """A number of tokens as DESIGN.md writes it: 999, 186k (rounded), 2.41M (two decimals, trailing zeros dropped)."""
+    n = int(n)
+    if n < 1000:
+        return str(n)
+    if n < 999_500:
+        return f"{(n + 500) // 1000}k"
+    return f"{(n + 5000) // 10_000 / 100:.2f}".rstrip("0").rstrip(".") + "M"
+
+
+def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | None) -> list[str]:
+    """The claude command with the deny rules for the human's commands in its
+    `--settings`. Settings the command already carries (JSON or a file, as
+    `--settings X` or `--settings=X`) are kept and the rules are added to
+    them, so an agent with its own settings is no less blocked. `excludes`
+    is only set when the engine writes the settings itself."""
+    at = next((i for i, c in enumerate(cmd) if c == "--settings" or c.startswith("--settings=")), None)
+    if at is None:
+        settings: dict = {"permissions": {"deny": list(AGENT_DENY)}}
+        if excludes is not None:
+            settings["claudeMdExcludes"] = excludes
+        return cmd + ["--settings", json.dumps(settings)]
+    split = cmd[at] == "--settings"
+    value = (cmd[at + 1] if at + 1 < len(cmd) else "") if split else cmd[at].split("=", 1)[1]
+    why = f"agents.{role} in .stip/config.json: cannot add the deny rules for the human's commands to --settings"
+    try:
+        settings = json.loads(value if value.lstrip().startswith("{") else (cwd / value).read_text())
+    except (OSError, ValueError) as e:
+        raise StipError(f"{why} {value!r} ({e}). Give it as JSON or as a readable JSON file.")
+    perms = settings.setdefault("permissions", {}) if isinstance(settings, dict) else None
+    if not isinstance(perms, dict) or not isinstance(perms.setdefault("deny", []), list):
+        raise StipError(f"{why} {value!r}: it must be a JSON object whose permissions.deny is a list.")
+    perms["deny"] += [r for r in AGENT_DENY if r not in perms["deny"]]
+    return cmd[:at] + ["--settings", json.dumps(settings)] + cmd[at + (2 if split else 1):]
 
 
 # ---------- define ------------------------------------------------------------
@@ -583,6 +1060,15 @@ CONTRACT_TEMPLATE = """# {sid}: {title}
 - AC-1: When <trigger>, the system shall <observable response>.
 - AC-2: If <failure condition>, then the system shall <response>.
 
+## How it is tested
+- AC-1: <a short title>
+  1. <a step of the test, in plain words>
+  2. <the next step>
+  → <a result the test expects>
+- AC-2: <a short title>
+  1. <a step>
+  → <an expected result>
+
 ## Builders' latitude
 - Decide alone: <naming, internal structure, reversible choices inside the owned files>
 - Park: <scope, public API, data migration, new dependency, security>
@@ -593,13 +1079,76 @@ CONTRACT_TEMPLATE = """# {sid}: {title}
 """
 
 
+# ---------- the PR's title and its public description ---------------------------------
+PR_TYPES = ("feat", "fix", "perf", "refactor", "docs", "test", "build", "ci", "chore", "revert")
+PR_SCOPE = re.compile(r"[a-z0-9-]*\Z")
+PR_TITLE_MAX = 72
+
+
+def pr_title(spec: dict, sid: str, fallback: str = "") -> str:
+    """The Conventional Commits title of a spec's PR, and of its merge: `type(scope)!: title`.
+    A spec without a type is a `feat`, one without a scope takes its id."""
+    kind = str(spec.get("type") or "").strip() or "feat"
+    scope = str(spec.get("scope") or "").strip() or sid
+    bang = "!" if str(spec.get("breaking") or "").strip() else ""
+    title = " ".join(str(spec.get("title") or fallback or sid).split())
+    return f"{kind}({scope}){bang}: {title}"
+
+
+def pr_title_problems(spec: dict, sid: str) -> list[str]:
+    """What stops `approve`: an unknown type, a bad scope, a title that is too long."""
+    problems = []
+    kind, scope = spec.get("type", "feat"), spec.get("scope", "")
+    if kind not in PR_TYPES:
+        problems.append(f"unknown type {kind!r} in spec.json: use one of {', '.join(PR_TYPES)}")
+    if not isinstance(scope, str) or not PR_SCOPE.match(scope):
+        problems.append(f"bad scope {scope!r} in spec.json: only lowercase letters, digits and dashes")
+    if not isinstance(spec.get("breaking", ""), str):
+        problems.append("breaking in spec.json is not a text: say what breaks, or leave it empty")
+    title = pr_title(spec, sid)
+    if len(title) > PR_TITLE_MAX:
+        problems.append(f"the PR title is {len(title)} characters, over {PR_TITLE_MAX}: shorten the title "
+                        f"in spec.json ({title})")
+    return problems
+
+
+def contract_section(text: str, name: str) -> str:
+    """The text under the contract's `## <name>` heading, or "" when it has none. A heading
+    inside a fenced code block is an example, not a heading."""
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    out, inside = [], False
+    for i, line in enumerate(lines):
+        if i not in fenced and line.startswith("## "):
+            if inside:
+                break
+            inside = line[3:].strip().lower() == name.lower()
+            continue
+        if inside:
+            out.append(line)
+    return "\n".join(out).strip()
+
+
+def code_block(cmd: str) -> list[str]:
+    fence = "```"
+    while fence in cmd:
+        fence += "`"
+    return [f"{fence}sh", cmd, fence]
+
+
+def pr_number(url: object) -> str:
+    """The number of a PR from its URL, or "" for a local PR."""
+    m = re.search(r"/pull/(\d+)/?$", str(url or ""))
+    return m.group(1) if m else ""
+
+
 def cmd_new(s: Stip, a) -> None:
     d = s.draft(a.id)
     if d.exists():
         raise StipError(f"Draft already exists: {d.relative_to(s.root)}")
     (d / "tests").mkdir(parents=True)
     (d / "contract.md").write_text(CONTRACT_TEMPLATE.format(sid=a.id, title=a.title))
-    spec = {"id": a.id, "title": a.title, "acceptance": s.cfg["acceptance"], "depends_on": [],
+    spec = {"id": a.id, "title": a.title, "type": "feat", "scope": "", "breaking": "", "acceptance": s.cfg["acceptance"], "depends_on": [],
             "files": [], "docs": ["README.md"], "risk": "low", "max_attempts": s.cfg["max_attempts"],
             "max_cost_usd": s.cfg["max_cost_usd"], "questions": [], "try": {"command": "", "scenarios": []}}
     (d / "spec.json").write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n")
@@ -615,6 +1164,13 @@ def cmd_draft_test(s: Stip, a) -> None:
     r, cmd = run_draft_tests(s, a.id)
     print(tail(r.out + r.err))
     print(f"\n[draft-test] {cmd} -> exit {r.code}")
+    contract = s.draft(a.id) / "contract.md"
+    text = contract.read_text() if contract.exists() else ""
+    plan = test_plan(text)
+    for c in contract_criteria(text):
+        gap = plan_gap(plan.get(c["id"]))
+        if gap:
+            print(f"{c['id']} has {gap} in How it is tested")
     sys.exit(r.code)
 
 
@@ -636,6 +1192,8 @@ def cmd_approve(s: Stip, a) -> None:
     for dep in spec.get("depends_on", []):
         if not s.state_path(dep).exists() and not s.draft(dep).exists():
             problems.append(f"unknown dependency: {dep}")
+    problems += pr_title_problems(spec, a.id)
+    problems += qa_problems(spec)
     st = s.load(a.id, must=False)
     if st.get("status") in {"building", "pr", "merged"}:
         problems.append(f"{a.id} is already {st['status']}")
@@ -667,7 +1225,7 @@ def cmd_approve(s: Stip, a) -> None:
         raise StipError("Approval refused:\n- " + "\n- ".join(problems))
     st.update({"id": a.id, "title": spec.get("title", a.id), "status": "approved",
                "hash": s.digest(s.contract_files(a.id)), "approved_at": now(),
-               "attempts": 0, "cost_usd": 0.0, "depends_on": spec.get("depends_on", []),
+               "attempts": 0, "cost_usd": 0.0, "tokens": no_tokens(), "depends_on": spec.get("depends_on", []),
                # docs are written too, so they are claimed like code; no files listed means "runs alone"
                "files": sorted(set(spec.get("files", [])) | set(spec.get("docs", []))) if spec.get("files") else [],
                "max_attempts": int(spec.get("max_attempts", s.cfg["max_attempts"])),
@@ -675,7 +1233,9 @@ def cmd_approve(s: Stip, a) -> None:
                "criteria": contract_criteria(contract), "group": spec.get("group") or a.id,
                "inputs": recorded})
     st.pop("changed_inputs", None)
-    s.save(a.id, st, "approved")
+    st.pop("ci", None)  # a spec approved again starts over: the CI of its old PR is not its CI
+    st.pop("qa", None)  # nor is the QA of its old build
+    s.save(a.id, st, "approved", a.said)
     alone = "" if spec.get("files") else " It lists no files, so it will be built alone."
     print(f"Contract {a.id} approved. The next run builds it.{alone}")
     if recorded:
@@ -693,22 +1253,516 @@ def cmd_answer(s: Stip, a) -> None:
 
 def cmd_reject(s: Stip, a) -> None:
     st = s.load(a.id)
+    failed = [c for c in spec_checks(s, a.id, st) if c["state"] == "failed"]
     st["status"] = "rejected"
     st["rejection"] = a.reason
-    s.save(a.id, st, "rejected")
-    print(f"{a.id} sent back to the contract: {a.reason}")
+    if failed:  # what the tech lead saw goes back with the reason
+        st["rejection"] += "\nFailed try scenarios:\n" + "\n".join(
+            f"- {c['n']}. {c['scenario']}: {c['note']}" for c in failed)
+    st.pop("try_checks", None)  # the next build is other code: its scenarios are untried again
+    st.pop("qa", None)  # and its QA has not run
+    s.save(a.id, st, "rejected", a.said)
+    print(f"{a.id} sent back to the contract: {st['rejection']}")
+
+
+# ---------- revise ---------------------------------------------------------------
+
+# Before a spec starts, the tech lead comments the lines of its contract and the define agent revises
+# the draft from them. All of it lives in the draft, outside the approval hash:
+#   .stip/drafts/<id>/review.json   the comments and the last revision
+#   .stip/drafts/<id>/before/       the draft as it was before the last revision, for the diff and the undo
+#   .stip/drafts/<id>/review.lock   held for each read-change-write of review.json
+#   .stip/drafts/<id>/revise.lock   held by `revise` from its start to its end: one revision of a draft at a time
+REVISABLE = {None, "approved", "changed", "rejected"}  # any other status: the spec has started, its contract is locked
+DRAFT_PARTS = ("contract.md", "spec.json")
+SECTION = re.compile(r"^##\s+(.+?)\s*$")
+
+DEFINE_PROMPT = """You are revising the draft of a Stip spec. The tech lead read its contract, commented some of its lines and asked for this revision. Nobody answers a question while you work: decide, and say what you did.
+
+Spec: {sid} ({title})
+Draft: {draft}/ (contract.md, spec.json, tests/), in the repository you are in. Its files are copied below as they are now.
+
+What to do:
+1. Read each comment against the line it is on. Apply it when it makes the contract clearer, more correct or easier to test. When you do not apply one (it contradicts another comment or a project input, it is a question only the tech lead can answer, it widens the scope without a decision), change nothing for it and say why: the tech lead reads your reason.
+2. Change only what the comments ask for. Keep the contract's sections, the EARS form of the acceptance criteria and their numbers, unless a comment asks otherwise.
+3. Keep the draft coherent: when a criterion changes, update its entry in "How it is tested" and its acceptance tests in tests/, each test named after its criterion. The tests must still fail today for the right reason: nothing is built yet.
+4. The project inputs that spec.json lists in `inputs` are the tech lead's: read them where a comment touches them, and follow them.
+5. Edit only files inside {draft}/, and leave review.json, before/ and the .lock files alone. Never touch the code, the docs or the project inputs, never commit, and never approve, comment or revise a spec: those are the tech lead's commands.
+
+The tech lead's comments ({count}):
+{comments}
+
+{files}===== end of the draft =====
+
+End your reply with this JSON object, alone on the last lines, with one entry for each comment:
+{{"comments": [{{"id": "{first}", "applied": true or false, "outcome": "one line: what you changed, or why you changed nothing"}}]}}
+"""
+
+
+def review_path(s: Stip, sid: str) -> Path:
+    return s.draft(sid) / "review.json"
+
+
+def load_review(s: Stip, sid: str, strict: bool = False) -> dict:
+    """The comments on a draft and its last revision. A file that cannot be read shows as no
+    comment in `status`; a command that would write over it refuses instead (`strict`)."""
+    path, data = review_path(s, sid), {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text())
+            if not isinstance(data, dict) or not isinstance(data.get("comments", []), list):
+                raise ValueError("it is not a review file")
+        except (OSError, ValueError) as e:
+            if strict:
+                raise StipError(f"Cannot read {path.relative_to(s.root)}: {e}. Fix it or delete it.") from e
+            data = {}
+    comments = [c for c in data.get("comments") or [] if isinstance(c, dict) and c.get("id")]
+    revision = data.get("revision") if isinstance(data.get("revision"), dict) else None
+    return {"seq": whole(data.get("seq")), "revisions": whole(data.get("revisions")),
+            "comments": comments, "revision": revision}
+
+
+class Busy(StipError):
+    """Another process holds the lock."""
+
+
+@contextlib.contextmanager
+def draft_lock(s: Stip, sid: str, name: str, wait: bool = True):
+    """Hold one of a draft's two locks, across processes. `review` covers a read-change-write of
+    review.json and is held for an instant. `revise` is held for a whole revision and never waited
+    for: it raises Busy when another process has it. The order is always revise, then review.
+    The kernel drops a lock when its process dies, so a killed revision leaves nothing to clean.
+    Without fcntl (Windows) nothing is locked."""
+    fd = os.open(s.draft(sid) / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o644)  # not inherited by the agent
+    try:
+        if fcntl:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError as e:
+                raise Busy(f"A revision of {sid} is running: wait until it has ended.") from e
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def revisable_draft(s: Stip, sid: str) -> Path:
+    """The draft, if its contract may still change: refused once the spec has started."""
+    d = s.draft(sid)
+    if not (d / "contract.md").is_file():
+        raise StipError(f"No draft for {sid}.")
+    status = s.load(sid, must=False).get("status")
+    if status not in REVISABLE:
+        raise StipError(f"{sid} is {status}: its contract is locked once the spec has started. "
+                        f"To change it, send the spec back first: stip.py reject {sid} \"<why>\"")
+    return d
+
+
+def run_pid(s: Stip) -> int | None:
+    """The pid of the run in progress, if there is one."""
+    try:
+        pid = int((s.dir / "run.lock").read_text().strip() or 0)
+        if pid > 0:
+            os.kill(pid, 0)
+            return pid
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def no_run(s: Stip, sid: str) -> None:
+    pid = run_pid(s)
+    if pid:  # a run copies approved drafts into worktrees: a draft must not move under it
+        raise StipError(f"A run is active (pid {pid}): it reads the drafts. Revise {sid} when it has ended.")
+
+
+def section_of(lines: list[str], n: int) -> str:
+    """The `##` heading above line n (numbered from 1), or the line itself when it is one."""
+    fenced = fenced_lines(lines)
+    for i in range(n - 1, -1, -1):
+        m = None if i in fenced else SECTION.match(lines[i])
+        if m:
+            return m.group(1)
+    return ""
+
+
+def comment_place(c: dict) -> str:
+    return f"{c.get('section') or 'the top'}, line {c.get('line')}"
+
+
+def cmd_comment(s: Stip, a) -> None:
+    d = revisable_draft(s, a.id)
+    with draft_lock(s, a.id, "review"):
+        comment(s, a, d)
+
+
+def comment(s: Stip, a, d: Path) -> None:
+    review = load_review(s, a.id, strict=True)
+    if a.delete:
+        if a.line is not None or a.text is not None:
+            raise StipError("Give --delete <comment-id> alone, or --line <n> \"<text>\".")
+        try:  # the agent of a running revision already holds the open comments
+            with draft_lock(s, a.id, "revise", wait=False):
+                pass
+        except Busy as e:
+            raise StipError(f"A revision of {a.id} is running and may hold {a.delete}: "
+                            "delete it when the revision has ended.") from e
+        c = next((c for c in review["comments"] if c["id"] == a.delete), None)
+        if c is None:
+            raise StipError(f"{a.id} has no comment {a.delete}.")
+        if c.get("state") != "open":
+            raise StipError(f"{a.delete} went into a revision ({c.get('state')}): only an open comment is deleted. "
+                            f"To open it again: stip.py revise {a.id} --undo")
+        review["comments"].remove(c)
+        write_json(review_path(s, a.id), review)
+        print(f"Comment {a.delete} deleted from {a.id}.")
+        return
+    text = (a.text or "").strip()
+    if a.line is None or not text:
+        raise StipError(f"Usage: stip.py comment {a.id} --line <n> \"<text>\"  (or --delete <comment-id>)")
+    lines = (d / "contract.md").read_text().splitlines()
+    try:
+        n = int(a.line)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= len(lines):
+        raise StipError(f"{a.line} is not a line of {a.id}'s contract.md (it has {len(lines)} lines).")
+    seq = max([review["seq"]] + [int(c["id"][1:]) for c in review["comments"] if str(c["id"])[1:].isdigit()]) + 1
+    c = {"id": f"c{seq}", "line": n, "section": section_of(lines, n), "quote": lines[n - 1], "text": text,
+         "state": "open", "outcome": "", "at": now()}
+    review["seq"] = seq
+    review["comments"].append(c)
+    write_json(review_path(s, a.id), review)
+    print(f"{c['id']} on {a.id}, {comment_place(c)}: {c['quote'].strip()}")
+
+
+def draft_tree(d: Path) -> dict[str, bytes]:
+    """The files of a draft that make the contract (the ones the approval hash covers), by name."""
+    out = {name: (d / name).read_bytes() for name in DRAFT_PARTS if (d / name).is_file()}
+    tests = d / "tests"
+    for p in sorted(tests.rglob("*")) if tests.is_dir() else []:
+        if p.is_file() and "__pycache__" not in p.parts:
+            out[f"tests/{p.relative_to(tests).as_posix()}"] = p.read_bytes()
+    return out
+
+
+def copy_draft(d: Path, dest: Path) -> None:
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    for name, data in draft_tree(d).items():
+        (dest / name).parent.mkdir(parents=True, exist_ok=True)
+        (dest / name).write_bytes(data)
+
+
+def restore_draft(d: Path, src: Path) -> None:
+    """Make the draft's contract, spec.json and tests exactly what the copy holds."""
+    kept = draft_tree(src)
+    for name in DRAFT_PARTS:
+        (d / name).unlink(missing_ok=True)
+    shutil.rmtree(d / "tests", ignore_errors=True)
+    (d / "tests").mkdir(parents=True, exist_ok=True)
+    for name, data in kept.items():
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_bytes(data)
+
+
+def dirty_files(s: Stip, sid: str) -> dict[str, str]:
+    """What git sees as changed or untracked in the main checkout, outside the draft and the
+    engine's own state: path -> a hash of its content."""
+    r = run(["git", "status", "--porcelain", "--no-renames", "-z", "--untracked-files=all"], s.root)
+    if r.code != 0:
+        raise StipError(f"git status failed:\n{r.err.strip()}")
+    skipped = (f".stip/drafts/{sid}/", ".stip/state/", ".stip/run.lock", ".stip/__pycache__/")
+    out = {}
+    for entry in r.out.split("\0"):
+        rel = entry[3:]
+        if not rel or rel.startswith(skipped):
+            continue
+        path = s.root / rel
+        out[rel] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "<no file>"
+    return out
+
+
+def keep_copy(path: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_dir() and not path.is_symlink():
+        shutil.copytree(path, dest, symlinks=True, dirs_exist_ok=True)
+    else:
+        shutil.copy2(path, dest, follow_symlinks=False)
+
+
+def undo_outside(s: Stip, sid: str, before: dict[str, str], head: str, keep: Path) -> list[str]:
+    """After the define agent: put back every file outside the draft that was clean before it
+    ran, and name what was found. A file that already held the human's changes is never touched.
+    The engine cannot tell the agent's change from one the human made while the agent worked, so
+    it first copies what it is about to remove into `keep`: nothing is lost."""
+    notes = []
+    now_head = git(s.root, "rev-parse", "-q", "--verify", "HEAD", check=False)
+    if now_head != head:
+        notes.append(f"the agent committed on this checkout ({head[:8]}..{now_head[:8]}): the engine does not "
+                     "rewrite your history, look at it with git log")
+    after = dirty_files(s, sid)
+    for rel in sorted(set(before) | set(after)):
+        if rel in before:
+            if after.get(rel) != before[rel]:
+                notes.append(f"{rel} held your own changes before the revision and the agent changed it: "
+                             "left as it is, check it")
+            continue
+        path = s.root / rel
+        kept = ""
+        if path.exists() or path.is_symlink():
+            try:
+                keep_copy(path, keep / rel)
+            except OSError as e:  # no copy: removing it could lose somebody's work
+                notes.append(f"{rel} is outside the draft, and no copy of it could be kept ({e}): left as it is, check it")
+                continue
+            kept = f" (what was there is kept in {(keep / rel).relative_to(s.root)})"
+        if head and run(["git", "cat-file", "-e", f"{head}:{rel}"], s.root).code == 0:
+            git(s.root, "checkout", "-q", head, "--", rel)
+        else:
+            git(s.root, "rm", "-q", "-r", "--cached", "--ignore-unmatch", "--", rel)
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+            for parent in path.parents:  # the directories the agent made for it
+                if parent == s.root or s.root not in parent.parents or not parent.is_dir() or any(parent.iterdir()):
+                    break
+                parent.rmdir()
+        notes.append(f"{rel} is outside the draft: restored{kept}")
+    return notes
+
+
+def define_prompt(s: Stip, sid: str, opened: list[dict]) -> str:
+    d = s.draft(sid)
+    rel = d.relative_to(s.root).as_posix()
+    files = ""
+    for name, data in draft_tree(d).items():
+        body = data.decode(errors="replace") if len(data) <= TEST_FILE_MAX else "(too large to copy here: read the file)"
+        files += f"===== {rel}/{name} =====\n{body.rstrip()}\n\n"
+    comments = "\n".join(f"- {c['id']} ({comment_place(c)}), on the line: {c.get('quote', '')}\n"
+                         f"  The tech lead says: {c.get('text', '')}" for c in opened)
+    try:
+        title = s.spec_json(sid).get("title", sid)
+    except StipError:
+        title = sid
+    return DEFINE_PROMPT.format(sid=sid, title=title, draft=rel, count=len(opened), comments=comments,
+                                files=files, first=opened[0]["id"])
+
+
+def cmd_revise(s: Stip, a) -> None:
+    sid = a.id
+    d = revisable_draft(s, sid)
+    with draft_lock(s, sid, "revise", wait=False):  # a second revise, or an undo, is refused while one runs
+        if a.undo:
+            with draft_lock(s, sid, "review"):
+                undo_revision(s, sid, d, load_review(s, sid, strict=True))
+        else:
+            revise(s, sid, d)
+
+
+def revise(s: Stip, sid: str, d: Path) -> None:
+    with draft_lock(s, sid, "review"):
+        review = load_review(s, sid, strict=True)
+    opened = [c for c in review["comments"] if c.get("state") == "open"]
+    if not opened:
+        raise StipError(f"{sid} has no open comment: there is nothing to revise. "
+                        f"Add one with: stip.py comment {sid} --line <n> \"<text>\"")
+    no_run(s, sid)
+    role = "define" if s.cfg["agents"].get("define") else "builder"
+    approved = s.load(sid, must=False)
+    head = git(s.root, "rev-parse", "-q", "--verify", "HEAD", check=False)
+    before = dirty_files(s, sid)
+    pending = d / "before.new"
+    copy_draft(d, pending)
+    try:
+        res = s.agent(role, define_prompt(s, sid, opened), s.root, sid, "revise")
+        notes = undo_outside(s, sid, before, head, s.state_dir / sid / "steps" / res["step"] / "outside")
+    except BaseException:  # also an interrupt: the draft goes back before the engine leaves
+        restore_draft(d, pending)
+        shutil.rmtree(pending, ignore_errors=True)
+        raise
+    answer = last_json(res["text"], "comments")
+    why = ""
+    if res["timed_out"]:
+        why = f"timed out after {round(res['seconds'])} s (step_timeout_s)"
+    elif res["code"] != 0:
+        why = f"exited {res['code']}" + (f": {tail(res['err'].strip(), 600)}" if res["err"].strip() else "")
+    elif not answer or not isinstance(answer["comments"], list):
+        why = "gave no answer the engine can read (its reply must end with {\"comments\": [...]})"
+    elif not (d / "contract.md").is_file():
+        why = "left the draft without its contract.md"
+    else:
+        try:
+            s.spec_json(sid)
+        except StipError as e:
+            why = f"left a spec.json nobody can read ({e})"
+    if why:
+        restore_draft(d, pending)
+        shutil.rmtree(pending, ignore_errors=True)
+        raise StipError("\n".join(
+            [f"Revision of {sid} failed: the define agent (agents.{role}) {why}",
+             "The draft and its comments are as they were; no revision is recorded."]
+            + ([f"It cost ${res['cost']:.2f}."] if res["cost"] else [])
+            + [f"- {n}" for n in notes]
+            + [f"Its record: {(s.state_dir / sid / 'steps' / res['step']).relative_to(s.root)}"]))
+    said = {str(x.get("id")): x for x in answer["comments"] if isinstance(x, dict)}
+    sent = {c["id"] for c in opened}
+    with draft_lock(s, sid, "review"):
+        try:  # read again: a comment added while the agent worked stays, open, for the next revision
+            review = load_review(s, sid, strict=True)
+        except StipError:
+            restore_draft(d, pending)
+            shutil.rmtree(pending, ignore_errors=True)
+            raise
+        opened = [c for c in review["comments"] if c["id"] in sent and c.get("state") == "open"]
+        n = review["revisions"] + 1
+        for c in opened:
+            mine = said.get(c["id"], {})
+            c.update(state="applied" if mine.get("applied") is True else "not_applied",
+                     outcome=str(mine.get("outcome") or "").strip(), revision=n)
+        shutil.rmtree(d / "before", ignore_errors=True)
+        pending.rename(d / "before")
+        review.update(revisions=n, revision={
+            "n": n, "at": now(), "cost_usd": res["cost"], "seconds": round(res["seconds"], 1), "tokens": res["tokens"],
+            "comments": [c["id"] for c in opened], "agent": role, "step": res["step"]})
+        write_json(review_path(s, sid), review)
+    view = revision_view(d, review["revision"])
+    others = [f for f in view["files"] if f != "contract.md"]
+    tokens = " · ".join(f"{format_tokens(res['tokens'][k])} {k}" for k in TOKEN_KEYS)
+    print(f"{sid} revised (revision {n}): {view['changes']} change(s) in the contract"
+          + (f", also {', '.join(others)}" if others else "")
+          + f" · ${res['cost']:.2f} · {duration_text(res['seconds'])} · tokens {tokens}")
+    for c in opened:
+        mark = "✓" if c["state"] == "applied" else "✗"
+        print(f"{mark} {c['id']} {comment_place(c)}: {c['text']}\n  → {c['outcome'] or 'the LLM gave no answer for it'}")
+    for note in notes:
+        print(f"- {note}")
+    if not view["files"]:
+        print("The LLM changed nothing: see its reasons above.")
+    elif approved.get("status") == "approved" and approved.get("hash") != s.digest(s.contract_files(sid)):
+        print(f"The previous approval no longer holds: read the diff, then approve {sid} again.")
+    print(f"Read it: stip.py status --json (revision.diff). Undo it: stip.py revise {sid} --undo")
+
+
+def undo_revision(s: Stip, sid: str, d: Path, review: dict) -> None:
+    rev = review["revision"]
+    if not rev:
+        raise StipError(f"{sid} has no revision to undo.")
+    if not (d / "before" / "contract.md").is_file():
+        raise StipError(f"{sid}: the copy from before revision {rev.get('n')} is missing "
+                        f"({(d / 'before').relative_to(s.root)}): nothing to put back.")
+    no_run(s, sid)
+    restore_draft(d, d / "before")
+    shutil.rmtree(d / "before", ignore_errors=True)
+    again = [c for c in review["comments"] if c.get("revision") == rev.get("n")]
+    for c in again:
+        c.update(state="open", outcome="")
+        c.pop("revision", None)
+    review.update(revision=None, revisions=max(0, whole(rev.get("n")) - 1))
+    write_json(review_path(s, sid), review)
+    print(f"Revision {rev.get('n')} of {sid} undone: the contract, spec.json and the tests are as they were before it; "
+          f"{len(again)} comment(s) open again.")
+
+
+def duration_text(seconds: float) -> str:
+    return f"{round(seconds)} s" if seconds < 90 else f"{round(seconds / 60)} min"
+
+
+def contract_diff(before: str, after: str) -> tuple[list[dict], int]:
+    """Every line of the contract before and after, in order, and the number of changed blocks."""
+    a, b = before.splitlines(), after.splitlines()
+    diff, changes = [], 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            diff += [{"op": " ", "text": x} for x in a[i1:i2]]
+            continue
+        changes += 1
+        diff += [{"op": "-", "text": x} for x in a[i1:i2]] + [{"op": "+", "text": x} for x in b[j1:j2]]
+    return diff, changes
+
+
+def revision_view(d: Path, rev: dict) -> dict:
+    """The last revision as `status --json` shows it: what it cost, and the draft now against
+    the copy from before it."""
+    old, new = draft_tree(d / "before"), draft_tree(d)
+    diff, changes = contract_diff(old.get("contract.md", b"").decode(errors="replace"),
+                                  new.get("contract.md", b"").decode(errors="replace"))
+    tokens = rev.get("tokens") if isinstance(rev.get("tokens"), dict) else {}
+    return {"n": whole(rev.get("n")), "at": rev.get("at", ""), "cost_usd": float(rev.get("cost_usd") or 0),
+            "seconds": float(rev.get("seconds") or 0), "tokens": {k: whole(tokens.get(k)) for k in TOKEN_KEYS},
+            "comments": list(rev.get("comments") or []), "agent": rev.get("agent", ""),
+            "files": sorted(name for name in set(old) | set(new) if old.get(name) != new.get(name)),
+            "changes": changes, "diff": diff}
+
+
+def review_view(s: Stip, sid: str, status: str | None) -> dict:
+    """`comments` and `revision` for `status --json`: empty once the spec has started."""
+    d = s.draft(sid)
+    if status not in REVISABLE or not d.is_dir():
+        return {"comments": [], "revision": None}
+    try:
+        review = load_review(s, sid)
+        comments = [{"id": str(c["id"]), "line": whole(c.get("line")), "section": str(c.get("section") or ""),
+                     "quote": str(c.get("quote") or ""), "text": str(c.get("text") or ""),
+                     "state": str(c.get("state") or "open"), "outcome": str(c.get("outcome") or ""),
+                     "at": str(c.get("at") or ""), **({"revision": c["revision"]} if "revision" in c else {})}
+                    for c in review["comments"]]
+        return {"comments": comments, "revision": revision_view(d, review["revision"]) if review["revision"] else None}
+    except (OSError, ValueError, TypeError):  # the status must keep showing what it can
+        return {"comments": [], "revision": None}
 
 
 # ---------- schedule -----------------------------------------------------------
 
+def ci_state(st: dict) -> str:
+    """`pending`, `pass`, `fail`, or `none` when there is no CI to follow."""
+    return str((st.get("ci") or {}).get("state") or "none")
+
+
+def budget_left(st: dict) -> bool:
+    return (st.get("attempts", 0) < st.get("max_attempts", 0)
+            and st.get("cost_usd", 0) < st.get("max_cost_usd", 0))
+
+
 def dep_ready(st: dict) -> bool:
-    return st.get("status") == "merged" or (st.get("status") == "pr" and bool(st.get("proven")))
+    """A dependency is ready when it is merged, or its PR is proven and its CI, if it has one, is green."""
+    return st.get("status") == "merged" or (
+        st.get("status") == "pr" and bool(st.get("proven")) and ci_state(st) in {"pass", "none"})
+
+
+def dep_stuck(st: dict) -> bool:
+    """A dependency no run will move: it waits for the tech lead."""
+    if st.get("status") in BAD_DEP:
+        return True
+    if st.get("status") != "pr":
+        return False
+    return not st.get("proven") or (ci_state(st) == "fail" and not budget_left(st))
+
+
+def dep_note(sid: str, st: dict) -> str:
+    status = st.get("status", "not approved")
+    if status == "pr" and st.get("proven"):
+        spent = ", budget spent" if dep_stuck(st) else ""
+        return f"the CI of {sid} ({ci_state(st)}{spent})"
+    return f"{sid} ({status}{', not proven' if status == 'pr' else ''})"
+
+
+def chain_below(states: dict, sid: str) -> set[str]:
+    """Every spec this one depends on, directly or through its dependencies."""
+    seen: set[str] = set()
+    todo = list(states.get(sid, {}).get("depends_on", []))
+    while todo:
+        d = todo.pop()
+        if d not in seen:
+            seen.add(d)
+            todo += states.get(d, {}).get("depends_on", [])
+    return seen
 
 
 def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
-    its dependencies are proven, when it touches no file owned by another
+    its dependencies are proven and their CI is green, when it touches no file owned by another
     unmerged branch, and when a slot is free."""
     states = {st["id"]: st for st in s.all_states()}
     busy = {sid for sid, st in states.items() if st["status"] == "building"} | set(running)
@@ -727,21 +1781,19 @@ def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[
             if stale:
                 waiting[sid] = changed_note(stale, s.base)
                 continue
-            pending =[d for d in deps if not dep_ready(states.get(d, {}))]
+            pending = [d for d in deps if not dep_ready(states.get(d, {}))]
             if pending:
-                stuck = [d for d in pending if states.get(d, {}).get("status") in BAD_DEP
-                         or (states.get(d, {}).get("status") == "pr" and not states[d].get("proven"))]
+                stuck = [d for d in pending if dep_stuck(states.get(d, {}))]
                 label = "blocked by " if stuck else "waits for "
-                waiting[sid] = label + ", ".join(
-                    f"{d} ({states.get(d, {}).get('status', 'not approved')}"
-                    f"{', not proven' if states.get(d, {}).get('status') == 'pr' else ''})" for d in (stuck or pending))
+                waiting[sid] = label + ", ".join(dep_note(d, states.get(d, {})) for d in (stuck or pending))
                 continue
             unmerged = [d for d in deps if states[d]["status"] != "merged"]
             if len(unmerged) > 1:
                 waiting[sid] = f"stacks on one unmerged dependency at most: merge {', '.join(unmerged[1:])}"
                 continue
+            below = chain_below(states, sid)  # a stacked branch already holds their work
             clash = [owner for owner, files in claimed
-                     if owner != sid and owner not in deps and overlaps(st.get("files", []), files)]
+                     if owner != sid and owner not in below and overlaps(st.get("files", []), files)]
             if clash:
                 waiting[sid] = f"shares files with {', '.join(clash)}: starts once that is merged"
                 continue
@@ -831,7 +1883,7 @@ def start_spec(s: Stip, sid: str) -> dict:
     shutil.copytree(s.draft(sid) / "tests", wt / "tests" / "acceptance" / sid, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__"))
     git(wt, "add", "-A")
-    git(wt, "commit", "-q", "-m", f"spec({sid}): approved contract and acceptance tests")
+    git(wt, "commit", "-q", "-m", f"chore({sid}): approved contract and acceptance tests")
     st.update({"status": "building", "branch": branch, "base": base, "worktree": str(wt),
                "base_commit": git(wt, "rev-parse", base), "spec_commit": git(wt, "rev-parse", "HEAD"),
                "started_at": now()})
@@ -917,7 +1969,8 @@ def evaluate(s: Stip, sid: str, st: dict) -> tuple[bool, dict]:
     ev = {"at": now(), "head": git(wt, "rev-parse", "HEAD"),
           "acceptance": {"cmd": acc_cmd, "code": acc.code, "tail": tail(acc.out + acc.err)},
           "criteria": criteria_results(acc.out + acc.err, acc.code, ids),
-          "check": chk, "docs_missing": docs_missing}
+          "check": chk, "docs_missing": docs_missing,
+          "docs": [{"path": d, "ok": d not in docs_missing} for d in spec.get("docs", [])]}
     ok = acc.code == 0 and (chk is None or chk["code"] == 0) and not docs_missing
     return ok, ev
 
@@ -959,7 +2012,7 @@ def with_gap(block: str) -> str:
 
 
 def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
-    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    charge(st, res)
     verdict = last_json(res["text"], "status") or {}
     for d in verdict.get("decisions", []) or []:
         if isinstance(d, dict) and d.get("decision"):
@@ -970,9 +2023,12 @@ def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
 
 
 def build_spec(s: Stip, sid: str) -> None:
-    """One spec, from its first attempt to its draft PR. Runs in a worker thread."""
+    """One spec, from its first attempt to its draft PR, then the PR's CI. Runs in a worker thread."""
     st = s.load(sid)
     wt = Path(st["worktree"])
+    if st.get("ci") and str(st.get("pr", "")).startswith("http"):
+        resume_ci(s, sid, st)  # parked or interrupted during a CI fix: the PR is open, only its CI is left
+        return
     answers = [x["text"] for x in st.get("answers", [])]
     situation = (f"This is attempt 1 of {st['max_attempts']}." if not answers else
                  "You are resuming this spec. The tech lead answered the question you parked:\n- "
@@ -1011,6 +2067,9 @@ def build_spec(s: Stip, sid: str) -> None:
         if ok:
             break
         timeout_note = "Your last attempt hit the step timeout. " if res["timed_out"] else ""
+        if res.get("sandbox_error"):
+            timeout_note += (f"Nothing of your last attempt reached the worktree: {res['sandbox_error']}\n"
+                             "Work from the worktree as it is now. ")
         situation = (f"This is attempt {n + 1} of {st['max_attempts']}. {timeout_note}After your last attempt the "
                      f"engine ran the checks and they failed:\n```\n{failure_text(ev)}\n```\nFix the cause.")
     if ok:
@@ -1024,7 +2083,12 @@ def build_spec(s: Stip, sid: str) -> None:
         st.setdefault("evidence", []).append(ev)
         if not ok:
             st["unproven_reason"] = "the final commit failed the checks"
+    st.pop("qa", None)  # the QA of an earlier build is not this build's
+    if ok:
+        qa_spec(s, sid, st)
     open_pr(s, sid, st, ev, proven=ok)
+    if str(st.get("pr", "")).startswith("http"):
+        follow_ci_safely(s, sid, st)
 
 
 SEVERITIES = ("high", "medium", "low", "nit")
@@ -1054,7 +2118,7 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
                                     base=st["base"], lines=lines, diff=tail(diff, DIFF_LIMIT))
     say(f"{sid}: fresh review ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "review")
-    st["cost_usd"] = round(st.get("cost_usd", 0.0) + res["cost"], 4)
+    charge(st, res)
     clean_tree(wt)
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
@@ -1075,8 +2139,14 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
         tampered = restore_contract(s, sid, st)
         tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, "the review fix")
-        ok, _ = evaluate(s, sid, st)
-        if ok and not tampered:
+        lost = res.get("sandbox_error")
+        if lost:
+            # Nothing reached the worktree: the round fixed nothing and there is nothing to undo or
+            # to check again. The round is spent all the same: the review gets one, never a retry.
+            review["fixed"] = False
+            review["undone"] = lost.splitlines()[0]
+            review["note"] = f"the fix round was lost: {review['undone']}"
+        elif evaluate(s, sid, st)[0] and not tampered:
             review["fixed"] = True
         else:
             git(wt, "reset", "-q", "--hard", before)
@@ -1092,11 +2162,13 @@ def cell(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
-def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
+def pr_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
+    """The engine's own notes on a spec: its evidence, the decisions made without the human,
+    the fresh review, the try kit, the cost and the contract. They stay in the state."""
     wt = Path(st["worktree"])
     spec = s.spec_json(sid, wt)
     contract = (wt / ".stip" / "specs" / sid / "contract.md").read_text()
-    out = [f"# {sid}: {st.get('title', sid)}", ""]
+    out = [f"# {sid}: {st.get('title', sid)}", "", f"PR: {st.get('pr_title') or pr_title(spec, sid, st.get('title', ''))}", ""]
     if not proven:
         out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}. The evidence below shows what fails.", ""]
     limit = int(s.cfg["max_diff_lines"])
@@ -1126,6 +2198,17 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
         out.append(f"Note: {rv['note']}.")
     out += [f"- [{f.get('severity', '?')}] `{f.get('where', '?')}`: {cell(f.get('problem', ''))}"
             for f in rv.get("findings", [])]
+    fix = (st.get("ci") or {}).get("last_fix") or {}
+    if fix:
+        frv = fix.get("review") or {}
+        out += ["", "## CI fix", "", f"Attempt {fix.get('attempt', '?')}: "
+                + ("pushed" if fix.get("kept") else f"undone: {fix.get('why', 'no reason kept')}") + "."]
+        if frv:
+            out.append(f"Review of the fix: **{frv.get('verdict', 'none')}**.")
+        out += [f"- [{f.get('severity', '?')}] `{f.get('where', '?')}`: {cell(f.get('problem', ''))}"
+                for f in frv.get("findings", [])]
+    if st.get("qa"):
+        out += ["", "## QA", ""] + [f"- {qa_note(q)}" for q in st["qa"] if isinstance(q, dict)]
     t = spec.get("try", {})
     out += ["", "## Try it", "", f"`python3 .stip/stip.py try {sid}`"]
     if t.get("command"):
@@ -1139,22 +2222,100 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
     return "\n".join(out)
 
 
+def notes_path(s: Stip, sid: str) -> Path:
+    return s.state_dir / sid / "notes.md"
+
+
+def write_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
+    """Keep the engine's notes next to the spec's state. They are a record, never a gate:
+    notes that cannot be written are reported, kept in the state as `notes_error` and in
+    the history, and the spec goes on. The caller saves the state."""
+    try:
+        path = notes_path(s, sid)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(pr_notes(s, sid, st, ev, proven))
+        st.pop("notes_error", None)
+    except (OSError, StipError, KeyError, ValueError, TypeError, AttributeError) as e:
+        st["notes_error"] = tail(str(e), 500)
+        st.setdefault("history", []).append({"at": now(), "event": f"notes not written: {tail(str(e), 200)}"})
+        print(f"stip: notes of {sid} not written: {e}", file=sys.stderr)
+
+
+def stacked_on(s: Stip, st: dict) -> str:
+    """What the PR is stacked on: `#<n>` of the PR of the spec below, its branch when that
+    PR is local, or "" when the PR is based on the base branch."""
+    base = str(st.get("base") or "")
+    if not base.startswith("bot/"):
+        return ""
+    n = pr_number(s.load(base[len("bot/"):], must=False).get("pr"))
+    return f"#{n}" if n else f"`{base}`"
+
+
+def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
+    """The PR's public description, for a reviewer who does not use Stip: why, what changes,
+    how to test and the risk, in the contract's and the spec's own words."""
+    wt = Path(st["worktree"])
+    spec = s.spec_json(sid, wt)
+    contract = (wt / ".stip" / "specs" / sid / "contract.md").read_text()
+    out = []
+    if not proven:
+        out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}.", ""]
+    for heading, text in (("Why", contract_section(contract, "Why")),
+                          ("What changes", contract_section(contract, "Scope")),
+                          ("Breaking change", str(spec.get("breaking") or "").strip())):
+        if text:
+            out += [f"## {heading}", "", text, ""]
+    out += ["## How to test", ""]
+    t = spec.get("try") if isinstance(spec.get("try"), dict) else {}
+    command = str(t.get("command") or "").strip()
+    scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
+    if command:
+        out += ["Run:", "", *code_block(command), ""]
+    if scenarios:
+        out += ["Check each scenario:", "", *[f"{i}. {sc}" for i, sc in enumerate(scenarios, 1)], ""]
+    acc_cmd = (ev or {}).get("acceptance", {}).get("cmd") or s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt)
+    out += ["Acceptance tests:", "", *code_block(acc_cmd), ""]
+    risk, risks = str(spec.get("risk") or "").strip(), contract_section(contract, "Risks and rollback")
+    if risk or risks:
+        out += ["## Risk", ""] + ([f"Risk: {risk}.", ""] if risk else []) + ([risks, ""] if risks else [])
+    out += ["---", f"Spec: .stip/specs/{sid}/contract.md"]
+    below = stacked_on(s, st)
+    if below:
+        out.append(f"Stacked on {below}")
+    return "\n".join(out) + "\n"
+
+
 def on_github(s: Stip) -> bool:
     return bool(shutil.which("gh")) and run(["gh", "repo", "view", "--json", "name"], s.root).code == 0
 
 
+def prs_based_on(s: Stip, branch: str) -> list[str]:
+    """URLs of the open PRs whose base is branch."""
+    p = run(["gh", "pr", "list", "--base", branch, "--state", "open", "--json", "url"], s.root)
+    if p.code != 0:
+        raise StipError(f"gh pr list --base {branch} failed:\n{p.err.strip()}")
+    try:
+        return [x["url"] for x in json.loads(p.out or "[]")]
+    except (ValueError, TypeError, KeyError) as e:
+        raise StipError(f"gh pr list --base {branch} gave unreadable output: {e}") from e
+
+
 def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
+    below = st["base"][len("bot/"):] if st["base"].startswith("bot/") else ""
+    if below and s.load(below, must=False).get("status") == "merged":
+        st["base"] = s.base  # the spec below was merged while this one built: its branch is gone
     wt = Path(st["worktree"])
     commit_leftovers(wt, sid, "the end of the build")
+    st["pr_title"] = title = pr_title(s.spec_json(sid, wt), sid, st.get("title", ""))
     body = pr_body(s, sid, st, ev, proven)
     out_dir = s.state_dir / sid
     out_dir.mkdir(exist_ok=True)
     (out_dir / "PR.md").write_text(body)
+    write_notes(s, sid, st, ev, proven)
     url = None
     if on_github(s):
         p = run(["git", "push", "-q", "-u", "origin", st["branch"]], wt)
         if p.code == 0:
-            title = f"{'' if proven else '[NOT PROVEN] '}{sid}: {st.get('title', sid)}"
             q = run(["gh", "pr", "create", "--draft", "--base", st["base"], "--head", st["branch"],
                      "--title", title, "--body-file", str(out_dir / "PR.md")], wt)
             if q.code == 0:
@@ -1169,6 +2330,422 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
     st["finished_at"] = now()
     s.save(sid, st, "draft pr")
     say(f"{sid}: draft PR {st['pr']}{'' if proven else ' (NOT PROVEN)'}")
+
+
+# ---------- the PR's CI ---------------------------------------------------------------
+# After the draft PR, the spec's worker follows its checks on GitHub: it waits
+# for them, reruns a red one once, then has a builder fix it within the spec's
+# budget. Only `gh pr checks`, `gh run rerun` and `gh run view` are used.
+
+CI_FIELDS = "name,state,bucket,link,workflow"  # only name, bucket and link are relied on
+CI_RED = {"fail", "cancel"}
+CI_GRACE_S = 120  # how long a PR may show no check at all before the engine concludes it has no CI
+CI_LOG_TAIL = 6000  # characters of each failed run's log that go into the fix prompt
+CI_LOG_RUNS = 3
+GH_TIMEOUT = 120
+RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+
+CI_SITUATION = """This spec is built and its draft PR is open ({pr}), but the PR's CI is red. This is attempt {n} of {max}: a CI fix counts in the spec's budget.
+
+Failed checks:
+{checks}
+
+The end of their failed logs:
+```
+{logs}
+```
+{note}
+Find the cause and fix it in the files this spec owns and its docs, and keep the acceptance tests passing. The engine undoes every other change (.github/, linter settings, the contract, the acceptance tests, files of other specs), so a fix there is lost. Commit your fix with a conventional message; the engine tests it, has it reviewed, and pushes it to the PR itself.
+When no change to the spec's files can fix the failure (the check fails on something that is not this spec's code: a commit message, a missing secret, a broken runner, another spec's file), park: say what fails, why the code cannot fix it, and what the tech lead should do."""
+
+CI_REVIEW_PROMPT = """You are a fresh reviewer: you did not write this code. The spec below already has an open PR, and its CI was red. A builder made one fix to turn it green. Read the diff of that fix alone, then report the real problems.
+
+Spec: {sid} ({title})
+Worktree: {wt}
+Failed checks the fix answers: {checks}
+
+Contract:
+{contract}
+
+Diff of the CI fix alone ({lines} changed lines), not of the whole PR:
+```diff
+{diff}
+```
+
+You may read files in the worktree for context. Do not change any file.
+Look for a fix that silences or weakens the check instead of fixing its cause, behaviour that breaks a criterion, unhandled failure paths, security holes, and data loss. Give file:line evidence, worst first, with at most five style nits.
+
+End your reply with this JSON object, alone on the last lines:
+{{"verdict": "ok" or "changes", "findings": [{{"where": "file:line", "problem": "what is wrong and why", "severity": "high, medium, low or nit"}}]}}
+"""
+
+
+def ci_counts(ci: dict, check: dict) -> bool:
+    """A check counts when the base branch requires it, or when the branch requires none."""
+    return bool(check.get("required")) or ci.get("counted") == "all"
+
+
+def ci_failed(ci: dict) -> list[str]:
+    """The names of the counted checks that are red."""
+    return [str(c.get("name")) for c in ci.get("checks") or [] if c.get("bucket") in CI_RED and ci_counts(ci, c)]
+
+
+def ci_label(st: dict) -> str:
+    red = ci_failed(st.get("ci") or {})
+    return f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
+
+
+def ci_open(st: dict) -> bool:
+    """A PR whose CI a run still has to read: pending, or red (a fix needs budget, a read does not)."""
+    return (st.get("status") == "pr" and str(st.get("pr", "")).startswith("http")
+            and ci_state(st) in {"pending", "fail"})
+
+
+def gh_checks(s: Stip, pr: str, required: bool) -> tuple[list[dict] | None, str]:
+    """(checks, "") from `gh pr checks --json`, or (None, what gh said). gh exits
+    non-zero while checks fail or are pending, so only its stdout decides."""
+    r = run(["gh", "pr", "checks", pr, *(["--required"] if required else []), "--json", CI_FIELDS],
+            s.root, timeout=GH_TIMEOUT)
+    try:
+        data = json.loads(r.out)
+    except ValueError:
+        data = None
+    if not isinstance(data, list):
+        return None, (r.err or r.out).strip() or f"gh pr checks printed nothing (exit {r.code})"
+    return [c for c in data if isinstance(c, dict) and c.get("name")], ""
+
+
+def merge_checks(listed: list[dict], required: set[str]) -> tuple[list[dict], list[str]]:
+    """One entry per check name (the same job can run for a push and for a
+    pull_request event): the worst result wins, red before pending before the
+    rest. Also the GitHub Actions run ids of every red entry that counts."""
+    rank = lambda c: 0 if c.get("bucket") in CI_RED else 1 if c.get("bucket") == "pending" else 2
+    merged: dict[str, dict] = {}
+    runs: list[str] = []
+    for c in listed:
+        name = str(c["name"])
+        if name not in merged or rank(c) < rank(merged[name]):
+            merged[name] = c
+        m = RUN_ID.search(str(c.get("link") or ""))
+        if m and c.get("bucket") in CI_RED and (not required or name in required) and m.group(1) not in runs:
+            runs.append(m.group(1))
+    checks = [{"name": name, "bucket": str(c.get("bucket") or ""), "required": name in required,
+               "link": str(c.get("link") or "")} for name, c in merged.items()]
+    return checks, runs
+
+
+def read_ci(s: Stip, pr: str) -> dict | str:
+    """The PR's checks now: {"checks", "counted", "red_runs"}, or what gh said when it could not be read."""
+    listed, err = gh_checks(s, pr, required=False)
+    if listed is None:
+        if "no checks reported" not in err.lower():
+            return err
+        listed = []
+    if not listed:
+        return {"checks": [], "counted": "all", "red_runs": []}
+    needed, err = gh_checks(s, pr, required=True)
+    if needed is None and "no required checks" not in err.lower():
+        return err
+    required = {str(c["name"]) for c in needed or []}
+    checks, runs = merge_checks(listed, required)
+    return {"checks": checks, "counted": "required" if required else "all", "red_runs": runs}
+
+
+def checks_state(ci: dict) -> str:
+    counted = [c for c in ci["checks"] if ci_counts(ci, c)]
+    if any(c["bucket"] == "pending" for c in counted):
+        return "pending"
+    return "fail" if any(c["bucket"] in CI_RED for c in counted) else "pass"
+
+
+def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
+    """Read the PR's checks every `ci_poll_s` until no counted check is pending
+    or `ci_wait_s` runs out. Returns the state, or None when gh never answered."""
+    ci = st["ci"]
+    poll, limit = max(0.05, float(s.cfg["ci_poll_s"])), float(s.cfg["ci_wait_s"])
+    grace = min(CI_GRACE_S, limit)
+    start, answered = time.time(), False
+    while True:
+        got = read_ci(s, st["pr"])
+        waited = time.time() - start
+        before = json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True)
+        if isinstance(got, str):
+            ci["error"] = tail(got, 500)
+        else:
+            answered = True
+            ci.pop("error", None)
+            passed_at = ci.get("at") if ci.get("state") == "pass" else None
+            ci.update(got, at=now())
+            # a PR just opened or pushed shows no check for a moment; one that still shows none has no CI
+            ci["state"] = checks_state(ci) if ci["checks"] else ("pending" if waited < grace else "none")
+            if passed_at and ci["state"] == "pass":
+                ci["at"] = passed_at  # still green: `at` stays the time it was first seen passing (time.total)
+        if json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True) != before:
+            s.save(sid, st, ci_label(st) if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
+        else:
+            write_json(s.state_path(sid), st)  # only the time of the reading moved: no event
+        if answered and ci["state"] != "pending":
+            return ci["state"]
+        if waited >= limit or (not answered and waited >= grace):
+            say(f"{sid}: {'CI still pending' if answered else 'CI not read: ' + ci.get('error', '')[:200]}"
+                f" after {waited:.0f}s: a later run reads it again")
+            return ci["state"] if answered else None
+        time.sleep(min(poll, max(0.05, limit - waited)))
+
+
+def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+    """Follow the CI of the spec's PR: wait, rerun a red check once per pushed
+    commit, then fix it with a builder while the spec has budget left."""
+    ci = st.setdefault("ci", {})
+    for key, default in (("state", "pending"), ("checks", []), ("reruns", 0), ("fixes", 0), ("at", None)):
+        ci.setdefault(key, default)
+    wt, poll, note = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"])), ""
+    stale_since = None
+    while True:
+        if wait_ci(s, sid, st) != "fail":
+            return
+        names = ", ".join(ci_failed(ci))
+        head = git(wt, "rev-parse", "HEAD")
+        if ci_stale(s, ci, head):  # the previous commit's red result: neither a rerun nor a fix answers it
+            stale_since = stale_since or time.time()
+            if time.time() - stale_since < float(s.cfg["ci_wait_s"]):
+                time.sleep(poll)
+                continue
+            ci["state"] = "pending"
+            s.save(sid, st, "ci of the pushed fix not listed yet")
+            say(f"{sid}: GitHub still shows the checks of the commit before the fix: a later run reads the CI again")
+            return
+        stale_since = None
+        if ci.get("rerun_head") != head:  # the free rerun, before any paid fix
+            ci["rerun_head"] = head
+            done = [i for i in ci.get("red_runs") or []
+                    if run(["gh", "run", "rerun", i, "--failed"], s.root, timeout=GH_TIMEOUT).code == 0]
+            if done:
+                ci["reruns"] += len(done)
+                ci["state"] = "pending"
+                s.save(sid, st, f"ci rerun: {names}")
+                say(f"{sid}: CI red ({names}): reran {len(done)} run(s) once")
+                time.sleep(poll)  # let GitHub replace the old result before the next reading
+                continue
+        why = ""
+        if not st.get("proven"):
+            why = "the PR is not proven, so no CI fix is started"
+        elif not budget_left(st):
+            why = "the budget is spent"
+        if why:
+            s.save(sid, st, f"ci red, left to the tech lead: {why}")
+            say(f"{sid}: CI red ({names}) and {why}")
+            return
+        outcome, note = ci_fix(s, sid, st, note, answers)
+        if outcome in {"parked", "stop"}:
+            return
+        if outcome == "pushed":
+            note = ""
+            time.sleep(poll)
+
+
+def ci_stale(s: Stip, ci: dict, head: str) -> bool:
+    """True when a red run tested another commit than the fix the engine just
+    pushed: GitHub has not replaced the previous commit's result yet. Only
+    asked after a pushed fix; a run gh cannot describe is taken as current."""
+    if not ((ci.get("last_fix") or {}).get("kept") and ci["last_fix"].get("head") == head):
+        return False
+    for i in ci.get("red_runs") or []:
+        r = run(["gh", "run", "view", i, "--json", "headSha"], s.root, timeout=GH_TIMEOUT)
+        try:
+            sha = json.loads(r.out).get("headSha")
+        except (ValueError, AttributeError):
+            continue
+        if sha and sha != head:
+            return True
+    return False
+
+
+def ci_logs(s: Stip, run_ids: list[str]) -> str:
+    parts = []
+    for i in run_ids[:CI_LOG_RUNS]:
+        r = run(["gh", "run", "view", i, "--log-failed"], s.root, timeout=GH_TIMEOUT)
+        parts.append(f"$ gh run view {i} --log-failed\n{tail((r.out or r.err).strip(), CI_LOG_TAIL) or '(no log)'}")
+    return "\n\n".join(parts) or "(no GitHub Actions log: these checks have no run link)"
+
+
+def owned_by(patterns: list[str], path: str) -> bool:
+    """True when `path` is one of the spec's files or docs: the path itself, a path under a listed folder, or a glob match."""
+    for pat in patterns:
+        pat = str(pat).strip().removeprefix("./")
+        base = pat.rstrip("/")
+        if base and (path == base or path.startswith(base + "/") or fnmatch.fnmatchcase(path, pat)):
+            return True
+    return False
+
+
+def drop_outside(s: Stip, sid: str, st: dict, before: str) -> list[str]:
+    """Undo what a CI fix changed outside the spec's `files` and `docs`, and
+    return those paths. The fix is rewritten as one commit, so a change to
+    .github/ never reaches the PR, not even in its history. A spec that lists
+    no files claims the whole repository, as it does for the schedule."""
+    wt = Path(st["worktree"])
+    spec = s.spec_json(sid, wt)
+    if not spec.get("files"):
+        return []
+    owned = list(spec.get("files") or []) + list(spec.get("docs") or [])
+    changed = git(wt, "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", before, "HEAD").splitlines()
+    outside = [p for p in changed if p and not owned_by(owned, p)]
+    if not outside:
+        return []
+    subjects = git(wt, "log", "--reverse", "--format=- %s", f"{before}..HEAD")
+    git(wt, "reset", "-q", "--soft", before)
+    for rel in outside:
+        if run(["git", "cat-file", "-e", f"{before}:{rel}"], wt).code == 0:
+            git(wt, "checkout", "-q", before, "--", rel)
+        else:
+            git(wt, "rm", "-q", "-f", "--cached", "--", rel)
+            (wt / rel).unlink(missing_ok=True)
+    if git(wt, "diff", "--cached", "--name-only"):
+        git(wt, "commit", "-q", "-m", f"fix({sid}): CI fix, kept to the spec's files\n\n{subjects}")
+    return outside
+
+
+def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
+    """A fresh reviewer reads the diff of the CI fix alone."""
+    wt = Path(st["worktree"])
+    diff = git(wt, "diff", before, "HEAD")
+    stat = git(wt, "diff", "--numstat", before, "HEAD").splitlines()
+    lines = sum(int(x) for row in stat for x in row.split("\t")[:2] if x.isdigit())
+    prompt = CI_REVIEW_PROMPT.format(sid=sid, title=st.get("title", sid), wt=wt, checks=names, lines=lines,
+                                     contract=(wt / ".stip" / "specs" / sid / "contract.md").read_text(),
+                                     diff=tail(diff, DIFF_LIMIT))
+    say(f"{sid}: fresh review of the CI fix ({lines} changed lines)")
+    res = s.agent("reviewer", prompt, wt, sid, "ci-review")
+    charge(st, res)
+    clean_tree(wt)
+    v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
+    findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
+    review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings}
+    s.save(sid, st, f"ci fix review {review['verdict']}: {finding_counts(findings)}")
+    return review
+
+
+def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) -> tuple[str, str]:
+    """One builder attempt at the red CI. Returns (outcome, why): `pushed`,
+    `undone` (with the reason, for the next attempt), `parked`, or `stop`
+    when the fix could not be pushed."""
+    ci, wt = st["ci"], Path(st["worktree"])
+    red = [c for c in ci["checks"] if c["bucket"] in CI_RED and ci_counts(ci, c)]
+    names = ", ".join(c["name"] for c in red)
+    before = git(wt, "rev-parse", "HEAD")
+    st["attempts"] += 1
+    n = st["attempts"]
+    st["status"], ci["fix_from"] = "building", before  # an interrupted fix restarts from this commit
+    s.save(sid, st, f"ci fix, attempt {n}: {names}")
+    say(f"{sid}: CI red ({names}): fix, attempt {n}/{st['max_attempts']}")
+    extra = ""
+    if answers:
+        extra += "\nThe tech lead answered the question parked earlier:\n- " + "\n- ".join(answers) + "\n"
+    if note:
+        extra += f"\nYour last CI fix was undone: {note}\n"
+    situation = CI_SITUATION.format(
+        pr=st["pr"], n=n, max=st["max_attempts"], logs=ci_logs(s, ci.get("red_runs") or []), note=extra,
+        checks="\n".join(f"- {c['name']}" + (f" ({c['link']})" if c["link"] else "") for c in red))
+    res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"ci-fix-{n}")
+    verdict = record_agent(s, sid, st, res, f"ci fix, attempt {n}")
+    tampered = restore_contract(s, sid, st)
+    tampered = restore_inputs(s, sid, st) or tampered
+    commit_leftovers(wt, sid, f"the CI fix, attempt {n}")
+
+    def back(status: str, event: str) -> None:
+        git(wt, "reset", "-q", "--hard", before)
+        git(wt, "clean", "-q", "-fd")
+        ci.pop("fix_from", None)
+        st["status"] = status
+        # the attempt, its cost and its decisions count even when the fix is not kept
+        write_notes(s, sid, st, (st.get("evidence") or [None])[-1], bool(st.get("proven")))
+        s.save(sid, st, event)
+
+    def undo(why: str) -> tuple[str, str]:
+        ci["last_fix"] = {"at": now(), "attempt": n, "kept": False, "why": why.splitlines()[0]}
+        back("pr", f"ci fix undone: {why.splitlines()[0]}")
+        say(f"{sid}: CI fix undone: {why.splitlines()[0]}")
+        return "undone", why
+
+    if verdict.get("status") == "park" and not tampered:
+        st["question"] = str(verdict.get("question") or "(the builder parked without a question)")
+        ci["parked"] = True  # the answer resumes the CI fix, not the build
+        back("parked", "parked")  # the PR's branch stays as it was pushed
+        say(f"{sid}: parked: {st['question']}")
+        return "parked", ""
+    if tampered:
+        return undo("it changed the locked contract, acceptance tests or project inputs")
+    if res.get("sandbox_error"):
+        return undo(res["sandbox_error"])
+    outside = drop_outside(s, sid, st, before)
+    if outside:
+        say(f"{sid}: CI fix: undid changes outside the spec's files: {', '.join(outside)}")
+    if not git(wt, "diff", "--name-only", before, "HEAD"):
+        gone = f" (the engine undid your changes to {', '.join(outside)})" if outside else ""
+        return undo(f"it changed nothing in the spec's files{gone}")
+    ok, ev = evaluate(s, sid, st)
+    if not ok:
+        return undo(f"the engine ran the checks after it and they failed:\n```\n{failure_text(ev)}\n```")
+    review = review_fix(s, sid, st, before, names)
+    real = [f for f in review["findings"] if str(f.get("severity", "")).lower() in {"high", "medium"}]
+    if real:
+        listing = "\n".join(f"- [{f.get('severity', '?')}] {f.get('where', '?')}: {f.get('problem', '')}" for f in real)
+        return undo(f"a fresh reviewer found {finding_counts(real)} in it:\n{listing}")
+    p = run(["git", "push", "-q", "origin", st["branch"]], wt)
+    if p.code != 0:
+        ci["error"] = "the CI fix was not pushed: " + tail(p.err.strip(), 400)
+        back("pr", "ci fix not pushed")
+        say(f"{sid}: {ci['error']}")
+        return "stop", ""
+    st.setdefault("evidence", []).append(ev)
+    ci.pop("fix_from", None)
+    ci["fixes"] += 1
+    ci["state"] = "pending"
+    ci["last_fix"] = {"at": now(), "attempt": n, "kept": True, "head": ev["head"], "review": review,
+                      "undone_outside": outside}
+    st["status"] = "pr"
+    write_notes(s, sid, st, ev, bool(st.get("proven")))
+    s.save(sid, st, f"ci fix pushed, attempt {n}")
+    say(f"{sid}: CI fix pushed to {st['branch']}")
+    return "pushed", ""
+
+
+def follow_ci_safely(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+    """The PR exists: a failure while following its CI leaves the spec `pr`, with the reason under `ci`."""
+    try:
+        follow_ci(s, sid, st, answers)
+    except Exception as e:  # noqa: BLE001 - a failed CI follow must not stop the night
+        ci = st.setdefault("ci", {})
+        before = ci.pop("fix_from", None)
+        if before:  # a fix was under way: drop it, the PR's branch is unchanged
+            run(["git", "reset", "-q", "--hard", before], Path(st["worktree"]))
+        ci["error"] = f"{type(e).__name__}: {e}"
+        if st.get("status") == "building":
+            st["status"] = "pr"
+        s.save(sid, st, "ci error")
+        say(f"{sid}: CI not followed: {ci['error']}")
+
+
+def resume_ci(s: Stip, sid: str, st: dict) -> None:
+    """Back to the CI of an open PR, after an answer to a parked CI fix or an interrupted run."""
+    ci, wt = st["ci"], Path(st["worktree"])
+    before = ci.pop("fix_from", None)
+    if before:
+        git(wt, "reset", "-q", "--hard", before)
+        git(wt, "clean", "-q", "-fd")
+    answers = [x["text"] for x in st.get("answers", [])] if ci.pop("parked", False) else None
+    st["status"] = "pr"
+    s.save(sid, st, "ci followed again")
+    follow_ci_safely(s, sid, st, answers)
+
+
+def safe_ci(s: Stip, sid: str) -> None:
+    """The CI of a PR an earlier run opened. Runs in a worker thread."""
+    try:
+        follow_ci_safely(s, sid, s.load(sid))
+    except Exception as e:  # noqa: BLE001
+        say(f"{sid}: CI not followed: {e}")
 
 
 def safe_build(s: Stip, sid: str) -> None:
@@ -1215,7 +2792,11 @@ def cmd_run(s: Stip, a) -> None:
         for sid, why in waiting.items():
             print(f"- {sid}: {why}")
         return
+    if s.builder_sandbox() and not shutil.which("burner"):
+        raise StipError(BUILDER_SANDBOX_NO_BURNER)  # before anything starts: a builder never falls back to the host
     lock = take_lock(s)
+    s.run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.urandom(3).hex()}"
+    s.emit("run", status="start")
     try:
         for st in s.all_states():  # this run owns the specs: anything still building was interrupted
             if st["status"] == "building":
@@ -1234,6 +2815,10 @@ def cmd_run(s: Stip, a) -> None:
 
         threading.Thread(target=heartbeat, daemon=True).start()
         with ThreadPoolExecutor(max_workers=s.max_parallel) as pool:
+            for st in s.all_states():  # the CI of the PRs an earlier run left pending or red
+                if ci_open(st) and not (a.only and st["id"] not in a.only):
+                    say(f"{st['id']}: reading the CI of {st['pr']}")
+                    running[st["id"]] = pool.submit(safe_ci, s, st["id"])
             while True:
                 hold_changed_inputs(s, a.only)
                 ready, _ = schedule(s, set(running))
@@ -1256,6 +2841,8 @@ def cmd_run(s: Stip, a) -> None:
         beat.update(beat=now(), running=[], ended=now())
         write_json(beat_path, beat)
     finally:
+        s.emit("run", status="end")
+        s.run_id = None
         lock.unlink(missing_ok=True)
     print()
     cmd_status(s, a)
@@ -1275,27 +2862,450 @@ def cmd_check(s: Stip, a) -> None:
     sys.exit(0 if r.code == 0 else 2)
 
 
+CHECK_SIGNS = {"ok": "✓", "failed": "✗", "untried": "·"}
+
+
+def try_kit(s: Stip, sid: str, st: dict) -> tuple[Path, dict]:
+    """Where a spec is tried and its try kit: the worktree's copy of the spec once it has one."""
+    wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
+    spec = s.spec_json(sid, wt if (wt / ".stip" / "specs" / sid).exists() else None)
+    if not isinstance(spec, dict):
+        raise StipError(f"Cannot read the spec.json of {sid}: it is not a JSON object.")
+    t = spec.get("try")
+    return wt, t if isinstance(t, dict) else {}
+
+
+def try_checks(scenarios: list, st: dict) -> list[dict]:
+    """The try checklist: one item per scenario, in order. A mark counts only while the
+    scenario still has the text it was made on, so a changed scenario is untried again."""
+    marks = st.get("try_checks") if isinstance(st.get("try_checks"), dict) else {}
+    out = []
+    for n, scenario in enumerate(scenarios if isinstance(scenarios, list) else [], 1):
+        m = marks.get(str(n))
+        if not (isinstance(m, dict) and m.get("scenario") == scenario and m.get("state") in ("ok", "failed")):
+            m = {}
+        out.append({"n": n, "scenario": scenario, "state": m.get("state", "untried"),
+                    "note": str(m.get("note") or ""), "at": m.get("at")})
+    return out
+
+
+def kit_checks(s: Stip, sid: str, st: dict) -> list[dict]:
+    """The checklist of a spec, read strictly: a try kit that cannot be read, or that is
+    not shaped as one, is an error and never an empty checklist."""
+    wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
+    spec = s.spec_json(sid, wt if (wt / ".stip" / "specs" / sid).exists() else None)
+    if not isinstance(spec, dict):
+        raise StipError(f"The spec.json of {sid} is not a JSON object.")
+    t = spec.get("try")
+    if t is not None and not isinstance(t, dict):
+        raise StipError(f"The try kit of {sid} is not a JSON object.")
+    scenarios = (t or {}).get("scenarios")
+    if scenarios is not None and not isinstance(scenarios, list):
+        raise StipError(f"The try scenarios of {sid} are not a list.")
+    return try_checks(scenarios, st)
+
+
+def spec_checks(s: Stip, sid: str, st: dict) -> list[dict]:
+    """The checklist of a spec, or nothing when its try kit cannot be read: for the
+    commands that must go on without it (reject). accept reads it with kit_checks."""
+    try:
+        return kit_checks(s, sid, st)
+    except StipError:
+        return []
+
+
+def check_line(c: dict) -> str:
+    tail = f" — {c['note']}" if c["state"] == "failed" and c["note"] else ""
+    return f"{CHECK_SIGNS[c['state']]} {c['n']}. {c['scenario']}{tail}"
+
+
+def mark_scenario(s: Stip, a, st: dict, scenarios: list) -> None:
+    """`try <id> --ok <n>` or `--failed <n> --note <text>`: the tech lead's mark on one scenario."""
+    note = (a.note or "").strip()
+    if os.environ.get("STIP_AGENT"):
+        raise StipError("Ticking a try scenario is the human's decision; an agent started by Stip cannot do it.")
+    if a.run or a.local or a.sandbox:
+        raise StipError("Mark a scenario or run the try, one at a time.")
+    if a.ok is not None and a.failed is not None:
+        raise StipError("Give --ok or --failed, not both: one scenario per command.")
+    if a.ok is None and a.failed is None:
+        raise StipError("--note goes with --failed <n>.")
+    if a.ok is not None and a.note is not None:
+        raise StipError("--note goes with --failed <n>; an ok scenario has no note.")
+    if a.failed is not None and not note:
+        raise StipError(f'A failed scenario needs what you saw: try {a.id} --failed {a.failed} --note "<text>".')
+    if st.get("status") != "pr":
+        raise StipError(f"{a.id} has no PR to try (status {st.get('status')}).")
+    raw = a.ok if a.ok is not None else a.failed
+    n = int(raw) if raw.isascii() and raw.isdigit() else 0
+    if not 1 <= n <= len(scenarios):
+        has = f"its scenarios are numbered 1 to {len(scenarios)}" if scenarios else "its try kit has no scenario"
+        raise StipError(f"{a.id} has no try scenario {raw}: {has}.")
+    state = "ok" if a.ok is not None else "failed"
+    marks = st.get("try_checks") if isinstance(st.get("try_checks"), dict) else {}
+    marks[str(n)] = {"scenario": scenarios[n - 1], "state": state, "note": note, "at": now()}
+    st["try_checks"] = marks
+    s.save(a.id, st, f"try check {n} {state}" + (f": {note}" if note else ""))
+
+
 def cmd_try(s: Stip, a) -> None:
     st = s.load(a.id)
-    wt = Path(st["worktree"]) if st.get("worktree") and Path(st["worktree"]).exists() else s.root
-    spec = s.spec_json(a.id, wt if (wt / ".stip" / "specs" / a.id).exists() else None)
-    t = spec.get("try", {})
+    wt, t = try_kit(s, a.id, st)
+    if a.ok is not None or a.failed is not None or a.note is not None:
+        mark_scenario(s, a, st, list(t.get("scenarios") or []))
+        for c in try_checks(t.get("scenarios"), st):
+            print(check_line(c))
+        return
+    agent = bool(os.environ.get("STIP_AGENT"))
+    port, burner = t.get("port"), shutil.which("burner")
+    if a.sandbox:  # the sandbox or nothing: say why it cannot happen and run nothing
+        why = ("an agent never starts a sandbox" if agent else "the try has no command" if not t.get("command")
+               else "the try has no port (set try.port in spec.json)" if not port
+               else "burner not found (install sbx-burner)" if not burner else "")
+        if why:
+            raise StipError(f"Cannot try {a.id} in a sandbox: {why}.")
+    run = bool(a.run and t.get("command"))
+    sandboxed = bool(run and port and burner and not a.local and not agent)
     print(f"# Try {a.id}: {st.get('title', a.id)}\nFolder: {wt}")
-    if t.get("command"):
+    if t.get("command") and not sandboxed:  # a sandboxed try shows the URL instead
         print(f"Command: {t['command']}")
-    for i, sc in enumerate(t.get("scenarios", []), 1):
-        print(f"{i}. {sc}")
-    if a.run and t.get("command"):
-        if not os.environ.get("STIP_AGENT"):  # the cockpit asks for a try before a merge
-            s.save(a.id, st, "tried by the human")
-        print("\n--- running ---")
-        sys.exit(subprocess.call(t["command"], cwd=str(wt), shell=True))
+    for c in try_checks(t.get("scenarios"), st):
+        print(check_line(c))
+    if not run:
+        return
+    if sandboxed:
+        sys.exit(try_in_sandbox(s, a.id, st, wt, t, burner))
+    if port and not burner and not a.local and not agent:
+        print(BURNER_MISSING)
+    if not agent:  # the cockpit asks for a try before a merge
+        st["last_try"] = {"where": "local", "at": now()}
+        s.save(a.id, st, TRIED)
+    print("\n--- running ---", flush=True)
+    sys.exit(subprocess.call(t["command"], cwd=str(wt), shell=True))
+
+
+BURNER_MISSING = "burner not found: running on this machine (install sbx-burner to try in a sandbox)"
+
+
+def try_in_sandbox(s: Stip, sid: str, st: dict, wt: Path, t: dict, burner: str) -> int:
+    """Start the try in a disposable sandbox with `burner preview` and record it.
+    Only `url`, `sandbox` and `stop` are read from burner's JSON. Returns the exit code."""
+    cmd = [burner, "preview", str(wt), "--app-cmd", t["command"], "--app-port", str(t["port"])]
+    if t.get("health"):
+        cmd += ["--app-health", str(t["health"])]
+    runs = s.state_dir / sid / "previews"
+    cmd += ["--runs-dir", str(runs), "--json"]
+    print("\n--- starting the sandbox (burner preview) ---", flush=True)
+    r = subprocess.run(cmd, cwd=str(s.root), stdout=subprocess.PIPE, text=True)  # burner's stderr goes to ours
+    if r.returncode != 0:
+        if r.stdout.strip():
+            print(r.stdout.strip(), file=sys.stderr)
+        print(f"stip: burner preview failed (exit {r.returncode}): no try recorded.", file=sys.stderr)
+        return r.returncode
+    out = None
+    try:
+        out = json.loads(r.stdout)
+        url, sandbox, stop = out["url"], out["sandbox"], out["stop"]
+        if not (isinstance(url, str) and url and isinstance(sandbox, str) and isinstance(stop, list)):
+            raise ValueError("url, sandbox or stop has the wrong type")
+    except (ValueError, KeyError, TypeError) as e:
+        # burner exited 0: a preview may be up, so say everything known about how to stop it
+        print(f"stip: burner preview answered something unreadable ({e}): no try recorded.\n{tail(r.stdout)}",
+              file=sys.stderr)
+        known = out if isinstance(out, dict) else {}
+        print("A sandbox may still be running.", file=sys.stderr)
+        if isinstance(known.get("sandbox"), str) and known["sandbox"]:
+            print(f"Sandbox: {known['sandbox']}", file=sys.stderr)
+        if isinstance(known.get("stop"), list) and known["stop"]:
+            print(f"Stop it: {shlex.join(str(x) for x in known['stop'])}", file=sys.stderr)
+        else:
+            print(f"burner gave no stop command: look for the preview in {runs}", file=sys.stderr)
+        return 1
+    # the stop command goes out before the state is written: a failed save must not hide it
+    print(f"URL: {url}\nSandbox: {sandbox}")
+    print(f"Stop it when you are done: {shlex.join(str(x) for x in stop)}", flush=True)
+    st["last_try"] = {"where": "sandbox", "url": url, "sandbox": sandbox, "at": now()}
+    try:
+        s.save(sid, st, TRIED)
+    except OSError as e:
+        print(f"stip: the try was not recorded ({e}). The sandbox is running: stop it with the command above.",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+# ---------- QA in burner --------------------------------------------------------------
+# A spec may list burner recipes in `qa` (spec.json). Once its build is proven, and before
+# its PR opens, the engine plays each one with `burner run` on the spec's worktree and keeps
+# the verdict in the spec's state. Only `type` and `report` are read from burner's events,
+# and `metrics` and `counts` from its report.json: anything else is recorded as an error,
+# never as a failed build.
+
+QA_RECIPE = re.compile(r"[a-z0-9-]+/[a-z0-9-]+\Z")
+QA_ONCE = "failed once, passed on the second run"
+QA_NO_BURNER = "burner not found"
+
+
+def qa_recipes(spec: dict) -> list[str]:
+    """The QA recipes of a spec, or nothing when `qa` is absent or not shaped as a list of ids."""
+    qa = spec.get("qa") if isinstance(spec, dict) else None
+    return [r for r in qa if isinstance(r, str) and QA_RECIPE.match(r)] if isinstance(qa, list) else []
+
+
+def qa_problems(spec: dict) -> list[str]:
+    """Why `approve` refuses the `qa` of a spec.json; nothing when it is absent, empty or sound."""
+    qa = spec.get("qa")
+    if qa is None:
+        return []
+    if not isinstance(qa, list):
+        return ['qa must be a list of burner recipe ids, such as ["qa/scenarios"]']
+    bad = [r for r in qa if not (isinstance(r, str) and QA_RECIPE.match(r))]
+    if bad:
+        return ["qa holds " + ", ".join(json.dumps(r) for r in bad) + ": a recipe id is <category>/<name>, "
+                "in lowercase letters, digits and dashes"]
+    t = spec.get("try") if isinstance(spec.get("try"), dict) else {}
+    missing = [k for k in ("command", "port") if not t.get(k)]
+    if qa and missing:
+        return ["qa needs a web app to run: set " + " and ".join(f"try.{k}" for k in missing) + " in spec.json"]
+    return []
+
+
+def qa_item(recipe: str, state: str, reason: str = "", runs: int = 0, counts: dict | None = None,
+            report: str | None = None) -> dict:
+    c = counts or {}
+    return {"recipe": recipe, "state": state, "passed": c.get("passed", 0), "failed": c.get("failed", 0),
+            "blocked": c.get("blocked", 0), "runs": runs, "report": report, "reason": reason}
+
+
+def qa_count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def qa_counts(report: dict) -> dict:
+    """The counts of a burner report.json. Raises ValueError when it gives no failed count."""
+    if not isinstance(report, dict):
+        raise ValueError("it is not a JSON object")
+    metrics = report.get("metrics") if isinstance(report.get("metrics"), dict) else {}
+    counts = report.get("counts") if isinstance(report.get("counts"), dict) else {}
+    failed = metrics["scenarios_failed"] if "scenarios_failed" in metrics else counts.get("findings")
+    if qa_count(failed) is None:
+        raise ValueError("it has no metrics.scenarios_failed and no counts.findings")
+    return {"failed": failed, "passed": qa_count(metrics.get("scenarios_passed")) or 0,
+            "blocked": qa_count(metrics.get("scenarios_blocked")) or 0}
+
+
+def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[Path],
+            runs_dir: Path) -> tuple[dict | None, str | None, str]:
+    """One `burner run`: its counts, the path of its report.md, and why there are no counts."""
+    cmd = [burner, "run", recipe, "--target-app", str(wt), "--app-cmd", str(t["command"]), "--app-port", str(t["port"])]
+    if t.get("health"):
+        cmd += ["--app-health", str(t["health"])]
+    for prompt in prompts:
+        cmd += ["--prompt-file", str(prompt)]
+    cmd += ["--runs-dir", str(runs_dir), "--events", "-"]
+    minutes = float(s.cfg["qa_timeout_minutes"])
+    r = run(cmd, s.root, timeout=minutes * 60)
+    last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
+    detail = (": " + tail("\n".join(last), 500)) if last else ""
+    if r.timed_out:
+        return None, None, f"burner ran longer than {minutes:g} minutes{detail}"
+    done = None
+    for line in r.out.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "done":
+            done = event
+    if done is None:
+        return None, None, f"burner gave no done event (exit {r.code}){detail}"
+    report = done.get("report")
+    if not (isinstance(report, str) and report):
+        return None, None, f"burner ended without a report (exit {r.code}){detail}"
+    path = Path(report) if Path(report).is_absolute() else s.root / report
+    try:
+        return qa_counts(json.loads(path.with_name("report.json").read_text())), report, ""
+    except (OSError, ValueError) as e:
+        return None, report, f"unreadable {path.with_name('report.json')}: {tail(str(e), 200)}{detail}"
+
+
+def qa_recipe(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
+    """Run one recipe, and once more when it fails: a failure counts only when it reproduces."""
+    burner = shutil.which("burner")
+    if not burner:
+        return qa_item(recipe, "unavailable", QA_NO_BURNER)
+    if not (t.get("command") and t.get("port")):
+        return qa_item(recipe, "error", "the try has no command or no port")
+    qa_dir = s.state_dir / sid / "qa"
+    (qa_dir / "runs").mkdir(parents=True, exist_ok=True)
+    scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
+    (qa_dir / "try.json").write_text(json.dumps({"command": t["command"], "scenarios": scenarios},
+                                                ensure_ascii=False, indent=1) + "\n")
+    return qa_rounds(s, burner, recipe, wt, t, [qa_dir / "try.json"], qa_dir / "runs",
+                     lambda n: say(f"{sid}: QA {recipe}, run {n}"))
+
+
+def qa_rounds(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[Path], runs_dir: Path,
+              tell) -> dict:
+    """The QA run a spec and a promotion share: one `burner run`, and one more when it fails.
+    `tell(n)` announces run `n`."""
+    first = None
+    for n in (1, 2):
+        tell(n)
+        counts, report, why = qa_once(s, burner, recipe, wt, t, prompts, runs_dir)
+        if counts is None:
+            if first:  # the failure neither reproduced nor went away: keep what the first run saw
+                return qa_item(recipe, "error", f"the first run failed, the second gave no verdict: {why}", n,
+                               first[0], report or first[1])
+            return qa_item(recipe, "error", why, n, None, report)
+        if not counts["failed"]:
+            return qa_item(recipe, "passed", QA_ONCE if first else "", n, counts, report)
+        first = first or (counts, report)
+    return qa_item(recipe, "failed", "the failure reproduced on the second run", 2, counts, report)
+
+
+def qa_safely(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
+    try:
+        return qa_recipe(s, sid, recipe, wt, t)
+    except Exception as e:  # noqa: BLE001 - QA informs the PR, it never breaks the build
+        return qa_item(recipe, "error", tail(f"{type(e).__name__}: {e}", 500))
+
+
+def qa_line(q: dict) -> str:
+    return f"{q['recipe']}: {q['state']}, {q['passed']} passed, {q['failed']} failed, {q['blocked']} blocked"
+
+
+def qa_note(q: dict) -> str:
+    """One recipe in the engine's notes: its state, the counts, the runs and the report."""
+    runs = q.get("runs", 0)
+    return (f"`{q.get('recipe', '?')}`: **{q.get('state', '?')}**, {q.get('passed', 0)} passed, {q.get('failed', 0)} failed, "
+            f"{q.get('blocked', 0)} blocked, {runs} run{'' if runs == 1 else 's'}, "
+            + (f"report `{q['report']}`" if q.get("report") else "no report")
+            + (f" ({cell(q['reason'])})" if q.get("reason") else ""))
+
+
+def qa_failed(st: dict) -> list[dict]:
+    return [q for q in st.get("qa") or [] if isinstance(q, dict) and q.get("state") == "failed"]
+
+
+def qa_spec(s: Stip, sid: str, st: dict) -> None:
+    """The QA of a proven build, before its PR opens: each recipe of the spec, in order.
+    The results go into `st["qa"]`; whatever they are, the build goes on."""
+    try:
+        wt, t = try_kit(s, sid, st)
+        recipes = qa_recipes(s.spec_json(sid, wt))
+    except (StipError, OSError) as e:
+        print(f"stip: QA of {sid} skipped: {e}", file=sys.stderr)
+        return
+    if not recipes:
+        return
+    st["qa"] = []
+    for recipe in recipes:
+        q = qa_safely(s, sid, recipe, wt, t)
+        st["qa"].append(q)
+        s.save(sid, st, f"qa {recipe}: {q['state']}")
+        say(f"{sid}: QA {qa_line(q)}" + (f" ({q['reason']})" if q["reason"] else ""))
+
+
+def cmd_qa(s: Stip, a) -> None:
+    """`qa <id>`: run the spec's QA again now, on its worktree, and replace its results."""
+    if os.environ.get("STIP_AGENT"):
+        raise StipError("Running a spec's QA again starts a sandbox and replaces its results; "
+                        "an agent started by Stip cannot do it.")
+    st = s.load(a.id)
+    if not (st.get("worktree") and Path(st["worktree"]).exists()):
+        raise StipError(f"{a.id} has no worktree to run its QA on (status {st.get('status')}).")
+    wt, t = try_kit(s, a.id, st)
+    recipes = qa_recipes(s.spec_json(a.id, wt))
+    if not recipes:
+        raise StipError(f'{a.id} has no QA: its spec.json lists no recipe in "qa".')
+    results = []
+    for recipe in recipes:
+        q = qa_safely(s, a.id, recipe, wt, t)
+        results.append(q)
+        st = s.load(a.id)  # the run took minutes: keep what was written meanwhile
+        # the recipes not run again yet keep their place, so a stopped command loses no result
+        st["qa"] = results + [x for x in st.get("qa") or [] if isinstance(x, dict) and x.get("recipe") in recipes[len(results):]]
+        if st.get("status") == "pr":
+            write_notes(s, a.id, st, (st.get("evidence") or [None])[-1], bool(st.get("proven")))
+        s.save(a.id, st, f"qa {recipe}: {q['state']}")
+        print(qa_line(q) + (f" ({q['reason']})" if q["reason"] else ""), flush=True)
+    if any(q["state"] != "passed" for q in results):
+        sys.exit(1)
+
+
+MERGE_METHODS = ("merge", "squash", "rebase")
+
+
+def merge_method(s: Stip) -> str:
+    """The merge method for gh: `merge_method` in the config, else the first one the repository allows
+    (a merge commit keeps stacked branches simplest, then squash, then rebase)."""
+    chosen = s.cfg.get("merge_method")
+    if chosen in MERGE_METHODS:
+        return chosen
+    p = run(["gh", "repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"], s.root)
+    try:
+        allowed = json.loads(p.out) if p.code == 0 else {}
+    except ValueError:
+        allowed = {}
+    for method, key in zip(MERGE_METHODS, ("mergeCommitAllowed", "squashMergeAllowed", "rebaseMergeAllowed")):
+        if allowed.get(key):
+            return method
+    return "merge"
+
+
+def pr_is_draft(s: Stip, pr: str) -> bool:
+    """True unless GitHub says the PR is already ready for review (a retried accept)."""
+    p = run(["gh", "pr", "view", pr, "--json", "isDraft"], s.root)
+    try:
+        return p.code != 0 or bool(json.loads(p.out).get("isDraft", True))
+    except ValueError:
+        return True
+
+
+def merge_message(s: Stip, sid: str, st: dict) -> tuple[str, str]:
+    """The subject and the body of a spec's merge: its PR title and the contract's Why.
+    A PR opened before titles were kept in the state gets its title from its spec.json."""
+    title = st.get("pr_title")
+    if not title:
+        wt = Path(st["worktree"]) if st.get("worktree") else None
+        try:
+            spec = s.spec_json(sid, wt if wt and (wt / ".stip" / "specs" / sid / "spec.json").exists() else None)
+        except StipError:
+            spec = {}
+        title = pr_title(spec if isinstance(spec, dict) else {}, sid, st.get("title", ""))
+    return title, contract_section(s.contract_text(sid, st), "Why")
 
 
 def cmd_accept(s: Stip, a) -> None:
     st = s.load(a.id)
     if st["status"] != "pr":
         raise StipError(f"{a.id} has no PR to accept (status {st['status']}).")
+    reason = (a.reason or "").strip()
+    try:
+        checks, unreadable = kit_checks(s, a.id, st), ""
+    except StipError as e:  # no checklist to go by: that is not "nothing to tick"
+        checks, unreadable = [], str(e)
+    if unreadable and not reason:
+        raise StipError(
+            f"{a.id} is not merged: its try kit cannot be read, so its try scenarios cannot be checked.\n  {unreadable}"
+            + f'\nRepair its spec.json, or merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
+    not_ok = [c for c in checks if c["state"] != "ok"]
+    failed_qa = qa_failed(st)
+    qa_lines = [f"QA {qa_line(q)} in {q.get('runs', 2)} runs. Report: {q.get('report') or 'none'}" for q in failed_qa]
+    if not_ok and not reason:
+        lines = [check_line(c) + (" (untried)" if c["state"] == "untried" else " (failed)") for c in not_ok]
+        raise StipError(
+            f"{a.id} is not merged: {len(not_ok)} of its {len(checks)} try scenarios are not ok.\n  "
+            + "\n  ".join(lines)
+            + ("\nIts QA failed too:\n  " + "\n  ".join(qa_lines) if qa_lines else "")
+            + f"\nTick each one with: try {a.id} --ok <n>"
+            + f'\nOr merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
+    if failed_qa and not reason:
+        raise StipError(
+            f"{a.id} is not merged: its QA failed, and the failure reproduced.\n  " + "\n  ".join(qa_lines)
+            + f"\nRead the report, then run it again with: qa {a.id}"
+            + f'\nOr merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
     target = st["base"]
     stacked = target.startswith("bot/")
     if stacked:  # a stacked spec lands on the base once the spec below is merged
@@ -1305,12 +3315,23 @@ def cmd_accept(s: Stip, a) -> None:
         target = st["base"] = s.base
     if not st.get("proven"):
         print(f"Warning: {a.id} is NOT PROVEN. You are merging it on your own judgement.", file=sys.stderr)
+    for q in st.get("qa") or []:
+        if isinstance(q, dict) and q.get("state") in ("unavailable", "error"):
+            print(f"Warning: QA {q.get('recipe')} gave no verdict on {a.id} ({q['state']}: "
+                  f"{' '.join(str(q.get('reason') or 'no reason kept').split())}).", file=sys.stderr)
     pr = st.get("pr", "")
+    title, why = merge_message(s, a.id, st)
     if pr.startswith("http"):
         # the branch must not be checked out in a worktree when gh deletes it
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
-        steps = ([["gh", "pr", "edit", pr, "--base", target]] if stacked else []) + [
-            ["gh", "pr", "ready", pr], ["gh", "pr", "merge", pr, "--merge", "--delete-branch"]]
+        method, n = merge_method(s), pr_number(pr)
+        # a rebase keeps the branch's own commits: there is no merge message to write
+        subject = ["--subject", f"{title} (#{n})" if n else title, "--body", why] if method != "rebase" else []
+        steps = ([["gh", "pr", "edit", pr, "--base", target]] if stacked else []) + (
+            [["gh", "pr", "ready", pr]] if pr_is_draft(s, pr) else []) + [
+            # GitHub closes an open PR whose base branch is deleted: move the PRs stacked on this one first
+            ["gh", "pr", "edit", url, "--base", target] for url in prs_based_on(s, st["branch"])] + [
+            ["gh", "pr", "merge", pr, f"--{method}", "--delete-branch", *subject]]
         for args in steps:
             p = run(args, s.root)
             if p.code != 0:
@@ -1324,12 +3345,18 @@ def cmd_accept(s: Stip, a) -> None:
             raise StipError(f"Switch {s.root} to {target} before accepting.")
         if git(s.root, "status", "--porcelain", "--untracked-files=no"):
             raise StipError("The main checkout has uncommitted changes.")
-        git(s.root, "merge", "--no-ff", "-q", st["branch"], "-m", f"merge({a.id}): {st.get('title', a.id)}")
+        git(s.root, "merge", "--no-ff", "-q", st["branch"], "-m", title, *(["-m", why] if why else []))
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
     git(s.root, "branch", "-D", st["branch"], check=False)
     st["status"] = "merged"
-    if a.untried:
-        s.save(a.id, st, f"merged without a try: {a.untried}")
+    if failed_qa:  # only with a reason
+        s.save(a.id, st, f"merged with a failed QA ({', '.join(q['recipe'] for q in failed_qa)}): {reason}")
+    if unreadable:
+        s.save(a.id, st, f"{NO_KIT}{reason}")
+    elif checks and reason:  # with every scenario ok too: the checklist was used, so "without a try" would be false
+        s.save(a.id, st, f"{NOT_OK_PREFIX}{len(not_ok)} try checks not ok: {reason}")
+    elif reason:  # no scenario to tick
+        s.save(a.id, st, f"{UNTRIED}{reason}")
     s.save(a.id, st, "merged by the human")
     print(f"{a.id} merged into {target}.")
 
@@ -1355,6 +3382,46 @@ def cmd_log(s: Stip, a) -> None:
     """The readable record of a spec's latest step (or step N): the agent's messages and tool calls."""
     s.load(a.id)
     print(monitor().step_log(s, {"id": a.id}, step=a.step))
+
+
+def cmd_events(s: Stip, a) -> None:
+    """Print the event stream as NDJSON, oldest first. `--follow` keeps printing
+    the lines appended later, until interrupted."""
+    offset, pending = 0, b""
+
+    def show(line: bytes) -> None:
+        event = event_of(line) if line.strip() else None
+        if event is None:
+            return
+        if a.id is not None and (event.get("type") != "spec" or event.get("id") != a.id):
+            return
+        if a.since is not None and (event_seq(event) is None or event_seq(event) <= a.since):
+            return
+        sys.stdout.write(line.decode().strip() + "\n")
+
+    try:
+        while True:
+            try:
+                with s.events_path.open("rb") as f:
+                    if os.fstat(f.fileno()).st_size < offset:  # the file was replaced: start over
+                        offset, pending = 0, b""
+                    f.seek(offset)
+                    data = f.read()
+            except FileNotFoundError:
+                data, offset, pending = b"", 0, b""
+            offset += len(data)
+            *lines, pending = (pending + data).split(b"\n")
+            for line in lines:
+                show(line)
+            if not a.follow:
+                show(pending)  # a last line without its newline is printed when it is whole
+                return
+            sys.stdout.flush()
+            time.sleep(FOLLOW_SECONDS)
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:  # the reader went away
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def changed_detail(st: dict, base: str) -> str:
@@ -1387,7 +3454,9 @@ def cmd_status(s: Stip, a) -> None:
         sid, status = st["id"], st["status"]
         detail = {
             "pr": f"{'PR' if st.get('proven') else 'PR NOT PROVEN'}: {st.get('pr', '')}"
-                  + (f" ({st['diff_lines']} lines)" if st.get("diff_lines") else ""),
+                  + (f" ({st['diff_lines']} lines)" if st.get("diff_lines") else "")
+                  + (f" · {ci_label(st)}" if ci_state(st) != "none" else "")
+                  + (f" · QA failed: {', '.join(q['recipe'] for q in qa_failed(st))}" if qa_failed(st) else ""),
             "parked": f"question: {st.get('question', '')}",
             "rejected": f"sent back: {st.get('rejection', '')}",
             "error": f"error: {st.get('error', '')}",
@@ -1398,7 +3467,406 @@ def cmd_status(s: Stip, a) -> None:
         print(f"{sid:<24} {status:<9} {st.get('attempts', 0)}/{st.get('max_attempts', '-'):<4} "
               f"${st.get('cost_usd', 0):>6.2f}  {detail}")
     total = sum(st.get("cost_usd", 0) for st in states)
-    print(f"\nTotal cost: ${total:.2f}")
+    tokens = sum_tokens(spec_tokens(st) for st in states)
+    print(f"\nTotal cost: ${total:.2f} · tokens "
+          + " · ".join(f"{format_tokens(tokens[k])} {k}" for k in TOKEN_KEYS))
+
+
+# ---------- verify, CI and branch rules ---------------------------------------------
+
+VERIFY_SCHEMA = 1  # bump when a field of `verify --json` changes meaning or goes away
+CI_JOB = "stip-verify"  # the job id in the workflow, and the status check the branch rules require
+CI_WORKFLOW = ".github/workflows/stip.yml"
+
+
+def cmd_verify(s: Stip, a) -> None:
+    """Run the acceptance tests of every spec merged into this checkout, then
+    the repository check. Reads only committed files: no state, no agent."""
+    specs_dir = s.dir / "specs"
+    known = sorted(p.name for p in specs_dir.iterdir() if p.is_dir()) if specs_dir.is_dir() else []
+    unknown = [i for i in a.ids if i not in known]
+    if unknown:
+        raise StipError(f"No such spec under .stip/specs/: {', '.join(unknown)}")
+    ids = list(dict.fromkeys(a.ids)) or known
+    timeout = float(s.cfg["test_timeout_s"])
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    text = not a.json
+
+    def report(name: str, ok: bool, output: str) -> None:
+        """One line per result as it ends; under --json the tail of a failure goes to stderr."""
+        if text:
+            print(f"{'PASS' if ok else 'FAIL'} {name}", flush=True)
+        if not ok and output.strip():
+            body = "\n".join("    " + line for line in tail(output).strip().splitlines())
+            print(body if text else f"FAIL {name}\n{body}", file=sys.stdout if text else sys.stderr, flush=True)
+
+    def execute(cmd: str) -> tuple[bool, str, float]:
+        r = run(cmd, s.root, timeout=timeout, shell=True, env=env)
+        note = f"\ntimed out after {timeout:.0f}s" if r.timed_out else ""
+        return r.code == 0, f"$ {cmd}  (exit {r.code})\n{r.out}{r.err}{note}", r.seconds
+
+    if not ids and text:
+        print("Nothing to verify: no spec under .stip/specs/.")
+    results = []
+    for sid in ids:
+        tests_dir = s.root / "tests" / "acceptance" / sid
+        try:
+            spec = json.loads((specs_dir / sid / "spec.json").read_text())
+        except (OSError, ValueError):
+            spec = {}
+        cmd = s.acceptance_cmd(spec if isinstance(spec, dict) else {}, tests_dir, s.root)
+        if tests_dir.is_dir():
+            ok, output, seconds = execute(cmd)
+        else:
+            ok, output, seconds = False, f"no acceptance tests: tests/acceptance/{sid}/ is missing", 0.0
+        results.append({"id": sid, "ok": ok, "command": cmd, "seconds": round(seconds, 1)})
+        report(sid, ok, output)
+    check = None
+    if s.cfg.get("check"):
+        ok, output, seconds = execute(s.cfg["check"])
+        check = {"ok": ok, "command": s.cfg["check"], "seconds": round(seconds, 1)}
+        report("check", ok, output)
+    all_ok = all(r["ok"] for r in results) and (check is None or check["ok"])
+    if not text:
+        print(json.dumps({"schema_version": VERIFY_SCHEMA, "ok": all_ok, "results": results, "check": check},
+                         ensure_ascii=False, indent=1))
+    elif ids or check:
+        failed = [r["id"] for r in results if not r["ok"]] + (["check"] if check and not check["ok"] else [])
+        ran = f"{len(results)} spec(s)" + (" and the check" if check else "")
+        print(f"verify: {ran}, " + ("all passed" if all_ok else f"{len(failed)} failed: {', '.join(failed)}"))
+    sys.exit(0 if all_ok else 1)
+
+
+def ci_workflow(base: str, branches: list[str]) -> str:
+    """The GitHub Actions workflow: verify on every pull request to the base and
+    the promotion branches, and on every push to the base."""
+    quoted = lambda names: ", ".join(json.dumps(b) for b in names)  # a JSON string is a YAML string
+    return f"""# Written by `stip.py init --ci github`. Yours to edit: init never overwrites it.
+# Add the setup steps your acceptance tests and checks need (Node, Go, ...).
+# The job id is the status check that `stip.py protect` requires: keep it.
+name: stip
+on:
+  pull_request:
+    branches: [{quoted(branches)}]
+  push:
+    branches: [{quoted([base])}]
+permissions:
+  contents: read
+jobs:
+  {CI_JOB}:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python3 .stip/stip.py verify
+"""
+
+
+def protection_body() -> dict:
+    """Branch rules: the verify check and a pull request, for admins too."""
+    return {"required_status_checks": {"strict": False, "contexts": [CI_JOB]},
+            "enforce_admins": True,
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "restrictions": None,
+            "allow_force_pushes": False,
+            "allow_deletions": False}
+
+
+def cmd_protect(s: Stip, a) -> None:
+    """Print the branch rules as gh commands, or run them with --apply."""
+    body = json.dumps(protection_body(), indent=2)
+    plans = [(b, ["gh", "api", "--method", "PUT", f"repos/{{owner}}/{{repo}}/branches/{b}/protection",
+                  "--input", "-"]) for b in s.branches()]
+    if not a.apply:
+        for _, args in plans:
+            print(f"{' '.join(args)} <<'JSON'\n{body}\nJSON\n")
+        print("Nothing was changed. Run them yourself, or: python3 .stip/stip.py protect --apply")
+        return
+    if not shutil.which("gh"):
+        raise StipError("gh is not installed: install the GitHub CLI, or run `stip.py protect` and apply the rules by hand.")
+    failed, missing = [], []
+    for branch, args in plans:
+        r = run(args, s.root, stdin_text=body)
+        if r.code == 0:
+            print(f"{branch}: protected")
+        else:
+            failed.append(branch)
+            detail = (r.err or r.out).strip()
+            print(f"{branch}: FAILED (exit {r.code})\n{tail(detail, 1000)}")
+            if "branch not found" in f"{r.err}\n{r.out}".lower():
+                missing.append(branch)
+                print(f"  {branch} does not exist on GitHub: push it, then run protect --apply again.")
+    if failed:
+        print(f"Not protected: {', '.join(failed)}")
+        if missing:
+            print('If this repository does not use a missing branch, take it out of "promotion" in '
+                  '.stip/config.json (`"promotion": []` when the base is the only long-lived branch).')
+        sys.exit(1)
+
+
+# ---------- promotion ---------------------------------------------------------------
+# base → staging → main. `promote <target>` opens or updates the pull request
+# from the branch below the target. It never merges, pushes or creates a branch.
+
+PROMOTE_SCHEMA = 1  # bump when a field of `promote --json` changes meaning or goes away
+TRIED = "tried by the human"
+UNTRIED = "merged without a try: "
+NOT_OK_PREFIX = "merged with "  # then `<k> try checks not ok: <reason>`
+NOT_OK = re.compile(r"merged with \d+ try checks not ok: ")
+NO_KIT = "merged with an unreadable try kit: "
+NO_TRY = "no try record"
+
+
+def try_record(s: Stip, sid: str) -> str:
+    """What .stip/state says about the human's try of a spec: the latest of the two events."""
+    try:
+        history = s.load(sid, must=False).get("history") or []
+    except (OSError, ValueError):
+        return NO_TRY
+    for entry in reversed(history):
+        event = str(entry.get("event", "")) if isinstance(entry, dict) else ""
+        if event == TRIED or event.startswith((UNTRIED, NO_KIT)) or NOT_OK.match(event):
+            return event
+    return NO_TRY
+
+
+def spec_ids(root: Path, ref: str) -> list[str]:
+    """The spec ids under .stip/specs/ in a ref's tree."""
+    r = run(["git", "ls-tree", "-d", "--name-only", f"{ref}:.stip/specs"], root)
+    return [x for x in r.out.splitlines() if x] if r.code == 0 else []
+
+
+def carried_specs(s: Stip, source: str, target: str) -> list[dict]:
+    """The specs in the source tree that the target tree lacks, in the order
+    they landed on the source (its first-parent history)."""
+    missing = set(spec_ids(s.root, source)) - set(spec_ids(s.root, target))
+    if not missing:
+        return []
+    log = run(["git", "log", "--first-parent", "-m", "--reverse", "--diff-filter=A", "--name-only",
+               "--format=", source, "--", ".stip/specs"], s.root)
+    landed = [parts[2] for parts in (line.split("/") for line in log.out.splitlines()) if len(parts) > 3]
+    order = [sid for sid in dict.fromkeys(landed) if sid in missing]
+    order += sorted(missing - set(order))
+    specs = []
+    for sid in order:
+        try:
+            spec = json.loads(blob(s.root, source, f".stip/specs/{sid}/spec.json") or "{}")
+        except ValueError:
+            spec = {}
+        title = spec.get("title") if isinstance(spec, dict) else None
+        contract = blob(s.root, source, f".stip/specs/{sid}/contract.md") or ""
+        specs.append({"id": sid, "title": str(title or sid), "criteria": len(contract_criteria(contract)),
+                      "try": try_record(s, sid)})
+    return specs
+
+
+# ---------- QA at promotion -----------------------------------------------------------
+# `promote <target> --qa` plays the recipes of `qa_promote` (.stip/config.json) on the commit
+# being promoted, frozen in a detached worktree, and reports them in the promotion body.
+# It informs the human's decision: whatever the results, the pull request is written.
+
+QA_INFORMS, QA_CAN_BLOCK = "informs", "can block"
+QA_PROMOTE_INPUTS = ("PRODUCT.md", "DESIGN.md")  # each one that exists at the commit is given to the recipe
+
+
+def qa_effect(recipe: str) -> str:
+    """A `ux/` recipe gives a model's opinion: it informs. Any other one can block."""
+    return QA_INFORMS if recipe.split("/", 1)[0] == "ux" else QA_CAN_BLOCK
+
+
+def qa_promote_kit(s: Stip) -> tuple[list[str], dict]:
+    """The recipes and the app of `qa_promote`, or a StipError that says what it lacks."""
+    hint = ('Set it in .stip/config.json: "qa_promote": {"recipes": ["qa/a11y"], "command": "<start the app>", '
+            '"port": <n>}.')
+    cfg = s.cfg.get("qa_promote")
+    if cfg is None:
+        raise StipError(f"--qa needs qa_promote, and .stip/config.json has none. {hint}")
+    if not isinstance(cfg, dict):
+        raise StipError(f"qa_promote must be an object. {hint}")
+    recipes, problems = cfg.get("recipes"), []
+    if not (isinstance(recipes, list) and recipes):
+        problems.append("it lists no recipe")
+    else:
+        bad = [r for r in recipes if not (isinstance(r, str) and QA_RECIPE.match(r))]
+        if bad:
+            problems.append("its recipes hold " + ", ".join(json.dumps(r) for r in bad)
+                            + " (a recipe id is <category>/<name>, in lowercase letters, digits and dashes)")
+    command, port, health = cfg.get("command"), cfg.get("port"), cfg.get("health")
+    if not (isinstance(command, str) and command.strip()):
+        problems.append("it has no command")
+    if port is None:
+        problems.append("it has no port")
+    elif isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        problems.append(f"its port is {json.dumps(port)}, not a port number")
+    if health is not None and not (isinstance(health, str) and health.startswith("/")):
+        problems.append(f"its health is {json.dumps(health)}, not an HTTP path such as /health")
+    if problems:
+        raise StipError(f"qa_promote cannot run: {'; '.join(problems)}. {hint}")
+    return list(dict.fromkeys(recipes)), {"command": command, "port": port, "health": health}
+
+
+def qa_promotion(s: Stip, target: str, commit: str, recipes: list[str], app: dict) -> list[dict]:
+    """Run each recipe on `commit`, checked out in a detached worktree that is removed at the end."""
+    burner = shutil.which("burner")
+    if not burner:  # nothing would run: no worktree to make
+        return [{**qa_item(r, "unavailable", QA_NO_BURNER), "effect": qa_effect(r)} for r in recipes]
+    wt = s.dir / "worktrees" / ("promote-" + re.sub(r"[^A-Za-z0-9._-]+", "-", target))
+    runs_dir = s.state_dir / "promotions" / target / "runs"
+
+    def remove() -> None:
+        run(["git", "worktree", "remove", "--force", str(wt)], s.root)
+        if wt.exists():
+            shutil.rmtree(wt, ignore_errors=True)
+        run(["git", "worktree", "prune"], s.root)
+
+    results = []
+    try:
+        remove()  # what a stopped promotion left behind
+        try:
+            runs_dir.mkdir(parents=True, exist_ok=True)
+            git(s.root, "worktree", "add", "-q", "--detach", str(wt), commit)
+            prompts = [wt / name for name in QA_PROMOTE_INPUTS if (wt / name).is_file()]
+        except (StipError, OSError) as e:
+            why = tail(f"the commit could not be checked out: {e}", 500)
+            return [{**qa_item(r, "error", why), "effect": qa_effect(r)} for r in recipes]
+        for recipe in recipes:
+            def tell(n: int, recipe: str = recipe) -> None:
+                print(f"stip: promotion QA {recipe}, run {n}", file=sys.stderr, flush=True)
+            try:
+                q = qa_rounds(s, burner, recipe, wt, app, prompts, runs_dir, tell)
+            except Exception as e:  # noqa: BLE001 - QA informs the promotion, it never breaks it
+                q = qa_item(recipe, "error", tail(f"{type(e).__name__}: {e}", 500))
+            results.append({**q, "effect": qa_effect(recipe)})
+            print(f"stip: promotion QA {qa_line(q)}" + (f" ({q['reason']})" if q["reason"] else ""),
+                  file=sys.stderr, flush=True)
+    finally:
+        remove()
+    return results
+
+
+def qa_promotion_section(short: str, qa: list[dict]) -> list[str]:
+    out = ["", "## QA at promotion", "",
+           f"Run on `{short}`, the commit this pull request carried when `promote --qa` ran. A failure counts "
+           "only when it reproduces on a second run. `ux/` recipes only inform: their findings are a model's "
+           "opinion and never fail a promotion.", "",
+           "| Recipe | Result | Counts | Effect |", "|---|---|---|---|"]
+    out += [f"| {cell(q['recipe'])} | {cell(q['state'])} | {q['passed']} passed, {q['failed']} failed, "
+            f"{q['blocked']} blocked | {q['effect']} |" for q in qa]
+    notes = [f"- `{q['recipe']}`: " + "; ".join(x for x in (cell(q["reason"]) if q["reason"] else "",
+                                                           f"report `{q['report']}`" if q["report"] else "") if x)
+             for q in qa if q["reason"] or q["report"]]
+    return out + ([""] + notes if notes else [])
+
+
+def promotion_body(source: str, target: str, commits: int, specs: list[dict],
+                   qa: list[dict] | None = None, qa_short: str = "") -> str:
+    plural = lambda n, word: f"{n} {word}{'' if n == 1 else 's'}"
+    out = [f"Promotes `{source}` into `{target}`: {plural(len(specs), 'spec')}, {plural(commits, 'commit')}.", ""]
+    if specs:
+        out += ["| Spec | Title | Criteria | Try |", "|---|---|---|---|"]
+        out += [f"| {cell(x['id'])} | {cell(x['title'])} | {x['criteria']} | {cell(x['try'])} |" for x in specs]
+    else:
+        out.append(f"No spec is new to `{target}`: these commits carry no contract.")
+    if qa:
+        out += qa_promotion_section(qa_short, qa)
+    out += ["", "## Before you merge", "",
+            f"- [ ] The `{CI_JOB}` check is green on this pull request.",
+            "- [ ] Every spec listed was tried, or the reason it was merged without a try still holds."]
+    if qa:
+        out.append("- [ ] No QA recipe that can block has failed, or you know why it may.")
+    out += [f"- [ ] You want all of it on `{target}`: a promotion carries every spec listed, not a subset.",
+            "", "Merging this pull request is yours: Stip opens and updates it, and never merges it.",
+            "", "<sub>Written by `stip.py promote`. Running it again rewrites this body.</sub>"]
+    return "\n".join(out)
+
+
+def cmd_promote(s: Stip, a) -> None:
+    """Open or update the promotion pull request into `target`, from the branch below it."""
+    chain = s.branches()
+    targets = chain[1:]
+    if a.target not in targets:
+        raise StipError(f"{a.target} is not a promotion branch. Valid targets: {', '.join(targets) or '(none)'} "
+                        '("promotion" in .stip/config.json).')
+    source = chain[chain.index(a.target) - 1]
+    qa_kit = qa_promote_kit(s) if a.qa else None  # refused before anything is fetched, run or opened
+    remote = run(["git", "remote", "get-url", "origin"], s.root).code == 0
+    if not remote and not a.dry_run:
+        raise StipError("No origin remote: a promotion pull request needs one. "
+                        f"To read what it would carry: stip.py promote {a.target} --dry-run")
+    if remote:
+        # --prune: a branch deleted on origin must not survive here as a stale origin/<branch>
+        f = run(["git", "fetch", "-q", "--prune", "origin"], s.root)
+        if f.code != 0:
+            raise StipError(f"git fetch origin failed, so the comparison would be stale:\n{tail(f.err.strip(), 1000)}")
+    refs = {}
+    for branch in (source, a.target):
+        ref = f"refs/remotes/origin/{branch}" if remote else f"refs/heads/{branch}"
+        if run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], s.root).code != 0:
+            where = "on origin (push it first)" if remote else "in this repository"
+            raise StipError(f"Branch {branch} does not exist {where}. promote never creates a branch.")
+        refs[branch] = ref
+    commits = int(git(s.root, "rev-list", "--count", f"{refs[a.target]}..{refs[source]}"))
+    result = {"schema_version": PROMOTE_SCHEMA, "source": source, "target": a.target, "commits": commits,
+              "specs": carried_specs(s, refs[source], refs[a.target]) if commits else [], "pr": None,
+              "qa": [], "qa_commit": None}
+    title = f"promote: {source} → {a.target}"
+    qa_short = ""
+    if qa_kit and commits:
+        if not a.dry_run and not shutil.which("gh"):  # before the long QA, not after it
+            raise StipError("gh is not installed: install the GitHub CLI, or read the body with --dry-run "
+                            "and open the pull request by hand.")
+        result["qa_commit"] = git(s.root, "rev-parse", f"{refs[source]}^{{commit}}")
+        qa_short = git(s.root, "rev-parse", "--short", result["qa_commit"])
+        result["qa"] = qa_promotion(s, a.target, result["qa_commit"], *qa_kit)
+    body = promotion_body(source, a.target, commits, result["specs"], result["qa"], qa_short)
+    note = None
+    if not commits:
+        note = f"Nothing to promote: {a.target} already has every commit of {source}."
+    elif a.dry_run:
+        note = f"{title}\n\n{body}\n\nDry run: no pull request was opened or changed."
+    else:
+        if not shutil.which("gh"):
+            raise StipError("gh is not installed: install the GitHub CLI, or read the body with --dry-run "
+                            "and open the pull request by hand.")
+
+        def gh(*args: str, stdin: str | None = None) -> str:
+            r = run(["gh", *args], s.root, stdin_text=stdin)
+            if r.code != 0:
+                raise StipError(f"gh {' '.join(args)} failed:\n{tail((r.err or r.out).strip(), 1000)}")
+            return r.out.strip()
+
+        listed = gh("pr", "list", "--head", source, "--base", a.target, "--state", "open", "--json", "url")
+        try:
+            found = json.loads(listed or "[]")
+        except ValueError as e:
+            raise StipError(f"gh pr list did not print JSON:\n{tail(listed, 500)}") from e
+        url = next((str(x["url"]) for x in found if isinstance(x, dict) and x.get("url")), None) \
+            if isinstance(found, list) else None
+        if url:
+            gh("pr", "edit", url, "--body-file", "-", stdin=body)
+            note = f"Promotion pull request updated: {url}"
+        else:
+            created = gh("pr", "create", "--base", a.target, "--head", source, "--title", title,
+                         "--body-file", "-", stdin=body)
+            url = created.splitlines()[-1].strip() if created else ""
+            if not url:
+                raise StipError("gh pr create printed no URL: look for the pull request on GitHub.")
+            note = f"Promotion pull request opened: {url}"
+        note += "\nMerging it is yours, on GitHub."
+        result["pr"] = url
+        try:  # the pull request exists by now: a state directory that cannot be made must not hide its URL
+            s.state_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass  # emit reports the event it could not write
+        s.emit("promotion", url=url, source=source, target=a.target)
+    if a.json:
+        print(json.dumps(result, ensure_ascii=False, indent=1))
+        if not commits:
+            print(note, file=sys.stderr)
+    else:
+        print(note)
 
 
 # ---------- setup ------------------------------------------------------------------
@@ -1442,14 +3910,28 @@ def cmd_init(a) -> None:
         sp.parent.mkdir(exist_ok=True)
         settings = json.loads(sp.read_text()) if sp.exists() else {}
         deny = settings.setdefault("permissions", {}).setdefault("deny", [])
+        deny[:] = [r for r in deny if r not in CHAT_DECISIONS]
         deny += [r for r in CLAUDE_DENY if r not in deny]
         sp.write_text(json.dumps(settings, indent=2) + "\n")
     cfg = json.loads(cfg_path.read_text())
+    ci_note = ""
+    if a.ci == "github":
+        wf = root / CI_WORKFLOW
+        if wf.exists():
+            ci_note = f"- CI: {CI_WORKFLOW} already exists, left unchanged."
+        else:
+            s = Stip(root, state=False)
+            wf.parent.mkdir(parents=True, exist_ok=True)
+            wf.write_text(ci_workflow(s.base, s.branches()))
+            ci_note = (f"- CI: wrote {CI_WORKFLOW} (job {CI_JOB}). Commit it, then require the check with: "
+                       "python3 .stip/stip.py protect")
     print(f"Stip {VERSION} ready in {root}.")
     print(f"- Base branch: {cfg['base']}. Acceptance: {cfg['acceptance']}. Checks: {cfg['check'] or '(none)'}.")
     print("- Edit .stip/config.json to change them, or the agent commands.")
     print("- Commit .stip/stip.py, .stip/stip_tui.py, .stip/config.json, .gitignore and .claude/settings.json.")
     print("- Watch a run with: python3 .stip/stip.py tui")
+    if ci_note:
+        print(ci_note)
 
 
 # ---------- cli ----------------------------------------------------------------------
@@ -1460,31 +3942,69 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     x = sub.add_parser("init", help="Set Stip up in this repository")
     x.add_argument("--no-claude", action="store_true", help="Do not write Claude Code deny rules")
+    x.add_argument("--ci", choices=["github"], help="Also write a CI workflow that runs `stip.py verify` (github: .github/workflows/stip.yml)")
+    x = sub.add_parser("verify", help="CI: run the acceptance tests of every merged spec, then the check")
+    x.add_argument("ids", nargs="*", metavar="id", help="Only these specs")
+    x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
+    x = sub.add_parser("protect", help="HUMAN: print the branch rules as gh commands (--apply runs them)")
+    x.add_argument("--apply", action="store_true", help="Run the gh commands instead of printing them")
+    x = sub.add_parser("promote", help="Open or update the promotion pull request into a promotion branch (never merges)")
+    x.add_argument("target", help="A branch of the config's promotion list (default: staging, main)")
+    x.add_argument("--dry-run", action="store_true", help="Print the title and the body, and call no gh")
+    x.add_argument("--qa", action="store_true", help="Run the qa_promote recipes in burner on the promoted commit and report them in the body")
+    x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
     x = sub.add_parser("new", help="Create a spec draft"); x.add_argument("id"); x.add_argument("--title", required=True)
     x = sub.add_parser("draft-test", help="Run a draft's acceptance tests (they must fail before the build)"); x.add_argument("id")
-    x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id")
+    x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
+    x = sub.add_parser("comment", help="HUMAN: comment a line of a draft's contract, for the next revise")
+    x.add_argument("id"); x.add_argument("text", nargs="?", help="The comment, with --line")
+    x.add_argument("--line", metavar="N", help="The line of the draft's contract.md, numbered from 1")
+    x.add_argument("--delete", metavar="COMMENT", help="Remove an open comment by its id (c1, c2...)")
+    x = sub.add_parser("revise", help="HUMAN: the define agent revises a draft from its open comments")
+    x.add_argument("id"); x.add_argument("--undo", action="store_true", help="Put the draft back as it was before the last revision")
     x = sub.add_parser("answer", help="HUMAN: answer a parked spec"); x.add_argument("id"); x.add_argument("text")
-    x = sub.add_parser("reject", help="HUMAN: send a spec back to the contract"); x.add_argument("id"); x.add_argument("reason")
+    x = sub.add_parser("reject", help="HUMAN: send a spec back to the contract"); x.add_argument("id"); x.add_argument("reason"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
     x = sub.add_parser("run", help="Build every ready spec, in parallel, until nothing is left")
     x.add_argument("--only", nargs="+", help="Build only these specs"); x.add_argument("--dry-run", action="store_true", help="Show what would start")
     x = sub.add_parser("check", help="Run a spec's acceptance tests now"); x.add_argument("id")
     x = sub.add_parser("try", help="HUMAN: show (or --run) the try kit"); x.add_argument("id"); x.add_argument("--run", action="store_true")
+    x.add_argument("--ok", metavar="N", help="HUMAN: mark scenario N ok (numbered from 1, as `try <id>` prints them)")
+    x.add_argument("--failed", metavar="N", help="HUMAN: mark scenario N failed; needs --note")
+    x.add_argument("--note", metavar="TEXT", help="What you saw, with --failed")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--local", action="store_true", help="run the command on this machine, never in a sandbox")
+    g.add_argument("--sandbox", action="store_true", help="require the burner sandbox, or exit 1")
+    x = sub.add_parser("qa", help="Run a spec's QA recipes again in burner, on its worktree, and replace its results"); x.add_argument("id")
     x = sub.add_parser("accept", help="HUMAN: merge the PR"); x.add_argument("id")
-    x.add_argument("--untried", metavar="REASON", help="Merge without trying it, and keep the reason in the history")
+    x.add_argument("--reason", "--untried", dest="reason", metavar="REASON",
+                   help="Merge although a try scenario is not ok, a QA recipe failed, or without a try, and keep the reason in the history")
     x = sub.add_parser("status", help="State of every spec")
     x.add_argument("--json", action="store_true", help="The full model, as versioned JSON (schema_version)")
     x = sub.add_parser("log", help="The latest step of a spec, readable: agent messages and tool calls")
     x.add_argument("id"); x.add_argument("--step", type=int, help="Step number instead of the latest")
+    x = sub.add_parser("events", help="The event stream (.stip/state/events.ndjson) as NDJSON, oldest first")
+    x.add_argument("--id", help="Only this spec's lines (run lines are dropped)")
+    x.add_argument("--since", type=int, metavar="SEQ", help="Only lines whose seq is greater")
+    x.add_argument("--follow", action="store_true", help="Keep printing new lines until interrupted")
     x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
     x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
-    a = p.parse_args()
+    # Before Python 3.15 argparse gives an optional positional its (empty) value as soon
+    # as it meets it, so `comment <id> --line N <text>` leaves the text over: take it here.
+    a, extra = p.parse_known_args()
+    if a.cmd == "comment" and a.text is None and len(extra) == 1 and not extra[0].startswith("-"):
+        a.text, extra = extra[0], []
+    if extra:
+        p.error("unrecognized arguments: " + " ".join(extra))
     try:
         if a.cmd in HUMAN_ONLY and os.environ.get("STIP_AGENT"):
             raise StipError(f"'{a.cmd}' is the human's command; an agent started by Stip cannot run it.")
         if a.cmd == "init":
             cmd_init(a)
             return
-        s = Stip()
+        if a.cmd == "verify":
+            s = Stip(checkout_root(), state=False)
+        else:
+            s = Stip(state=a.cmd != "promote")  # promote creates .stip/state only to record a pull request
         globals()["cmd_" + a.cmd.replace("-", "_")](s, a)
     except StipError as e:
         print(e, file=sys.stderr)

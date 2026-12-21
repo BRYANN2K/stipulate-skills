@@ -1,0 +1,39 @@
+{
+  "id": "ci-fix",
+  "title": "Follow the PR's CI, rerun a red check once, then fix it within the budget",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [
+    "approve-in-chat"
+  ],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "skills/stip-build/scripts/stip.py",
+    "skills/stip-build/scripts/stip_tui.py",
+    "skills/stip-define/scripts/stip.py",
+    "skills/stip-define/scripts/stip_tui.py",
+    "skills/stip-build/SKILL.md",
+    "tests/test_stip3_engine.py",
+    "tests/test_stip3_status_json.py",
+    "tests/fixtures/stip3_fake_agent.py"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "high",
+  "max_attempts": 6,
+  "max_cost_usd": 15.0,
+  "questions": [],
+  "try": {
+    "command": "python3 .stip/stip.py status --json | python3 -c \"import json,sys; [print(s['id'], s['ci']['state'], [c['name']+':'+c['bucket'] for c in s['ci']['checks']]) for s in json.load(sys.stdin)['specs']]\"",
+    "scenarios": [
+      "Run a spec on a repo with CI: the run waits, then status shows ci pass with each check.",
+      "Make a required check fail once (flaky): the engine reruns it for free, no builder is paid.",
+      "Make a required check fail for real: a builder fixes it on the same PR, reviewed on the fix diff alone.",
+      "Make the failure unfixable by code (e.g. a commit message): the spec parks with an explanation.",
+      "A dependent spec waits until its dependency's CI is green."
+    ]
+  }
+}

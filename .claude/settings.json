@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(**/tests/acceptance/**)",
+      "Write(**/tests/acceptance/**)",
+      "Edit(**/.stip/specs/**)",
+      "Write(**/.stip/specs/**)",
+      "Bash(*stip.py answer*)",
+      "Bash(gh pr merge*)"
+    ]
+  }
+}
