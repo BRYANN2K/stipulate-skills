@@ -362,7 +362,7 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
 - **What runs.** For each recipe, in order, the same QA run as [QA in burner](#qa-in-burner): a failure counts only when it reproduces on a second run, a missing `burner` gives `unavailable`, a run without a readable report gives `error`, and each run is limited by `qa_timeout_minutes`:
 
   ```sh
-  burner run <recipe> --target-app .stip/worktrees/promote-<target> --app-cmd <command> --app-port <port> [--app-health <health>] [--prompt-file <worktree>/PRODUCT.md] [--prompt-file <worktree>/DESIGN.md] --runs-dir .stip/state/promotions/<target>/runs --events -
+  burner run <recipe> --target-app .stip/worktrees/promote-<target> --app-cmd <command> --app-port <port> [--app-health <health>] [--prompt-file <worktree>/PRODUCT.md] [--prompt-file <worktree>/DESIGN.md] --runs-dir .stip/state/promotions/<target>/runs --yes --json
   ```
 
   `PRODUCT.md` and `DESIGN.md` are each given when they exist at that commit, as that commit has them. The reports stay under `.stip/state/promotions/<target>/runs` after the worktree is gone. The progress is printed on stderr.
@@ -527,7 +527,7 @@ A recipe id is `<category>/<name>`, in lowercase letters, digits and dashes. `"q
 **What the engine runs.** When a build is proven (green, reviewed, and green again on its final commit), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try's `command` and `scenarios` to `.stip/state/<id>/qa/try.json`, then runs:
 
 ```sh
-burner run <recipe> --target-app <worktree> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --prompt-file .stip/state/<id>/qa/try.json --runs-dir .stip/state/<id>/qa/runs --events -
+burner run <recipe> --target-app <worktree> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --prompt-file .stip/state/<id>/qa/try.json --runs-dir .stip/state/<id>/qa/runs --yes --json
 ```
 
 It reads burner's events on stdout, one JSON object per line, and takes the last one whose `type` is `done`: its `report` is the path of `report.md`, and `report.json` sits next to it. From `report.json`, the failed count is `metrics.scenarios_failed`, or `counts.findings` when burner gives no such metric; `passed` and `blocked` are `metrics.scenarios_passed` and `metrics.scenarios_blocked`, 0 when absent. Nothing else of burner's output is relied on.
@@ -594,7 +594,7 @@ So the sandbox covers what the builder runs while it works. It does not cover th
 **The patch flow.** In place of `agents.builder`, each builder step runs, with the same `step_timeout_s`:
 
 ```sh
-burner run <recipe> --target <worktree> --prompt-file .stip/state/<id>/steps/NN-<kind>/prompt.md --runs-dir .stip/state/<id>/sandbox --events -
+burner run <recipe> --target <worktree> --prompt-file .stip/state/<id>/steps/NN-<kind>/prompt.md --runs-dir .stip/state/<id>/sandbox --yes --json
 ```
 
 1. burner copies the spec's worktree into a sandbox, runs its agent there with the step's prompt, and writes a run folder under `.stip/state/<id>/sandbox/`.
@@ -611,8 +611,11 @@ Everything after the step is unchanged: the engine commits what the patch left, 
 |---|---|
 | `the sandbox patch did not apply: <git's message>` | `git apply` refused the patch. It is all or nothing: no part of the patch reaches the worktree. |
 | `the sandbox gave no report: <reason>` | burner gave no `done` event, a `done` event without a report, or ran longer than the step timeout. The reason carries the last lines of burner's stderr. |
+| `burner refused the run (exit 2): <burner's error line>` | burner exited 2 with no `done` event: it refused the command itself, for example an old burner without `--json` (`flag provided but not defined: -json`). The reason quotes burner's error line, not its usage listing. |
 
-A build attempt then goes on as a red attempt: it counts in the budget, and the next attempt's prompt gives the reason. A review fix lost this way is recorded as not fixed, with the reason. A CI fix lost this way is undone, and the next CI fix gets the reason.
+For the first two, a build attempt then goes on as a red attempt: it counts in the budget, and the next attempt's prompt gives the reason. A review fix lost this way is recorded as not fixed, with the reason. A CI fix lost this way is undone, and the next CI fix gets the reason.
+
+**A refused run parks the spec.** No attempt can fix a command that burner refuses, so a build attempt or a CI fix that burner refuses parks the spec after that one step, with the reason above as its question, and no other attempt starts. Repair burner (update sbx-burner so that `burner run` accepts `--yes --json`, its machine mode: never prompt, events as NDJSON on stdout), then answer the parked spec (`answer <id> "burner updated"`) and `run` again. A refused review fix is recorded as not fixed, with the same reason: the review never gets a second round.
 
 **The record.** The step keeps its folder as any other: `prompt.md`, `command.txt` (the `burner run` line), `output.txt` (burner's events) and `meta.json`, which also holds `sandbox`: `{"recipe", "run_dir", "patch", "error"}`. `status --json` gives `builder_sandbox` at the top level: the recipe, or `null`.
 
