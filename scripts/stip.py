@@ -2139,12 +2139,14 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
         tampered = restore_contract(s, sid, st)
         tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, "the review fix")
-        ok, _ = evaluate(s, sid, st)
         lost = res.get("sandbox_error")
-        if lost:  # nothing reached the worktree: the round fixed nothing, and there is nothing to undo
+        if lost:
+            # Nothing reached the worktree: the round fixed nothing and there is nothing to undo or
+            # to check again. The round is spent all the same: the review gets one, never a retry.
+            review["fixed"] = False
             review["undone"] = lost.splitlines()[0]
             review["note"] = f"the fix round was lost: {review['undone']}"
-        elif ok and not tampered:
+        elif evaluate(s, sid, st)[0] and not tampered:
             review["fixed"] = True
         else:
             git(wt, "reset", "-q", "--hard", before)

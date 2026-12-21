@@ -235,6 +235,15 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertTrue(st["proven"])
         self.assertFalse(st["review"]["fixed"])
         self.assertIn("the sandbox gave no report", st["review"]["undone"])
+        self.assertIn("the fix round was lost", st["review"]["note"])
+        # the round is spent once: one build and one fix, no retry, and the green build is kept
+        self.assertEqual(len(self.burner_calls()), 2)
+        self.assertEqual(self.builder_calls(lab), [])
+        self.assertEqual(st["attempts"], 1)
+        events = [str(h) for h in st.get("history", [])]
+        self.assertEqual(sum("review fix undone" in e for e in events), 1, events)
+        self.assertFalse(any("review fix kept" in e for e in events), events)
+        self.assertIn("return 42", lab.git("show", f"{st['branch']}:src/alpha.py"))
 
     def test_a_ci_fix_runs_in_the_sandbox_and_a_lost_one_tells_the_next(self):
         gh_dir = self.tmp / "gh"
