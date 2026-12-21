@@ -28,6 +28,10 @@ FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
+# like the public burner CLI: --events is not one of its flags, and a machine run needs --yes and --json
+if "--events" in args or "--json" not in args or "--yes" not in args:
+    print("flag provided but not defined: -events" if "--events" in args else "usage: burner run <recipe> [flags]", file=sys.stderr)
+    sys.exit(2)
 log = Path(os.environ["FAKE_BURNER_LOG"])
 calls = len(log.read_text().splitlines()) if log.exists() else 0
 with log.open("a") as f:
@@ -120,7 +124,9 @@ class QaRunTest(unittest.TestCase):
         self.assertEqual(Path(argv[argv.index("--target-app") + 1]).resolve(), Path(st["worktree"]).resolve())
         self.assertEqual(argv[argv.index("--app-cmd") + 1], TRY["command"])
         self.assertEqual(argv[argv.index("--app-port") + 1], "8000")
-        self.assertEqual(argv[argv.index("--events") + 1], "-")
+        self.assertIn("--json", argv)
+        self.assertIn("--yes", argv)
+        self.assertNotIn("--events", argv)
         self.assertIn("--runs-dir", argv)
         prompt = json.loads(Path(argv[argv.index("--prompt-file") + 1]).read_text())
         self.assertEqual(prompt["scenarios"], TRY["scenarios"])
