@@ -2761,7 +2761,8 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
 
 def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
     """Follow the CI of the spec's PR: wait, rerun a red check once per pushed
-    commit, then fix it with a builder while the spec has budget left."""
+    commit, then fix it with a builder while the spec has budget left and the
+    daily budget is not spent."""
     ci = st.setdefault("ci", {})
     for key, default in (("state", "pending"), ("checks", []), ("reruns", 0), ("fixes", 0), ("at", None)):
         ci.setdefault(key, default)
