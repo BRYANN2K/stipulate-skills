@@ -1,16 +1,19 @@
 name: Core validation
 # A commit is tested once, by its pull request. A push to stip3 runs nothing:
 # the pull request from stip3 to main tests it.
+# The Mac jobs use Intel machines: GitHub often has no arm64 one free, and drops
+# the job after 15 minutes. A job is named after its system, not its machine:
+# main requires these names, so change the machine in runs-on alone.
 on:
   push:
     branches: [main]
   pull_request:
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'mac' && 'macos-26-intel' || 'ubuntu-latest' }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [linux, mac]
         python: ['3.10', '3.12', '3.14']
     steps:
       - uses: actions/checkout@v4
@@ -20,10 +23,10 @@ jobs:
       - run: python scripts/validate_skills.py
       - run: python scripts/run_tests.py
   installer:
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'mac' && 'macos-26-intel' || 'ubuntu-latest' }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [linux, mac]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,10 +37,10 @@ jobs:
           python-version: '3.12'
       - run: node --test tests/*.mjs
   cockpit:
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'mac' && 'macos-26-intel' || 'ubuntu-latest' }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [linux, mac]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
