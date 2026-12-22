@@ -44,6 +44,8 @@ class ScanProjectTests(unittest.TestCase):
         self.git('config', 'user.email', 'fixture@example.invalid')
         self.git('config', 'user.name', 'Scan Fixture')
         self.git('config', 'commit.gpgsign', 'false')
+        # its background run takes a lock file in .git, which test_scan_is_read_only would read as the scan's
+        self.git('config', 'maintenance.auto', 'false')
         self.git('add', '-A')
         self.git('commit', '-qm', 'initial')
 
