@@ -356,11 +356,11 @@ Promoting to staging is the moment for the costly QA: personas walking the journ
 **Setting it up.** `.stip/config.json` carries `qa_promote`:
 
 ```json
-"qa_promote": {"recipes": ["qa/a11y", "ux/design-conformance", "ux/persona-walkthrough"],
-               "command": "npm run dev -- --port 3000", "port": 3000, "health": "/"}
+"qa_promote": {"recipes": ["qa/scenarios", "qa/a11y", "ux/design-conformance", "ux/persona-walkthrough"],
+               "command": "npm run dev -- --port 3000", "port": 3000, "health": "/", "pages": ["/", "/stats"]}
 ```
 
-`recipes` are burner recipe ids, by the rule of a spec's `qa` (`<category>/<name>`, in lowercase letters, digits and dashes); a recipe listed twice runs once. `command` starts the app in the foreground on `port`. `health` is optional: the HTTP path burner probes to know the app is up. The personas are the `### Persona: <name>` entries under `## Users` of `PRODUCT.md` (the template of `stip-define` has one to copy).
+`recipes` are burner recipe ids, by the rule of a spec's `qa` (`<category>/<name>`, in lowercase letters, digits and dashes); a recipe listed twice runs once. `command` starts the app in the foreground on `port`. `health` is optional: the HTTP path burner probes to know the app is up. `pages` is optional too: the pages handed to the `qa/` recipes, a list of paths starting with `/`, by the rule of a spec's `try.pages`. The personas are the `### Persona: <name>` entries under `## Users` of `PRODUCT.md` (the template of `stip-define` has one to copy).
 
 **Running it.**
 
@@ -370,13 +370,22 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
 ```
 
 - **The frozen commit.** The QA runs on the source branch's commit, the one `promote` compares (`origin/<source>` after the fetch, or the local branch without a remote), not on your checkout. The engine checks it out in a detached worktree, `.stip/worktrees/promote-<target>`, and removes that worktree when the QA ends, also when it fails. A worktree left there by a stopped promotion is replaced.
-- **What runs.** For each recipe, in order, the same QA run as [QA in burner](#qa-in-burner): a failure counts only when it reproduces on a second run, a missing `burner` gives `unavailable`, a run without a readable report gives `error`, and each run is limited by `qa_timeout_minutes`:
+- **What runs.** For each recipe, in order, the same QA run as [QA in burner](#qa-in-burner): a failure counts only when it reproduces on a second run, a missing `burner` gives `unavailable`, a run without a readable report gives `error`, so does a report that checked nothing (`no scenario was played`, `burner reports nothing checked`), and each run is limited by `qa_timeout_minutes`:
 
   ```sh
-  burner run <recipe> --target-app .stip/worktrees/promote-<target> --app-cmd <command> --app-port <port> [--app-health <health>] [--prompt-file <worktree>/PRODUCT.md] [--prompt-file <worktree>/DESIGN.md] --runs-dir .stip/state/promotions/<target>/runs --yes --json
+  burner run <recipe> --target-app .stip/worktrees/promote-<target> --app-cmd <command> --app-port <port> [--app-health <health>] [--prompt-file <worktree>/PRODUCT.md] [--prompt-file <worktree>/DESIGN.md] [--prompt-file .stip/state/promotions/<target>/try.json] --runs-dir .stip/state/promotions/<target>/runs --yes --json
   ```
 
   `PRODUCT.md` and `DESIGN.md` are each given when they exist at that commit, as that commit has them. The reports stay under `.stip/state/promotions/<target>/runs` after the worktree is gone. The progress is printed on stderr.
+- **What it plays.** The promotion QA plays what it promotes. The engine writes `.stip/state/promotions/<target>/try.json` and gives it to each recipe of the `qa` category, after `PRODUCT.md` and `DESIGN.md`:
+
+  ```json
+  {"command": "npm run dev -- --port 3000",
+   "scenarios": ["answer-page: Open / and read hi.", "answer-page: Failure path: an empty name is refused.", "stats: Open /stats and read the total."],
+   "pages": ["/", "/stats"]}
+  ```
+
+  `scenarios` are the try scenarios of every promoted spec that is a web app (its `try` has a `port`), read from its `spec.json` at the promoted commit, in the order of the table, each one starting with its spec id. `pages` is `qa_promote.pages` when it is set and not empty; else the `try.pages` of those specs, each page once; else `["/"]`. With no scenario and no page set anywhere (no promoted web app, no `qa_promote.pages`), the file is not written and the recipes get `PRODUCT.md` and `DESIGN.md` alone: `qa/scenarios` then has nothing to play, and a report that counts no scenario played ends in `error`, `no scenario was played`. A `ux/` recipe never gets the file: it walks the product as its personas, not a checklist. More scenarios make a longer and dearer run.
 - **In the body.** The pull request gains a `## QA at promotion` section before the checklist: the short commit, the rule, and one row per recipe:
 
   ```
@@ -387,9 +396,10 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
   ```
 
   Under the table, one line per recipe gives its reason (why it is `unavailable` or in `error`, for instance) and its report. The checklist gains `No QA recipe that can block has failed, or you know why it may.`
+- **What stays on your machine.** A pull request can be public, so the QA section holds only the engine's own words, the counts and the reports' paths. A reason stops where burner's or the system's words begin: `burner gave no done event (exit 5)`, `unreadable report.json`, `the commit could not be checked out`. What follows (the last lines of burner's stderr, a path, the system's error, the names burner gives its numbers) can name your folders or your account. It goes to stderr, on the `stip: promotion QA <recipe>: …` line, and to `--json`, never to the body. A report's path is given from the repository, `.stip/state/promotions/<target>/runs/<run>/report.md`; a report that is not a file of the repository is left out.
 - **What informs and what can block.** A recipe of the `ux` category `informs`: a persona's frictions and a conformance review are a model's opinion, to read, and they never fail a promotion. Any other recipe `can block`: a `failed` there is a reason not to merge. Stip only labels the rows. It blocks nothing, writes the pull request whatever the results, and leaves the merge to you.
-- **`--json`** gives `qa`, one item per recipe with the fields of a spec's `qa` (`recipe`, `state`, `passed`, `failed`, `blocked`, `runs`, `report`, `reason`) plus `effect` (`informs` or `can block`), and `qa_commit`, the full commit the QA ran on.
-- **Refused.** `--qa` without `qa_promote`, or with one that has no recipe, no `command` or no `port` (or a malformed recipe id, port or `health`), exits 1 with the reason before anything is fetched, run or opened.
+- **`--json`** gives `qa`, one item per recipe with the fields of a spec's `qa` (`recipe`, `state`, `passed`, `failed`, `blocked`, `runs`, `report`, `reason`) plus `effect` (`informs` or `can block`), and `qa_commit`, the full commit the QA ran on. `report` is there as burner gave it, with its full path, and `reason` is whole: read it before you paste it somewhere public.
+- **Refused.** `--qa` without `qa_promote`, or with one that has no recipe, no `command` or no `port` (or a malformed recipe id, port or `health`, or a `pages` that is not a list of paths starting with `/`), exits 1 with the reason before anything is fetched, run or opened.
 - **Nothing to promote** runs no QA. Without `--qa`, `promote` calls no burner and its body is the one described above.
 - **Cost.** Each recipe is one or two sandboxed agent runs, so the promotion QA is long. It runs only when you ask with `--qa`, never by itself or on a schedule. The pull request shows the QA of the commit it had when `--qa` last ran: after more specs land, run `promote <target> --qa` again, since a `promote` without `--qa` rewrites the body without the section.
 
@@ -473,6 +483,7 @@ A spec's `try` in `spec.json` holds:
 | `try.scenarios` | What to check by hand, one of them a failure case. |
 | `try.port` | For a web app: the port the app listens on. A try without a port is not a web app and always runs on your machine. |
 | `try.health` | Optional, for a web app: the HTTP path that answers when the app is up. burner checks `/` when it is absent. |
+| `try.pages` | Optional, for a web app: the pages handed to a QA recipe that looks at pages, such as `qa/a11y`. A list of paths starting with `/`, such as `["/", "/stats"]`. See [QA in burner](#qa-in-burner). |
 
 **The sandboxed try.** A PR is code written by a bot overnight, and a try on your machine runs it with your rights. So when `burner` (from sbx-burner) is on `PATH` and the try has a `command` and a `port`, `try <id> --run` does not run the command on your machine. It runs:
 
@@ -586,13 +597,16 @@ Most try scenarios of a web app are mechanical. sbx-burner has a recipe, `qa/sce
 **Asking for it.** `spec.json` may carry `"qa"`, a list of burner recipe ids:
 
 ```json
-{"try": {"command": "npm start", "port": 3000, "scenarios": ["Open / and read hi.", "Failure path: an empty name is refused."]},
- "qa": ["qa/scenarios"]}
+{"try": {"command": "npm start", "port": 3000, "scenarios": ["Open / and read hi.", "Failure path: an empty name is refused."],
+         "pages": ["/", "/stats"]},
+ "qa": ["qa/scenarios", "qa/a11y"]}
 ```
 
 A recipe id is `<category>/<name>`, in lowercase letters, digits and dashes. `"qa"` absent or empty means no QA, and the spec behaves as before. `approve` exits 1, with the reason, when `qa` is not such a list, or when it is not empty and the try has no `command` or no `port`: QA needs a web app to start.
 
-**What the engine runs.** When a build is proven (green, reviewed, and green on its final commit: the checks run again when the review's fix changed it), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try's `command` and `scenarios` to `.stip/state/<id>/qa/try.json`, then runs:
+`"pages"` in the try is optional. It is the list of pages handed to a recipe that looks at pages, `qa/a11y` for instance: each one is a path starting with `/`, and a page listed twice is given once. Without it, or with an empty list, the recipes are handed `["/"]`: set it when the spec adds or changes a page other than `/`, so that the recipe is told to open it. For a spec with `qa`, `approve` exits 1 and names `try.pages` when it is anything else than a list of paths starting with `/` (`"/"`, `["stats"]`).
+
+**What the engine runs.** When a build is proven (green, reviewed, and green on its final commit: the checks run again when the review's fix changed it), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try block to `.stip/state/<id>/qa/try.json`, `{"command": <try.command>, "scenarios": [...], "pages": [...]}`, then runs:
 
 ```sh
 burner run <recipe> --target-app <worktree> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --prompt-file .stip/state/<id>/qa/try.json --runs-dir .stip/state/<id>/qa/runs --yes --json
@@ -607,9 +621,20 @@ It reads burner's events on stdout, one JSON object per line, and takes the last
 | `passed` | The first run has no failure, or the second has none. In the second case the reason says `failed once, passed on the second run`. | Nothing. |
 | `failed` | Both runs have a failure. | **Blocks**: `accept` refuses without `--reason`. |
 | `unavailable` | `burner` is not on `PATH`. The reason is `burner not found`. | Informs: one warning line. |
-| `error` | burner gave no `done` event, a `done` event without a report, a `report.json` that cannot be read, or ran longer than `qa_timeout_minutes` (60 by default). The reason says which, with the last lines of burner's stderr. A second run that gives no verdict after a failed first one is an `error` too, with the first run's counts. | Informs: one warning line. |
+| `error` | No verdict. burner gave no `done` event, a `done` event without a report, a `report.json` that cannot be read, or ran longer than `qa_timeout_minutes` (60 by default): the reason says which, with the last lines of burner's stderr. Or its report says it checked nothing (see below). A second run that gives no verdict after a failed first one is an `error` too, with the first run's counts. | Informs: one warning line. |
 
 No state stops the build: the PR opens as usual, with the same public description. Only a failure that reproduces blocks the merge, the way an untried scenario does. burner being absent, not logged in or broken never does.
+
+**A QA that checked nothing has no verdict.** "No failure" is not "passed" when nothing was looked at: a green on nothing would be worse than a red. So a report without a failure is `passed` only when it shows that something was checked. It is an `error` when `report.json` says the opposite:
+
+| The report | The reason holds |
+|---|---|
+| It counts scenarios (`metrics.scenarios_passed`, `scenarios_failed` or `scenarios_blocked` is there), and none passed and none failed. | `no scenario was played`, then ` (<n> blocked)` when some were blocked: `no scenario was played (3 blocked)`. |
+| It counts no scenario, it has other numbers in `metrics` (`cost_usd` apart), none of them is over 0, and it has no finding. `qa/a11y` with 0 pages and 0 violations, for instance. | `burner reports nothing checked`, then the names of those numbers. |
+
+This `error` is like the others: it is not run again, it does not block the merge, `accept` prints its warning line and `qa <id>` exits 1. It keeps the counts and the report of the run, so the line reads `qa/scenarios: error, 0 passed, 0 failed, 3 blocked`. Read the report to see why nothing was played: scenarios that never reached the recipe, an app that did not start, pages it could not open.
+
+Nothing else changes. A run that played at least one scenario keeps its verdict: 2 passed and 1 blocked is `passed`, with its counts. A report with a failed count above 0 is a failure, run a second time. And a report without any such number (no scenario count, and no number in `metrics` but `cost_usd`) is judged on its failed count alone, as before. So a recipe that only counts the problems it found would end in `error` each time it finds none: it has to report how much it checked (pages, scenarios, screens) as a number in `metrics`.
 
 **Where the results are.** The spec's state keeps `qa`, one item per recipe, and `status --json` gives it on every spec (`[]` without QA):
 
@@ -617,7 +642,7 @@ No state stops the build: the PR opens as usual, with the same public descriptio
 |---|---|
 | `recipe` | The recipe id. |
 | `state` | `passed`, `failed`, `unavailable` or `error`. |
-| `passed`, `failed`, `blocked` | The scenario counts of the last run that gave a report. |
+| `passed`, `failed`, `blocked` | The scenario counts of the last run that gave a report. An `error` on a report that checked nothing keeps them. |
 | `runs` | How many times burner ran: 0, 1 or 2. |
 | `report` | The path of the last `report.md`, or `null`. Read it to see each scenario's verdict. |
 | `reason` | Why, when the state needs one; `""` otherwise. |
@@ -733,7 +758,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `ci_no_machine_reruns` | 8 | How many times one run asks GitHub again, per spec, for a job that never got a machine, before it leaves the CI `pending` for the next run. |
 | `qa_timeout_minutes` | 60 | The longest one burner run of a QA recipe may take before it is stopped and recorded as an `error`. See [QA in burner](#qa-in-burner). |
 | `builder_sandbox` | none | A burner recipe id, such as `dev/agent-dev`: every builder step runs in a sandbox with `burner run`, and its patch is applied to the worktree. See [Builders in a sandbox](#builders-in-a-sandbox). |
-| `qa_promote` | none | The promotion QA that `promote <target> --qa` runs: `{"recipes", "command", "port", "health"}`. See [QA at promotion](#qa-at-promotion). |
+| `qa_promote` | none | The promotion QA that `promote <target> --qa` runs: `{"recipes", "command", "port", "health", "pages"}`. See [QA at promotion](#qa-at-promotion). |
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
 | `agents.define` | `agents.builder` | The command of the agent that revises a draft from your comments. See [Revising a draft](#revising-a-draft). |
@@ -762,8 +787,8 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - promotion (`tests/test_stip3_promote.py`, `tests/acceptance/promote/`): the carried specs and their try records, the chain, origin refs after a fetch, a PR created or updated through a fake `gh`, the `promotion` event, the refusals, `promote --json`. Not observed yet: a promotion PR opened on GitHub;
   - the try checklist (`tests/test_stip3_try.py`, `tests/acceptance/try-checklist/`): `--ok`, `--failed` with its note, the refused marks, an agent, `try.checks`, a mark untried again when its scenario changes, `accept` refused or merged with a reason, the rejection that carries the failed scenarios. Observed on GitHub since: PRs #21, #22 and #24 merged with a reason; the cockpit shows the checklist on its PR screen;
   - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
-  - QA in burner (`tests/test_stip3_qa.py`, `tests/acceptance/qa-run/`): `burner run` called through a fake `burner`, the counts, a failure that reproduces and one that does not, burner absent, no report, an unreadable report, a timeout, an unproven build, `qa <id>`, `accept` refused or merged with a reason, the notes and `status --json`. Not observed yet: a QA run through the real sbx-burner and its `qa/scenarios` recipe;
-  - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
+  - QA in burner (`tests/test_stip3_qa.py`, `tests/acceptance/qa-run/`): `burner run` called through a fake `burner`, the counts, a failure that reproduces and one that does not, burner absent, no report, an unreadable report, a timeout, an unproven build, `qa <id>`, `accept` refused or merged with a reason, the notes and `status --json`; a report that played no scenario or whose numbers are all 0, which gives no verdict, and the `pages` of a try, handed to the recipes or refused by `approve` (`tests/acceptance/qa-honest/`). Not observed yet: a QA run through the real sbx-burner and its `qa/scenarios` recipe;
+  - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`; the scenarios and the pages of the promoted web apps given to the `qa/` recipes alone, `qa_promote.pages`, and a body without a path of the machine (`tests/acceptance/qa-honest/`). Not observed yet: a promotion QA through the real sbx-burner and its `ux/`, `qa/scenarios` and `qa/a11y` recipes, and what those recipes do with `scenarios` and `pages`;
   - builders in a sandbox (`tests/test_stip3_builder_sandbox.py`, `tests/acceptance/builder-sandbox/`): `burner run` called through a fake `burner` for a build, a review fix and a CI fix, the patch applied, the reply and the cost, a patch that does not apply, no report, a timeout, a missing or empty patch, a park, the refusal without burner or with a malformed value, `status --json`. The files are read from the layout of a recorded real `burner run dev/agent-dev` (`tests/acceptance/sandbox-artifacts/`): the patch and the reply under `workspace/evidence/artifacts/`, a reported patch that is missing, a linked reply, patch, summary or folder. Not observed yet: a whole build through the real sbx-burner and its `dev/agent-dev` recipe with this layout;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
   - a rejected spec built again (`tests/test_stip3_rebuild.py`, `tests/acceptance/rebuild-after-reject/`): the kept branch with the worktree's work and the remote's commits, a second rejection, the pull request closed through a fake `gh` and the remote branch deleted on a bare origin, a commit pushed just before that deletion, a diverged remote, a merged pull request, a stacked one, `gh` down, a stop in the middle that the next run finishes, a worktree that cannot be deleted, a git repository inside it, a rejection while the build still runs, a worktree left on a detached HEAD or on another branch, two rejected specs that share files, `previous_builds`. Observed on a GitHub repository too: a build rejected, closed with its reason and built again, and a diverged branch left alone;

@@ -1,0 +1,33 @@
+{
+  "id": "qa-honest",
+  "title": "give no verdict on a QA that checked nothing",
+  "type": "fix",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "scripts/stip.py",
+    "skills/stip-build/**",
+    "skills/stip-define/**",
+    ".stip/stip.py",
+    "tests/**",
+    "docs/stip3.md"
+  ],
+  "docs": [
+    "docs/stip3.md",
+    "skills/stip-define/SKILL.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 20.0,
+  "questions": [],
+  "try": {
+    "command": "python3 -m unittest discover -s tests/acceptance/qa-honest -p '*_test.py' -v",
+    "scenarios": [
+      "On stip3-lab, promote staging --qa with qa/scenarios: the pull request says 3 passed, not 0, and its report paths start with .stip/.",
+      "Give a spec qa/scenarios and no scenario: its PR says error, no scenario was played.",
+      "Failure path: set qa_promote.pages to \"/\": promote --qa refuses and names pages."
+    ]
+  }
+}
