@@ -626,19 +626,24 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(lab.state("alpha")["proven"], True)
 
     def test_a_qa_that_writes_in_the_worktree_holds_nothing_back(self):
-        lab = Lab(self.tmp, daily_budget_usd=0.4)
-        self.with_burner(lab)
-        self.qa_spec(lab, qa=("qa/scenarios", "qa/smoke"))
-        burner = self.tmp / "bin/burner"
-        burner.write_text(burner.read_text() + "\n(Path(args[args.index('--target-app') + 1]) / 'app.db').write_text('x')\n")
-        lab.stip("run")
-        self.assertEqual(lab.state("alpha")["paused"]["stage"], "qa")
-        self.set_budget(lab, 5)
-        lab.stip("run")
-        st = lab.state("alpha")
-        self.assertEqual((st["status"], st["proven"], len(st["qa"])), ("pr", True, 2), st["history"])
-        self.assertNotIn("app.db", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
-        self.assertEqual(len(st["evidence"]), 1, "the build was checked again for a file of its QA")
+        for budget in (0.4, 5):  # paused between its two recipes, then both in one run
+            with self.subTest(budget=budget), tempfile.TemporaryDirectory(dir=self.tmp) as tmp:
+                lab = Lab(Path(tmp), daily_budget_usd=budget)
+                self.with_burner(lab)
+                self.qa_spec(lab, qa=("qa/scenarios", "qa/smoke"))
+                (self.tmp / "bin/burner").write_text(FAKE_BURNER.replace("run_dir = ", """db = Path(args[args.index("--target-app") + 1]) / "app.db"
+assert not db.exists(), "the recipe before left it"
+db.write_text("x")
+run_dir = """, 1))
+                lab.stip("run")
+                if budget < 5:
+                    self.assertEqual(lab.state("alpha")["paused"]["stage"], "qa")
+                    self.set_budget(lab, 5)
+                    lab.stip("run")
+                st = lab.state("alpha")
+                self.assertEqual((st["status"], st["proven"], [q["state"] for q in st["qa"]]), ("pr", True, ["passed", "passed"]), st["history"])
+                self.assertNotIn("app.db", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
+                self.assertEqual(len(st["evidence"]), 1, "the build was checked again for a file of its QA")
 
     def test_a_commit_made_during_the_checks_is_not_the_one_they_checked(self):
         lab = Lab(self.tmp, check=f"[ -e {self.tmp / 'once'} ] || {{ touch {self.tmp / 'once'}; "
