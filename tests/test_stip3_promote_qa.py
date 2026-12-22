@@ -82,6 +82,51 @@ class PromoteQaPureTest(unittest.TestCase):
         self.assertIn("`abc1234`", body)
         self.assertNotIn("- `ux/x`", body)
 
+    def test_a_report_path_is_given_from_the_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp).resolve() / "repo"
+            (real / ".stip/state").mkdir(parents=True)
+            (Path(tmp).resolve() / "link").symlink_to(real, target_is_directory=True)
+            link = Path(tmp).resolve() / "link"
+            for root, given in ((real, real), (link, real), (real, link)):  # burner may name the folder by another path
+                self.assertEqual(stip.repo_relative(root, str(given / ".stip/state/promotions/staging/runs/r1/report.md")),
+                                 ".stip/state/promotions/staging/runs/r1/report.md")
+            self.assertEqual(stip.repo_relative(real, "runs/r1/report.md"), "runs/r1/report.md")
+            self.assertEqual(stip.repo_relative(real, str(Path(tmp).resolve() / "elsewhere/r7/report.md")), "…/r7/report.md")
+            self.assertEqual(stip.repo_relative(real, str(real) + "-old/r7/report.md"), "…/r7/report.md")
+
+    def test_a_reason_loses_the_paths_of_the_machine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp).resolve() / "repo"
+            real.mkdir()
+            link = Path(tmp).resolve() / "link"
+            link.symlink_to(real, target_is_directory=True)
+            home = os.path.expanduser("~")
+            for root in (real, link):
+                self.assertEqual(stip.no_machine_path(root, f"unreadable {real}/.stip/state/r1/report.json: [Errno 2] "
+                                                            f"No such file: '{real}/.stip/state/r1/report.json'"),
+                                 "unreadable .stip/state/r1/report.json: [Errno 2] No such file: '.stip/state/r1/report.json'")
+            self.assertEqual(stip.no_machine_path(link, f"fatal: {link}/.stip is locked, see {real}"),
+                             "fatal: .stip is locked, see .")
+            self.assertEqual(stip.no_machine_path(real, f"kept: {real}-old/x and /backup{real}/x"),
+                             f"kept: {real}-old/x and /backup{real}/x")  # another folder is not this repository
+            self.assertEqual(stip.no_machine_path(real, "no scenario was played (3 blocked)"), "no scenario was played (3 blocked)")
+            if home.count(os.sep) >= 2 and not str(real).startswith(home):
+                self.assertEqual(stip.no_machine_path(real, f"sbx: {home}/.sbx/login is missing"), "sbx: ~/.sbx/login is missing")
+
+    def test_what_a_pull_request_shows_keeps_the_result_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            q = {**stip.qa_item("qa/a11y", "error", f"unreadable {root}/.stip/x/report.json: nope", 1, None,
+                                str(root / ".stip/x/report.md")), "effect": "can block"}
+            shown = stip.qa_public(root, q)
+            self.assertEqual((shown["report"], shown["reason"]), (".stip/x/report.md", "unreadable .stip/x/report.json: nope"))
+            self.assertEqual(q["report"], str(root / ".stip/x/report.md"))  # --json and the state keep burner's path
+            self.assertIsNone(stip.qa_public(root, {**q, "report": None})["report"])
+            body = stip.promotion_body("dev", "staging", 2, [], [shown], "abc1234")
+            self.assertNotIn(str(root), body)
+            self.assertIn("report `.stip/x/report.md`", body)
+
 
 class PromoteQaLabTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -168,6 +213,17 @@ class PromoteQaLabTest(unittest.TestCase):
         self.promote()
         block = json.loads(self.prompts(self.calls()[0])[0].read_text())
         self.assertEqual(block, {"command": QA_PROMOTE["command"], "scenarios": [], "pages": ["/", "/about"]})
+
+    def test_the_body_gives_no_path_of_the_machine_and_json_keeps_burners(self):
+        self.configure({**QA_PROMOTE, "recipes": ["qa/a11y"]})
+        out = self.promote(FAKE_QA_GARBAGE="1").stdout
+        self.assertIn("unreadable .stip/state/promotions/staging/runs/run-1/report.json", out)
+        self.assertIn("report `.stip/state/promotions/staging/runs/run-1/report.md`", out)
+        for folder in (str(self.lab.root), str(self.lab.root.resolve()), self.tmp.name):
+            self.assertNotIn(folder, out)
+        q = json.loads(self.promote("--json", FAKE_QA_GARBAGE="1").stdout)["qa"][0]
+        self.assertTrue(Path(q["report"]).is_absolute() and Path(q["report"]).is_file(), q["report"])
+        self.assertIn(str(Path(q["report"]).with_name("report.json")), q["reason"])
 
     def test_a_promotion_that_played_nothing_has_no_verdict(self):
         self.configure({**QA_PROMOTE, "recipes": ["qa/scenarios"]})

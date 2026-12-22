@@ -3938,6 +3938,35 @@ def qa_promotion(s: Stip, target: str, commit: str, sids: list[str], recipes: li
     return results
 
 
+def repo_relative(root: Path, path: str) -> str:
+    """A report's path as a pull request shows it: from the repository, never a path of the machine.
+    A report outside the repository keeps its run folder and its name."""
+    p = Path(path)
+    if not p.is_absolute():
+        return path  # burner gave it from the repository it ran in
+    try:
+        return Path(os.path.realpath(p)).relative_to(os.path.realpath(root)).as_posix()
+    except ValueError:
+        return "/".join(x for x in ("…", p.parent.name, p.name) if x)
+
+
+def no_machine_path(root: Path, text: str) -> str:
+    """A reason as a pull request shows it: a path under the repository is given from it, and
+    the home folder is `~`. A folder that only starts or ends like the repository is left alone."""
+    for base in sorted({str(root), os.path.realpath(root)}, key=len, reverse=True):
+        text = re.sub(r"(?<![\w./~-])" + re.escape(base) + r"(/|(?![\w.-]))", lambda m: "" if m.group(1) else ".", text)
+    home = os.path.expanduser("~")
+    if home.count(os.sep) >= 2:  # a real home folder, not `/` or an unknown one
+        text = re.sub(r"(?<![\w./~-])" + re.escape(home) + r"(?![\w.-])", "~", text)
+    return text
+
+
+def qa_public(root: Path, q: dict) -> dict:
+    """A QA result as a pull request shows it. The state and `--json` keep what burner gave."""
+    return {**q, "report": repo_relative(root, q["report"]) if q["report"] else q["report"],
+            "reason": no_machine_path(root, q["reason"])}
+
+
 def qa_promotion_section(short: str, qa: list[dict]) -> list[str]:
     out = ["", "## QA at promotion", "",
            f"Run on `{short}`, the commit this pull request carried when `promote --qa` ran. A failure counts "
@@ -4012,7 +4041,7 @@ def cmd_promote(s: Stip, a) -> None:
         result["qa_commit"] = git(s.root, "rev-parse", f"{refs[source]}^{{commit}}")
         qa_short = git(s.root, "rev-parse", "--short", result["qa_commit"])
         result["qa"] = qa_promotion(s, a.target, result["qa_commit"], [x["id"] for x in result["specs"]], *qa_kit)
-    body = promotion_body(source, a.target, commits, result["specs"], result["qa"], qa_short)
+    body = promotion_body(source, a.target, commits, result["specs"], [qa_public(s.root, q) for q in result["qa"]], qa_short)
     note = None
     if not commits:
         note = f"Nothing to promote: {a.target} already has every commit of {source}."
