@@ -32,6 +32,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -832,28 +833,42 @@ class Stip:
                 error, run_dir = f"{SANDBOX_NO_REPORT}: {run_dir} is not a folder (exit {r.code}){detail}", None
         applied = ""
         if run_dir is not None:
+            changed = False
             try:
-                metrics = json.loads((run_dir / "report.json").read_text()).get("metrics") or {}
+                report_data = json.loads((run_dir / "report.json").read_text())
+                metrics = report_data.get("metrics") or {}
                 value = metrics.get("cost_usd") if isinstance(metrics, dict) else None
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf"):
                     cost = float(value)
+                changed = sandbox_reports_change(report_data)
             except (OSError, ValueError, AttributeError):
                 pass  # no readable cost: 0, as for an agent CLI that reports none
-            patch = run_dir / "artifacts" / "changes.patch"
-            if patch.is_file() and patch.stat().st_size and patch.read_bytes().strip():
-                # git apply is all or nothing: a patch that fails leaves the worktree as it was
-                p = run(["git", "apply", "--whitespace=nowarn", str(patch.resolve())], wt)
-                if p.code != 0:
-                    error = f"{SANDBOX_BAD_PATCH}: {tail((p.err or p.out).strip(), 1500) or f'git apply exit {p.code}'}"
+            # The agent in the sandbox can write this folder: every file is checked before any is
+            # used, so a link beside a good patch still applies nothing.
+            found: dict[str, bytes | None] = {}
+            for name in (SANDBOX_PATCH, *SANDBOX_REPLIES):
+                found[name], linked = sandbox_file(run_dir, name)
+                if linked:
+                    error = f"{SANDBOX_LINK}: {sandbox_path(run_dir, name)}"
+                    break
+            patch = found.get(SANDBOX_PATCH)
+            if not error and patch is None and changed:
+                error = f"{SANDBOX_NO_PATCH}: {sandbox_path(run_dir, SANDBOX_PATCH)}"
+            if not error and patch and patch.strip():
+                # git apply is all or nothing: a patch that fails leaves the worktree as it was.
+                # It gets the bytes that were checked, never the path, which could change meanwhile.
+                p = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=str(wt), input=patch,
+                                   capture_output=True, check=False)
+                if p.returncode != 0:
+                    said = (p.stderr or p.stdout).decode("utf-8", errors="replace").strip()
+                    error = f"{SANDBOX_BAD_PATCH}: {tail(said, 1500) or f'git apply exit {p.returncode}'}"
                 else:
-                    applied = str(patch)
+                    applied = str(sandbox_path(run_dir, SANDBOX_PATCH))
             if not error:
-                for name in ("reply.json", "summary.md"):
-                    try:
-                        text = (run_dir / "artifacts" / name).read_text()
+                for name in SANDBOX_REPLIES:
+                    if found.get(name) is not None:
+                        text = found[name].decode("utf-8", errors="replace")
                         break
-                    except (OSError, ValueError):
-                        continue
         if error:
             text = error
         (sdir / "output.txt").write_text(r.out + (f"\n--- stderr ---\n{r.err}" if r.err.strip() else ""))
@@ -930,6 +945,67 @@ BUILDER_SANDBOX_NO_BURNER = "builder_sandbox is set but burner is not found"
 SANDBOX_BAD_PATCH = "the sandbox patch did not apply"
 SANDBOX_NO_REPORT = "the sandbox gave no report"
 SANDBOX_REFUSED = "burner refused the run"
+SANDBOX_NO_PATCH = "the sandbox patch is missing"
+SANDBOX_LINK = "the sandbox left a link instead of a file"
+# Where a burner run leaves the builder's work, under its run folder.
+SANDBOX_ARTIFACTS = ("workspace", "evidence", "artifacts")
+SANDBOX_PATCH = "changes.patch"
+SANDBOX_REPLIES = ("reply.json", "summary.md")  # the first one present is the step's reply
+
+
+def sandbox_path(run_dir: Path, name: str) -> Path:
+    return run_dir.joinpath(*SANDBOX_ARTIFACTS, name)
+
+
+def sandbox_reports_change(report) -> bool:
+    """Whether report.json says the builder changed something: it lists artifacts/changes.patch,
+    or metrics.files_changed is above 0."""
+    if not isinstance(report, dict):
+        return False
+    listed = report.get("artifacts")
+    for item in listed if isinstance(listed, list) else []:
+        path = item.get("path") if isinstance(item, dict) else item
+        if path == f"{SANDBOX_ARTIFACTS[-1]}/{SANDBOX_PATCH}":
+            return True
+    metrics = report.get("metrics")
+    n = metrics.get("files_changed") if isinstance(metrics, dict) else None
+    return isinstance(n, (int, float)) and not isinstance(n, bool) and n > 0
+
+
+def sandbox_file(run_dir: Path, name: str) -> tuple[bytes | None, bool]:
+    """One file a sandboxed builder left: `(content, linked)`. The content is None when the file
+    is not there. `linked` is True, with no content, when the file may not be read: it or a
+    folder above it (below the run folder) is a symbolic link, it is not a regular file, or it
+    is not really inside the run folder. The agent in the sandbox writes this folder, so a link
+    there would make the engine read a file of this machine."""
+    here = run_dir
+    parts = (*SANDBOX_ARTIFACTS, name)
+    info = None
+    for i, part in enumerate(parts):
+        here = here / part
+        try:
+            info = os.lstat(here)
+        except FileNotFoundError:
+            return None, False
+        except OSError:
+            return None, True
+        wanted = stat.S_ISREG if i == len(parts) - 1 else stat.S_ISDIR
+        if not wanted(info.st_mode):  # a link, or a fifo, a device, a folder in place of the file
+            return None, True
+    if os.path.realpath(here) != os.path.join(os.path.realpath(run_dir), *parts):
+        return None, True
+    try:
+        fd = os.open(here, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None, True
+    with os.fdopen(fd, "rb") as f:
+        opened = os.fstat(f.fileno())
+        # the file that was checked, not one swapped in between the check and the open
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            return None, True
+        return f.read(), False
+
+
 # The machine mode of the `burner` command: never prompt, events as NDJSON on stdout.
 BURNER_MACHINE_FLAGS = ("--yes", "--json")
 

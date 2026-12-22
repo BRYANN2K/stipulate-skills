@@ -16,8 +16,14 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 #   wrong     a patch that writes a wrong answer
 #   break     a patch that turns the right answer into a wrong one (for a review fix)
 #   summary   the right patch, no reply.json
-#   nopatch   no changes.patch at all
+#   nopatch   no changes.patch at all, and a report that lists none
+#   lost      no changes.patch, and a report that lists it
+#   counted   no changes.patch, and a report whose metrics.files_changed is 2
 #   empty     an empty changes.patch
+#   old       the right patch and reply in <run folder>/artifacts/, where burner does not write them
+#   linksum   the right patch and reply.json, and summary.md as a link to FAKE_OUTSIDE/summary.md
+#   dirpatch  a folder named changes.patch
+#   badreport the right patch and reply, and a report.json that is not JSON
 #   nodone    no done event, a line on stderr, exit 5
 #   noreport  a done event without a report
 #   refuse    like the real CLI given a flag it does not know: a note, the error, the usage, exit 2
@@ -62,7 +68,8 @@ if mode == "noreport":
     print(json.dumps({"type": "done", "exit_code": 1}), flush=True)
     sys.exit(1)
 run_dir = runs / f"run-{calls + 1}"
-(run_dir / "artifacts").mkdir(parents=True)
+art = run_dir / "artifacts" if mode == "old" else run_dir / "workspace" / "evidence" / "artifacts"
+art.mkdir(parents=True)
 
 
 def new_file(path, text):
@@ -81,15 +88,24 @@ if mode == "cifix":
              "@@ -1,2 +1,3 @@\n def answer():\n     return 42\n+# ci ok\n")
 if mode == "empty":
     patch = ""
-if mode not in ("nopatch", "park"):
-    (run_dir / "artifacts" / "changes.patch").write_text(patch)
-(run_dir / "artifacts" / "summary.md").write_text("Wrote answer().\n")
+has_patch = mode not in ("nopatch", "park", "lost", "counted", "dirpatch")
+if has_patch:
+    (art / "changes.patch").write_text(patch)
+if mode == "dirpatch":
+    (art / "changes.patch").mkdir()
+if mode == "linksum":
+    (art / "summary.md").symlink_to(Path(os.environ["FAKE_OUTSIDE"]) / "summary.md")
+else:
+    (art / "summary.md").write_text("Wrote answer().\n")
 reply = {"status": "done", "decisions": [{"decision": f"sandbox call {calls + 1}", "why": "asked"}]}
 if mode == "park":
     reply = {"status": "park", "decisions": [], "question": "Return 42 or 43? Recommended: 42."}
 if mode != "summary":
-    (run_dir / "artifacts" / "reply.json").write_text(json.dumps(reply))
-(run_dir / "report.json").write_text(json.dumps({"metrics": {"cost_usd": 0.25}}))
+    (art / "reply.json").write_text(json.dumps(reply))
+listed = ["summary.md", "reply.json"] + (["changes.patch"] if has_patch or mode == "lost" else [])
+(run_dir / "report.json").write_text("not json" if mode == "badreport" else json.dumps({
+    "metrics": {"cost_usd": 0.25, "files_changed": 2 if has_patch or mode == "counted" else 0},
+    "artifacts": [{"path": f"artifacts/{n}"} for n in listed]}))
 (run_dir / "report.md").write_text("# report\n")
 print(json.dumps({"type": "done", "report": "ignored: an earlier done event"}), flush=True)
 print(json.dumps({"type": "done", "report": str(run_dir / "report.md")}), flush=True)
@@ -177,6 +193,74 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         for n in (2, 3):
             self.assertNotIn("the sandbox", (self.step(lab, f"build-{n}") / "prompt.md").read_text())
         self.assertIsNone(json.loads((self.step(lab, "build-1") / "meta.json").read_text())["sandbox"]["error"])
+
+    def sandbox_of(self, lab: Lab, name: str) -> dict:
+        return json.loads((self.step(lab, name) / "meta.json").read_text())["sandbox"]
+
+    def check_missing(self, mode: str) -> None:
+        lab = self.lab(f"{mode},right")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 2)
+        self.assertTrue(st["proven"])
+        box = self.sandbox_of(lab, "build-1")
+        self.assertEqual(box["error"], "the sandbox patch is missing: "
+                         + str(Path(box["run_dir"]) / "workspace/evidence/artifacts/changes.patch"))
+        self.assertIsNone(box["patch"])
+        self.assertIn(box["error"], (self.step(lab, "build-2") / "prompt.md").read_text())
+        # the reply beside a lost patch is not the step's reply: its decision is not recorded
+        self.assertEqual([d["decision"] for d in st["decisions"]], ["sandbox call 2"])
+
+    def test_a_patch_the_report_lists_and_that_is_missing_is_a_red_attempt(self):
+        self.check_missing("lost")
+
+    def test_a_patch_the_report_counts_and_that_is_missing_is_a_red_attempt(self):
+        self.check_missing("counted")
+
+    def test_the_old_artifacts_folder_is_not_read(self):
+        lab = self.lab("old,right")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 2)
+        self.assertIn("the sandbox patch is missing:", self.sandbox_of(lab, "build-1")["error"])
+        self.assertEqual([d["decision"] for d in st["decisions"]], ["sandbox call 2"])
+
+    def test_a_linked_summary_beside_a_good_patch_applies_nothing(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "summary.md").write_text("host-file-marker\n")
+        lab = self.lab("linksum,right")
+        lab.env["FAKE_OUTSIDE"] = str(outside)
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 2)
+        box = self.sandbox_of(lab, "build-1")
+        self.assertEqual(box["error"], "the sandbox left a link instead of a file: "
+                         + str(Path(box["run_dir"]) / "workspace/evidence/artifacts/summary.md"))
+        self.assertIsNone(box["patch"])
+        self.assertEqual([d["decision"] for d in st["decisions"]], ["sandbox call 2"])
+        self.assertNotIn("host-file-marker", json.dumps(st))
+
+    def test_a_folder_in_place_of_the_patch_is_not_read(self):
+        lab = self.lab("dirpatch,right")
+        lab.spec("alpha")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["attempts"], 2)
+        self.assertIn("the sandbox left a link instead of a file:", self.sandbox_of(lab, "build-1")["error"])
+
+    def test_a_patch_is_applied_when_the_report_cannot_be_read(self):
+        lab = self.lab("badreport")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 1)
+        self.assertTrue(st["proven"])
+        box_meta = json.loads((self.step(lab, "build-1") / "meta.json").read_text())
+        self.assertEqual(box_meta["cost_usd"], 0)
+        self.assertIsNone(box_meta["sandbox"]["error"])
 
     def test_no_done_event_is_a_red_attempt_with_its_reason(self):
         lab = self.lab("nodone,right")

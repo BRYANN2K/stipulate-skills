@@ -1,0 +1,33 @@
+{
+  "id": "sandbox-artifacts",
+  "title": "read the sandboxed builder's work where burner writes it",
+  "type": "fix",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v && python3 -m unittest discover -s tests/acceptance/builder-sandbox -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    "skills/stip-build/**",
+    "skills/stip-define/**",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "tests/**",
+    "docs/stip3.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "python3 -m unittest discover -s tests/acceptance/sandbox-artifacts -p '*_test.py' -v",
+    "scenarios": [
+      "In stip3-lab with builder_sandbox set, run a spec: the builder's step meta.json names the patch under workspace/evidence/artifacts, and the branch has its files.",
+      "Failure path: a burner that writes its patch elsewhere: the attempt is red and says the sandbox patch is missing, with the path."
+    ]
+  }
+}
