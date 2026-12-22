@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "id": "privacy-engineering",
-  "description": "Data minimization and enforceable purpose, consent, retention, and deletion in code.",
-  "explore": "explore.md",
-  "apply": "apply.md",
-  "check": "check.md",
-  "docs": "docs.md"
-}

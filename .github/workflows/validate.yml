@@ -18,9 +18,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python scripts/validate_skills.py
-      - run: python scripts/validate_extensions.py
       - run: python scripts/run_tests.py
-  opencode-plugin:
+  installer:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -33,11 +32,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: npm ci --ignore-scripts
-        working-directory: packages/opencode
-      - run: npm run typecheck
-        working-directory: packages/opencode
-      - run: node --test packages/opencode/tests/*.test.mjs tests/*.mjs
+      - run: node --test tests/*.mjs
   cockpit:
     runs-on: ${{ matrix.os }}
     strategy:

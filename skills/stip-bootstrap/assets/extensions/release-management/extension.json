@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "id": "release-management",
-  "description": "Promises to artifact consumers: semantic versions, curated release notes, deprecation windows, licence hygiene.",
-  "explore": "explore.md",
-  "apply": "apply.md",
-  "check": "check.md",
-  "docs": "docs.md"
-}

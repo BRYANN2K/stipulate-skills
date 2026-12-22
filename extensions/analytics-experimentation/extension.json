@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "id": "analytics-experimentation",
-  "description": "Instrument and measure product impact: success metrics, guardrails, events, dashboards, and A/B tests.",
-  "explore": "explore.md",
-  "apply": "apply.md",
-  "check": "check.md",
-  "docs": "docs.md"
-}

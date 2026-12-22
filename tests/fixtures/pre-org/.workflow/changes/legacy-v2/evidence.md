@@ -1,3 +1,0 @@
-# Evidence
-
-No verification recorded.

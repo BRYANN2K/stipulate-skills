@@ -1,12 +1,6 @@
 __pycache__/
 *.py[cod]
-.workflow/.lock
-.workflow/.workflow-write-*
 node_modules/
-.workflow/.runtime/
-.workflow/local.json
-.workflow/.native-agents.lock
-evals/runs/
 .stip/state/
 .stip/drafts/
 .stip/worktrees/

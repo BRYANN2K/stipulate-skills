@@ -1,6 +1,6 @@
 {
   "name": "stip",
-  "version": "2.2.0",
+  "version": "3.0.0-preview",
   "private": true,
   "description": "The spec-driven framework for coding agents: skills, an engine that proves the work, and a cockpit for your decisions",
   "license": "Apache-2.0",
@@ -17,13 +17,6 @@
     "scripts/",
     "skill-registry.json",
     "LICENSE",
-    "NOTICE.md",
-    "packages/opencode/src/",
-    "packages/opencode/assets/",
-    "packages/opencode/index.ts",
-    "packages/opencode/tui.tsx",
-    "packages/opencode/rpc.ts",
-    "packages/opencode/package.json",
-    "packages/opencode/package-lock.json"
+    "NOTICE.md"
   ]
 }
