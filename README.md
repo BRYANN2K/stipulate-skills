@@ -116,10 +116,20 @@ stip-cockpit   # in your project
 
 <img src="assets/screenshots/cockpit-pr.png" alt="The PR screen: seven criteria proven on the last commit, the evidence, QA and CI, a review with one medium and one low finding, the builder's decisions, and on the right a try checklist at 2 of 4 with the keys to merge or send back." width="100%">
 
-| The contract, beside its tests | An agent at work, live |
-| --- | --- |
-| <img src="assets/screenshots/cockpit-contract.png" width="430" alt="The contract screen: why, scope, out of scope and criteria on the left, and how each criterion is tested on the right."> | <img src="assets/screenshots/cockpit-live.png" width="430" alt="The live screen: the steps of a build on the left, and the agent's words and tools on the right."> |
-| You approve only after scrolling both to the end. Comment on a line, and an agent revises the draft. | Follow each step, or read it again later. |
+<table>
+<tr>
+<th width="50%">The contract, beside its tests</th>
+<th width="50%">An agent at work, live</th>
+</tr>
+<tr>
+<td><img src="assets/screenshots/cockpit-contract.png" width="100%" alt="The contract screen: why, scope, out of scope and criteria on the left, and how each criterion is tested on the right."></td>
+<td><img src="assets/screenshots/cockpit-live.png" width="100%" alt="The live screen: the steps of a build on the left, and the agent's words and tools on the right."></td>
+</tr>
+<tr>
+<td>You approve only after scrolling both to the end. Comment on a line, and an agent revises the draft.</td>
+<td>Follow each step, or read it again later.</td>
+</tr>
+</table>
 
 These captures show a demo project, a link shortener. The look comes from sbx-burner: the two tools are one family. No Go on the machine? `python3 .stip/stip.py tui` is a simpler monitor with no dependency.
 
