@@ -26,6 +26,8 @@ from pathlib import Path
 a = sys.argv[1:]
 log = Path(os.environ["FAKE_GH_LOG"])
 seen = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+closed = Path(str(log) + ".closed")
+is_closed = lambda url: closed.exists() and url in closed.read_text().split()
 with log.open("a") as f:
     f.write(json.dumps(a) + "\n")
 if a[:2] == ["repo", "view"]:
@@ -35,19 +37,20 @@ elif a[:2] == ["pr", "create"]:
         subprocess.run(os.environ["FAKE_ON_CREATE"], shell=True, check=True, stdout=2)
     print(f"https://github.com/o/lab/pull/{1 + sum(1 for x in seen if x[:2] == ['pr', 'create'])}")
 elif a[:2] == ["pr", "list"]:
-    url = os.environ.get("FAKE_STACKED")
-    print(json.dumps([{"url": url}] if url else []))
+    created = [x for x in seen if x[:2] == ["pr", "create"]]
+    urls = [f"https://github.com/o/lab/pull/{n}" for n, x in enumerate(created, 1)
+            if x[x.index("--base") + 1] == a[a.index("--base") + 1]]
+    urls += [os.environ["FAKE_STACKED"]] if os.environ.get("FAKE_STACKED") else []
+    print(json.dumps([{"url": u} for u in urls if not is_closed(u)]))
 elif a[:2] == ["pr", "view"]:
-    closed = Path(str(log) + ".closed")
-    done = closed.exists() and a[2] in closed.read_text().split()
-    print(json.dumps({"state": "CLOSED" if done else "OPEN", "mergedAt": None}))
+    print(json.dumps({"state": "CLOSED" if is_closed(a[2]) else "OPEN", "mergedAt": None}))
 elif a[:2] == ["pr", "close"]:
     if os.environ.get("FAKE_CLOSE_FAILS"):
         sys.stderr.write("HTTP 502\n")
         sys.exit(1)
     if os.environ.get("FAKE_ON_CLOSE"):
         subprocess.run(os.environ["FAKE_ON_CLOSE"], shell=True, check=True)
-    with Path(str(log) + ".closed").open("a") as f:
+    with closed.open("a") as f:
         f.write(a[2] + "\n")
 elif a[:2] == ["pr", "checks"]:
     ci = Path(str(log) + ".ci")
@@ -145,6 +148,10 @@ class RebuildUnitTest(unittest.TestCase):
         self.assertEqual((st["status"], st["proven"]), ("pr", True), p.stdout)
         self.assertEqual([b["branch"] for b in st["previous_builds"]], [f"rejected/alpha-{n + 1}" for n in range(builds)])
         return {**st, "output": p.stdout}
+
+    def set_budget(self, lab: Lab, value) -> None:
+        path = lab.root / ".stip/config.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "daily_budget_usd": value}, indent=2))
 
     def wait_for(self, what, message: str) -> None:
         deadline = time.time() + 60
@@ -503,6 +510,62 @@ class RebuildUnitTest(unittest.TestCase):
         self.assertNotIn("Merge", out)
         del lab.env["FAKE_STACKED"]
         self.rebuilt(lab)
+
+    def test_a_paused_spec_on_a_build_that_was_sent_back_is_not_built(self):
+        lab = self.lab(daily_budget_usd=0.025)  # alpha costs $0.02, the first attempt of beta $0.01
+        self.built(lab)
+        lab.spec("beta", depends_on=["alpha"])
+        lab.plan(beta=["wrong", "right"])
+        lab.stip("run")
+        first = lab.state("beta")
+        self.assertEqual((first["status"], first["base"], first["attempts"]), ("resume", "bot/alpha", 1))
+        self.again(lab)
+        self.set_budget(lab, 10)
+        self.refused(lab, "beta is built on it. Reject it first")
+        self.assertEqual(lab.state("beta")["attempts"], 1, "an attempt was paid on a rejected base")
+        self.assertEqual(lab.state("beta")["status"], "resume")
+        why = "built on the rejected build of alpha: reject beta too, then approve it again"
+        self.assertIn(why, lab.stip("status").stdout)
+        self.assertIn(f"beta: {why}", lab.stip("run", "--dry-run").stdout)
+        lab.stip("reject", "beta", "its base was sent back")
+        lab.stip("approve", "beta")
+        self.rebuilt(lab)
+        beta = lab.state("beta")
+        self.assertEqual((beta["status"], beta["proven"], beta["base"]), ("pr", True, "bot/alpha"), beta["history"])
+        lab.git("merge-base", "--is-ancestor", lab.git("rev-parse", "bot/alpha"), "bot/beta")
+        self.assertIn("return 0", lab.git("show", "rejected/beta-1:src/beta.py"))
+
+    def test_two_stacked_specs_sent_back_are_built_again_once_the_upper_pull_request_is_closed(self):
+        lab = self.lab(github=True)
+        self.built(lab)
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        first = lab.state("beta")
+        self.assertEqual((first["base"], first["pr"]), ("bot/alpha", "https://github.com/o/lab/pull/2"))
+        old = {sid: lab.git("rev-parse", f"bot/{sid}") for sid in ("alpha", "beta")}
+        self.again(lab)
+        lab.stip("reject", "beta", "wrong base")
+        lab.stip("approve", "beta")
+        self.refused(lab, "Rejecting its spec does not close it", f"gh pr close {first['pr']}")
+        self.assertEqual(self.gh("pr", "close"), [])  # an open pull request on the branch: the contract stops there
+        with Path(lab.env["FAKE_GH_LOG"] + ".closed").open("a") as f:  # by hand, as the message said
+            f.write(first["pr"] + "\n")
+        self.rebuilt(lab)
+        beta = lab.state("beta")
+        self.assertEqual((beta["status"], beta["proven"], beta["base"]), ("pr", True, "bot/alpha"), beta["history"])
+        self.assertEqual({sid: lab.git("rev-parse", f"rejected/{sid}-1") for sid in old}, old)
+
+    def test_a_rejected_build_stays_while_a_worker_is_on_a_spec_above_it(self):
+        lab = self.lab()
+        self.built(lab)
+        lab.spec("beta", depends_on=["alpha"])
+        lab.stip("run")
+        self.again(lab)
+        lab.stip("reject", "beta", "wrong base")
+        s = stip.Stip(lab.root)
+        ready, waiting = stip.schedule(s, {"beta"})  # rejected under its worker, which still writes to it
+        self.assertEqual((ready, waiting["alpha"]), ([], "beta is still running on its rejected build: starts once it has ended"))
+        self.assertEqual(stip.schedule(s, set())[0], ["alpha"])
 
     def test_a_hook_that_refuses_the_left_work_does_not_block_the_build(self):
         lab = self.lab()
