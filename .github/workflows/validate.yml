@@ -1,8 +1,9 @@
 name: Core validation
-# A branch with a pull request is tested once, by the pull request.
+# A commit is tested once, by its pull request. A push to stip3 runs nothing:
+# the pull request from stip3 to main tests it.
 on:
   push:
-    branches: [main, stip3]
+    branches: [main]
   pull_request:
 jobs:
   test:
