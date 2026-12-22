@@ -22,19 +22,19 @@ The GitHub launcher installs the complete Stip package for OpenCode v2: seven sk
 Run from the target repository:
 
 ```sh
-npx github:BRYANN2K/stip
+npx "github:BRYANN2K/stip#stip-2"
 ```
 
 For all projects:
 
 ```sh
-npx github:BRYANN2K/stip --global
+npx "github:BRYANN2K/stip#stip-2" --global
 ```
 
 To install the skills for several clients in the same run:
 
 ```sh
-npx github:BRYANN2K/stip --agent opencode codex claude-code
+npx "github:BRYANN2K/stip#stip-2" --agent opencode codex claude-code
 ```
 
 `--yes` selects unattended skills installation. `--dry-run` validates destinations and prints the intended changes without creating files or downloading dependencies. `--no-opencode-plugin` installs only skills and commands; use it for an OpenCode client that does not support the v2 plugin API. Selecting only Codex or Claude Code does not install the OpenCode plugin.
@@ -53,12 +53,12 @@ npx github:BRYANN2K/stip#<revision>
 | --- | --- |
 | `opencode` (the default) | The skills, seven `/stip-*` command files and the native plugin: workflow sidebar, native worker tracking and `/stip-settings`. `--no-opencode-plugin` skips the plugin. |
 | `codex` | The skills only. Grok Build discovers this project-local installation too. |
-| `claude-code` | The skills, then the optional `stipulate` mod. The launcher runs `claude plugin install stipulate --marketplace BRYANN2K/stip --scope project`, or `--scope user` with `--global`. |
+| `claude-code` | The skills, then the optional `stipulate` mod. The launcher runs `claude plugin install stipulate --marketplace BRYANN2K/stip#stip-2 --scope project`, or `--scope user` with `--global`. |
 
 For Claude Code, `--dry-run` prints the exact mod command without running it. If the `claude` CLI is not on the PATH, the launcher prints this line instead; type it at the prompt of a Claude Code terminal session:
 
 ```text
-/plugin install stipulate --marketplace BRYANN2K/stip
+/plugin install stipulate --marketplace BRYANN2K/stip#stip-2
 ```
 
 The launcher has no flag to skip the mod for `claude-code`. Use the skill-only command below if you want the skills alone. Mod scopes, the desktop app and updates are covered in the [Claude Code mod guide](claude-code-plugin.md#install).
@@ -68,7 +68,7 @@ The launcher has no flag to skip the mod for `claude-code`. Use the skill-only c
 The standard skills CLI installs the seven skills without Stip's command wrappers, OpenCode plugin or Claude Code mod:
 
 ```sh
-npx skills add BRYANN2K/stip --skill stip-bootstrap stip-explore stip-validate stip-apply stip-check stip-docs stip-archive --agent codex
+npx skills add "BRYANN2K/stip#stip-2" --skill stip-bootstrap stip-explore stip-validate stip-apply stip-check stip-docs stip-archive --agent codex
 ```
 
 Replace `codex` with `claude-code` or `opencode`, or list several IDs. `--skill '*'` also installs the Stip 3 preview skills. To install only those, run `--skill stip-define stip-build`. The 32 domain extensions travel inside `stip-bootstrap`; bootstrap makes them available in the project, and each change selects its own during explore. This command still needs Node.js. Without Node.js, use the Python installer from a clone, described in the [getting started guide](getting-started.md#3-alternative-install-without-nodejs). For per-client checks, see [client setup](clients.md).

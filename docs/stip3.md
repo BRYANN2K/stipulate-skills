@@ -9,8 +9,8 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
 1. **Install the preview skills** in your project. Pick one of these commands:
 
    ```sh
-   npx skills add BRYANN2K/stip --skill stip-define stip-build --agent claude-code   # preview skills only
-   npx github:BRYANN2K/stip --agent claude-code --preview                          # 2.x skills plus the preview
+   npx skills add "BRYANN2K/stip#stip-2" --skill stip-define stip-build --agent claude-code   # preview skills only
+   npx "github:BRYANN2K/stip#stip-2" --agent claude-code --preview                          # 2.x skills plus the preview
    python3 scripts/install.py --destination <skills folder> --preview              # from a clone, no Node.js
    ```
 

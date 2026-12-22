@@ -35,7 +35,7 @@ test('claude-code installs the mod with project scope by default', t => {
   const result = run(['--agent', 'claude-code']);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(argv('npx'), 'skills step ran first');
-  assert.deepEqual(argv('claude'), ['plugin', 'install', 'stipulate', '--marketplace', 'BRYANN2K/stip', '--scope', 'project']);
+  assert.deepEqual(argv('claude'), ['plugin', 'install', 'stipulate', '--marketplace', 'BRYANN2K/stip#stip-2', '--scope', 'project']);
   assert.match(result.stdout, /\/stip is available/);
 });
 
@@ -61,7 +61,7 @@ test('missing claude prints the /plugin install line and exits 0', t => {
   assert.equal(result.status, 0, result.stderr);
   assert.ok(argv('npx'), 'skills still installed');
   assert.match(result.stdout, /not found/);
-  assert.match(result.stdout, /\/plugin install stipulate --marketplace BRYANN2K\/stip$/m);
+  assert.match(result.stdout, /\/plugin install stipulate --marketplace BRYANN2K\/stip#stip-2$/m);
 });
 
 test('--dry-run shows the claude command and runs nothing', t => {
@@ -69,7 +69,7 @@ test('--dry-run shows the claude command and runs nothing', t => {
   const result = run(['--agent', 'claude-code', '--dry-run']);
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(result.stdout);
-  assert.deepEqual(report.claudeCode.command, ['claude', 'plugin', 'install', 'stipulate', '--marketplace', 'BRYANN2K/stip', '--scope', 'project']);
+  assert.deepEqual(report.claudeCode.command, ['claude', 'plugin', 'install', 'stipulate', '--marketplace', 'BRYANN2K/stip#stip-2', '--scope', 'project']);
   assert.equal(report.claudeCode.scope, 'project');
   assert.equal(argv('npx'), null);
   assert.equal(argv('claude'), null);

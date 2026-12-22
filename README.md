@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **This is Stip 2, archived on 22 December 2026.** This branch keeps the seven skills, the 32 domain extensions, the OpenCode plugin and the Claude Code mod as they were. It gets no more updates.
+>
+> Stip is now [Stip 3](https://github.com/BRYANN2K/stip), and the [migration guide](https://github.com/BRYANN2K/stip/blob/main/docs/migration-stip3.md) says what replaces each skill. To keep using Stip 2: `npx "github:BRYANN2K/stip#stip-2" --agent claude-code`.
+
 <div align="center">
 
 <img src="assets/banner.png" alt="stip. The spec-driven framework for coding agents. You approve the contract; agents build it, the engine proves it. Define, you approve, build, prove, you merge." width="100%">
@@ -15,7 +20,7 @@
 and the engine proves every criterion before you see the pull request.
 
 ```sh
-npx github:BRYANN2K/stip --agent claude-code --preview
+npx "github:BRYANN2K/stip#stip-2" --agent claude-code --preview
 ```
 
 [What Stip is](#what-stip-is) · [Quick start](#quick-start) · [Build while you sleep](#build-while-you-sleep) · [The cockpit](#the-cockpit) · [The seven skills](#the-seven-skills) · [Domain craft](#domain-craft) · [Documentation](#documentation)
@@ -51,7 +56,7 @@ You need **Git**, **Python 3.10+**, **Node.js 22.20+** for the installer, and a 
 1. **Install Stip** from your project's folder:
 
    ```sh
-   npx github:BRYANN2K/stip --agent claude-code --preview
+   npx "github:BRYANN2K/stip#stip-2" --agent claude-code --preview
    ```
 
 2. **Bring an idea** in the chat, and ask to be challenged:

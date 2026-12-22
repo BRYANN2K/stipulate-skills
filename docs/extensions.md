@@ -15,7 +15,7 @@ Bootstrap maps existing foundations. **Selection for a change happens during sti
 ## Complete installation
 
 ```sh
-npx skills add BRYANN2K/stip --skill '*' --agent codex
+npx skills add "BRYANN2K/stip#stip-2" --skill '*' --agent codex
 ```
 
 Then invoke `$stip-bootstrap` in the target project. Its packaged `scripts/setup_stip.py --root /physical/path/to/project` prepares metadata and installs missing catalog packages. Existing configured packages, disabled entries, and customizations are preserved. All packages are available by default; only relevant references are read during exploration and subsequent phases.

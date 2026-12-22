@@ -16,16 +16,16 @@ Use Codex, Claude Code, Grok Build, or OpenCode v2, Node.js/npm for `npx`, Pytho
 
 ### 2. Install the full package
 
-For OpenCode skills **and slash commands together**, run `npx github:BRYANN2K/stip` from the project, or append `--global` for user-wide installation. Then use `/restart` in any already open OpenCode session. Re-run this launcher for updates.
+For OpenCode skills **and slash commands together**, run `npx "github:BRYANN2K/stip#stip-2"` from the project, or append `--global` for user-wide installation. Then use `/restart` in any already open OpenCode session. Re-run this launcher for updates.
 
-To choose clients, add `--agent` followed by one or more of `opencode`, `codex` and `claude-code`, for example `npx github:BRYANN2K/stip --agent codex`. With `claude-code`, the launcher also installs the optional Claude Code mod. The [installer reference](installation.md#what-each-client-gets) lists what each client receives.
+To choose clients, add `--agent` followed by one or more of `opencode`, `codex` and `claude-code`, for example `npx "github:BRYANN2K/stip#stip-2" --agent codex`. With `claude-code`, the launcher also installs the optional Claude Code mod. The [installer reference](installation.md#what-each-client-gets) lists what each client receives.
 
 The alternative below installs skills only:
 
 From your application project directory:
 
 ```sh
-npx skills add BRYANN2K/stip --skill '*' --agent codex
+npx skills add "BRYANN2K/stip#stip-2" --skill '*' --agent codex
 ```
 
 This installs the seven core skills together, including the complete 32-extension catalog bundled inside `stip-bootstrap`. No repository clone or separate extension installation is required. Quote `'*'` to prevent shell expansion.

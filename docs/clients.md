@@ -15,7 +15,7 @@ Stip uses the same seven Agent Skills packages and Python runtime across clients
 From the target project, install for Codex, Claude Code, and OpenCode together:
 
 ```sh
-npx github:BRYANN2K/stip --agent codex claude-code opencode
+npx "github:BRYANN2K/stip#stip-2" --agent codex claude-code opencode
 ```
 
 The launcher installs the native plugin when OpenCode is selected; use `--no-opencode-plugin` for skills and commands only. When `claude-code` is selected, it also runs `claude plugin install stipulate` for the Claude Code mod, at project scope (user scope with `--global`), and prints the `/plugin install` line instead if the `claude` CLI is not on the PATH. [Installer reference](installation.md) covers requirements, scopes, updates, and removal.
@@ -72,9 +72,9 @@ To validate a client interactively: confirm all seven entries, invoke bootstrap,
 Install skills and explicit commands together:
 
 ```sh
-npx github:BRYANN2K/stip
+npx "github:BRYANN2K/stip#stip-2"
 # Or user-wide:
-npx github:BRYANN2K/stip --global
+npx "github:BRYANN2K/stip#stip-2" --global
 ```
 
 The launcher defaults to OpenCode v2 and supports `--agent opencode codex claude-code`, `--yes`, `--dry-run`, and `--no-opencode-plugin`. It checks command and managed plugin collisions before running the pinned skills CLI (1.5.25), copies skill resources out of npm's cache, installs commands, and installs the native plugin unless opted out. Re-run this launcher for updates; its locally packaged source is not a remote source for `npx skills update`. Global command and native plugin installation respect `XDG_CONFIG_HOME`. The plugin includes root entries for local discovery and a `./tui` package export, which OpenCode loads with the server plugin; no configuration file edits are needed.

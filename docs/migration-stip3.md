@@ -41,8 +41,8 @@ Three things have no 2.x equivalent: `stip.py status` (what waits for you), `sti
 1. **Install the preview skills.** The 2.x skills stay as they are. Pick one command:
 
    ```sh
-   npx skills add BRYANN2K/stip --skill stip-define stip-build --agent claude-code   # preview skills only
-   npx github:BRYANN2K/stip --agent claude-code --preview                          # 2.x skills plus the preview
+   npx skills add "BRYANN2K/stip#stip-2" --skill stip-define stip-build --agent claude-code   # preview skills only
+   npx "github:BRYANN2K/stip#stip-2" --agent claude-code --preview                          # 2.x skills plus the preview
    python3 scripts/install.py --destination <skills folder> --preview                          # from a clone, no Node.js
    ```
 
