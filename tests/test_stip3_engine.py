@@ -1139,6 +1139,10 @@ class CiTest(unittest.TestCase):
         with gh(NEVER):
             self.assertTrue(stip.never_started(s, link))
         self.assertEqual(calls, [["gh", "api", "repos/o/lab/actions/jobs/8"]])
+        # The contract reads the runner and the steps, not the conclusion: narrowing it to `cancelled` is the tech lead's call.
+        for conclusion in ("failure", None):
+            with gh({**NEVER, "conclusion": conclusion}):
+                self.assertTrue(stip.never_started(s, link), f"the conclusion {conclusion!r} was read")
         ran = [{**NEVER, "conclusion": "failure", "runner_id": 7, "runner_name": "GitHub Actions 7"},
                {**NEVER, "steps": [{"name": "Set up job", "conclusion": "failure"}]},
                {**NEVER, "status": "queued", "conclusion": None}]
