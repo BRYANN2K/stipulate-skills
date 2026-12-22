@@ -1,8 +1,10 @@
-# Migrating from Stip 2 to Stip 3 (preview)
+# Coming from Stip 2
 
 This guide is for a developer who already uses the seven 2.x skills and the `.workflow/` folder. It says what replaces each skill, how to set Stip 3 up in an existing repository, what to do with a change in progress, and how to back out. [How Stip 3 works](stip3.md) is the reference for everything named here.
 
-Nothing is converted for you: there is no migration script. Stip 3 is a preview that installs next to 2.x, so you can move one feature at a time.
+**Stip 2 is archived since December 2026.** Its seven skills, its domain extensions, the OpenCode plugin and the Claude Code mod live on the [`stip-2` branch](https://github.com/BRYANN2K/stip/tree/stip-2). What you installed keeps working and gets no more updates.
+
+Nothing is converted for you: there is no migration script. Stip 3 installs next to 2.x, so you can close the changes you have open and start the next feature with Stip 3.
 
 ## Who should migrate
 
@@ -12,11 +14,9 @@ Move a feature to Stip 3 when:
 - you can state its acceptance criteria as tests that run from a command line;
 - the repository has Git, Python 3.10+ and an agent CLI (Claude Code by default).
 
-Stay on 2.x for now when:
+Finish on 2.x a change that is already half built: see [Converting an active change](#converting-an-active-change).
 
-- you want to drive each step yourself and inspect the work as it happens;
-- you rely on domain extensions, the organisation files under `.workflow/org/`, or the OpenCode plugin. Stip 3 has no counterpart for them yet;
-- the work cannot be proven by an automated test.
+Know what you leave behind. Stip 3 has no counterpart yet for the domain extensions, the organisation files under `.workflow/org/` and the OpenCode plugin. And it only builds what an automated test can prove.
 
 You do not have to choose for the whole project. See [Running both](#running-both).
 
@@ -38,12 +38,11 @@ Three things have no 2.x equivalent: `stip.py status` (what waits for you), `sti
 
 ## Step by step
 
-1. **Install the preview skills.** The 2.x skills stay as they are. Pick one command:
+1. **Install the two skills.** The 2.x skills you have stay as they are. Pick one command:
 
    ```sh
-   npx skills add BRYANN2K/stip --skill stip-define stip-build --agent claude-code   # preview skills only
-   npx github:BRYANN2K/stip --agent claude-code --preview                          # 2.x skills plus the preview
-   python3 scripts/install.py --destination <skills folder> --preview                          # from a clone, no Node.js
+   npx github:BRYANN2K/stip                                    # for Claude Code; --agent codex or opencode for another client
+   python3 scripts/install.py --destination <skills folder>    # from a clone, no Node.js
    ```
 
 2. **Set the engine up.** `/stip-define` does it on first use. You can also run it yourself, from the repository's root:
@@ -138,9 +137,9 @@ The file must be committed on the base branch. Approval records a hash of the ci
 
 ## Running both
 
-The 2.x skills are unchanged. Stip 3 neither reads nor writes `.workflow/`: its engine keeps everything under `.stip/`, plus the approved tests in `tests/acceptance/<id>/`. The only exception is one you set up yourself, a citation of a file under `.workflow/specs/`, which the engine then reads from the base branch.
+While your last 2.x changes are open, both can run. Stip 3 neither reads nor writes `.workflow/`: its engine keeps everything under `.stip/`, plus the approved tests in `tests/acceptance/<id>/`. The only exception is one you set up yourself, a citation of a file under `.workflow/specs/`, which the engine then reads from the base branch.
 
-So both can live in one repository:
+Meanwhile:
 
 - **Per feature, not per step.** A feature goes through the seven skills or through Stip 3, never half of each. The engines do not know each other: a Stip 3 merge does not archive a 2.x change, and a 2.x archive does not update a contract.
 - **Two sources of truth, so name the current one.** `.workflow/specs/` holds what 2.x accepted, and `.stip/specs/` holds what Stip 3 approved. When both describe the same behaviour, the builders only see what the contract cites.
@@ -187,6 +186,6 @@ Backing out removes Stip 3's own files. `.workflow/` is untouched: Stip 3 never 
    Bash(gh pr merge*)
    ```
 
-5. **Decide what to keep.** The code that Stip 3 merged is ordinary code, and it stays. The tests in `tests/acceptance/<id>/` are ordinary tests: keep them if they are useful. The project inputs are plain Markdown, and Stip 2 ignores them. Remove the `stip-define` and `stip-build` folders from your skills folder if you no longer want the preview skills.
+5. **Decide what to keep.** The code that Stip 3 merged is ordinary code, and it stays. The tests in `tests/acceptance/<id>/` are ordinary tests: keep them if they are useful. The project inputs are plain Markdown, and Stip 2 ignores them. Remove the two skills with `npx skills remove stip-define stip-build`.
 
-6. **Commit.** To come back later, start again at [Step by step](#step-by-step).
+6. **Commit.** To come back later, start again at [Step by step](#step-by-step). To install the 2.x skills again: `npx "github:BRYANN2K/stip#stip-2" --agent claude-code`.

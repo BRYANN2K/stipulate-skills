@@ -5,8 +5,6 @@
 <br>
 
 [![Stip 3](https://img.shields.io/badge/Stip_3-preview-F59E0B?style=flat-square)](#build-while-you-sleep)
-[![Skills](https://img.shields.io/badge/skills-9-1D2027?style=flat-square)](#the-seven-skills)
-[![Domain extensions](https://img.shields.io/badge/domain_extensions-32-1D2027?style=flat-square)](#domain-craft)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-1D2027?style=flat-square)](#quick-start)
 [![License](https://img.shields.io/badge/license-Apache--2.0-1D2027?style=flat-square)](LICENSE)
 [![X — @bryann2k_dev](https://img.shields.io/badge/%40bryann2k__dev-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/bryann2k_dev)
@@ -15,10 +13,10 @@
 and the engine proves every criterion before you see the pull request.
 
 ```sh
-npx github:BRYANN2K/stip --agent claude-code --preview
+npx github:BRYANN2K/stip
 ```
 
-[What Stip is](#what-stip-is) · [Quick start](#quick-start) · [Build while you sleep](#build-while-you-sleep) · [The cockpit](#the-cockpit) · [The seven skills](#the-seven-skills) · [Domain craft](#domain-craft) · [Documentation](#documentation)
+[What Stip is](#what-stip-is) · [Quick start](#quick-start) · [Build while you sleep](#build-while-you-sleep) · [The cockpit](#the-cockpit) · [Your project's files](#your-projects-files) · [Documentation](#documentation)
 
 </div>
 
@@ -32,15 +30,10 @@ Agents write code faster than you can check it. Stip moves your work to the two 
 
 | Part | What it does |
 | --- | --- |
-| **Skills** | Nine Agent Skills carry a tech lead's craft. They interview you, argue back, and turn an idea into criteria, a scope and tests. |
+| **Skills** | Two [Agent Skills](https://agentskills.io) for your coding client. `stip-define` argues with your idea, then turns it into criteria, a scope and tests. `stip-build` starts the night and presents the morning. |
 | **Engine** | A local program in Python's standard library. It locks what you approved, runs the tests itself, counts attempts and cost, and opens the pull request. |
 | **Cockpit** | A terminal app for the decisions only you take. Optional: every key is a command you can type. |
 | **Sandbox** | [sbx-burner](https://github.com/BRYANN2K/sbx-burner) runs the agents, their code and your tries in a disposable VM. Optional. |
-
-There are two ways to work, and one project can use both:
-
-- **[Build while you sleep](#build-while-you-sleep)** (Stip 3, preview). You approve several contracts, the engine builds them unattended, and you review pull requests.
-- **[The seven skills](#the-seven-skills)** (stable). You stay in the chat and take one change at a time from idea to commit.
 
 Stip itself has no account, no server and no telemetry.
 
@@ -51,7 +44,7 @@ You need **Git**, **Python 3.10+**, **Node.js 22.20+** for the installer, and a 
 1. **Install Stip** from your project's folder:
 
    ```sh
-   npx github:BRYANN2K/stip --agent claude-code --preview
+   npx github:BRYANN2K/stip
    ```
 
 2. **Bring an idea** in the chat, and ask to be challenged:
@@ -70,7 +63,7 @@ You need **Git**, **Python 3.10+**, **Node.js 22.20+** for the installer, and a 
 
 The engine's agents are Claude Code by default (`claude -p`); any CLI that reads a prompt on stdin can [replace them](docs/stip3.md#configuration-stipconfigjson).
 
-To drive every step yourself, start with `/stip-bootstrap` instead ([the seven skills](#the-seven-skills)). For Codex or OpenCode, replace `claude-code` with `codex` or `opencode`, or list several. Global installs, dry runs, updates and removal are in the [installation guide](docs/installation.md).
+The skills go to Claude Code by default. For another client, add `--agent codex` or `--agent opencode`, or list several. Global installs, dry runs, updates and removal are in the [installation guide](docs/installation.md).
 
 ## Build while you sleep
 
@@ -89,9 +82,13 @@ What you can count on:
 - **Green means the engine saw it.** A PR is proven when the engine measured its last commit, not when an agent says so.
 - **The contract holds.** An agent's change to the contract, its tests or your reference files (`PRODUCT.md`, `DESIGN.md`…) is undone and costs an attempt.
 - **You set the price.** Each spec has a ceiling in attempts and dollars, and `daily_budget_usd` caps the day.
+- **Changes stay scoped.** A build owns the files its spec lists, and two specs that share a file never build at the same time.
 - **CI is part of the job.** A red required check is rerun once, then fixed on the same PR. `stip.py init --ci github` writes a workflow that tests every merged spec again.
 - **The way to production is written.** `stip.py promote staging`, then `main`, opens a pull request that lists every spec it carries.
-- **Your tools can follow it.** Every action is a command and every state is versioned JSON, so a bot can watch a run and report. The agents the engine starts cannot approve, answer or merge.
+- **Merging is yours.** Stip opens draft pull requests and never merges one by itself. The agents it starts cannot approve, answer or merge.
+- **Your tools can follow it.** Every action is a command and every state is versioned JSON, so a bot can watch a run and report.
+
+One limit to know: the engine runs the tests itself, but a test can still miss the point. That is why you read it before you approve. [Guarantees →](docs/stip3.md#what-the-engine-guarantees)
 
 With [sbx-burner](https://github.com/BRYANN2K/sbx-burner), the night happens behind walls: builders and their tests run in a sandbox (`builder_sandbox`), QA recipes can play your scenarios in a real browser before the PR opens, and `try <id> --run` starts a web app in a sandbox instead of on your machine.
 
@@ -99,7 +96,7 @@ With [sbx-burner](https://github.com/BRYANN2K/sbx-burner), the night happens beh
 
 It is still a preview (`3.0.0-preview`). Not there yet: a failed QA sent back to the builder, the daily budget in the cockpit, scheduled runs (start `run` from cron), and signed cockpit binaries.
 
-[The full guide →](docs/stip3.md) · [What is verified, and what is not →](docs/stip3.md#verified-and-not-yet) · [Migrating from Stip 2 →](docs/migration-stip3.md)
+[The full guide →](docs/stip3.md) · [What is verified, and what is not →](docs/stip3.md#verified-and-not-yet)
 
 ## The cockpit
 
@@ -133,113 +130,33 @@ stip-cockpit   # in your project
 
 These captures show a demo project, a link shortener. The look comes from sbx-burner: the two tools are one family. No Go on the machine? `python3 .stip/stip.py tui` is a simpler monitor with no dependency.
 
-## The seven skills
-
-<img src="assets/workflow.png" alt="The seven skills: bootstrap once per project, then for every change explore, validate, your approval, apply, check, docs and archive. If the contract must change, you approve again; if a criterion fails, the agent fixes it and checks again." width="100%">
-
-Stay in the chat and take one change at a time. **You own the agreement**: you read the spec, edit it or ask for revisions, then approve its current version. A failed check returns to apply; a new requirement returns to validate.
-
-| Skill | What it does | The craft it brings |
-| --- | --- | --- |
-| [stip-bootstrap](skills/stip-bootstrap/SKILL.md) | Adopts a new or existing project. | A **scan** (stack, CI, deploy, docs, doc drift), agreed intent, a **production map**, a glossary and a first change. |
-| [stip-explore](skills/stip-explore/SKILL.md) | Turns an idea into shared understanding. | A **tech-lead interview** in rounds, with a recommended answer to each question. |
-| [stip-validate](skills/stip-validate/SKILL.md) | Turns the discussion into a contract you approve. | `AC-n` criteria, an out-of-scope list, a **walking skeleton** and **vertical slices**, test seams, rollback paths. |
-| [stip-apply](skills/stip-apply/SKILL.md) | Builds within the approved scope. | Prefactoring, then **red, green, refactor** at the agreed seams. |
-| [stip-check](skills/stip-check/SKILL.md) | Reconciles every criterion with current evidence. | A **two-axis review**: the spec, then code health. The failure path is exercised. |
-| [stip-docs](skills/stip-docs/SKILL.md) | Documents the verified behaviour. | A **runbook** (deploy, verify, roll back), "it's working if" signs, release notes and decision records. |
-| [stip-archive](skills/stip-archive/SKILL.md) | Promotes the accepted spec and closes the change. | A scoped local commit that explains why, a **retro**, and what remains before production. |
-
-They work in Codex, Claude Code, Grok Build and OpenCode v2. Start with a chat prompt, such as `$stip-bootstrap` in Codex or `/stip-bootstrap` elsewhere:
-
-```text
-/stip-bootstrap Adopt this repository. Preserve its conventions and map the project.
-/stip-explore Let's add a sign-in flow. Help me define the scope and acceptance criteria.
-```
-
-On our bench, explore interviews score **19.7 out of 20** (14.8 before the craft rewrite), and Stip passes **3 of 3** executable Git tasks where the bare agent passes 1. A bare agent stays faster on tiny one-file scripts. [Report →](docs/evaluations/2026-12-12-token-and-score-optimization.md) · [Baseline →](docs/evaluations/2026-12-11-bench-baseline.md) · [Findings →](docs/evaluations/2026-12-11-bench-findings.md) · [How the bench works →](evals/README.md)
-
-[Walk through a first feature →](docs/getting-started.md#walk-through-your-first-feature)
-
-## Domain craft
-
-**32 optional extensions** for the seven skills. Each one passes on how a practitioner of its domain thinks and judges the work: a posture, reflex questions with recommended answers, a method, pitfalls and a review lens. They are local reference files, not extra skills or executable plugins.
-
-| Family | Extensions |
-| --- | --- |
-| Product and experience | `product-strategy`, `user-research`, `storytelling`, `ux-design`, `visual-design`, `design-system`, `content-design`, `accessibility` |
-| Architecture and engineering | `software-architecture`, `debugging-diagnosis`, `frontend-engineering`, `backend-engineering`, `api-integrations`, `database-engineering`, `mobile-engineering`, `desktop-engineering`, `cli-tooling` |
-| Infrastructure and operations | `cloud-engineering`, `devops-delivery`, `sre-operations`, `release-management` |
-| Data, AI, and assurance | `data-engineering`, `ai-engineering`, `analytics-experimentation`, `quality-engineering`, `security-engineering`, `security-bughunting`, `identity-access`, `privacy-engineering` |
-| Reach and support | `build-in-public`, `seo-discoverability`, `customer-support` |
-
-Bootstrap makes all 32 available; **explore selects** the few a change needs, and the agent reads only their references for the current phase. [Setup, selection and updates →](docs/extensions.md)
-
-## What the engine locks
-
-- **Approval belongs to a version.** Change the contract, and it needs your approval again.
-- **Completion needs evidence.** A missing or failed criterion blocks the next step, and evidence is tied to one commit or snapshot.
-- **Changes stay scoped.** A build owns the files its spec lists. Archive commits exactly the verified paths, and rejects a conflicting Git state.
-- **Publishing is yours.** The seven skills never push or deploy. Stip 3 opens draft pull requests and never merges one by itself.
-
-The limits are real too. With the seven skills, evidence is an attestation: the engine checks its shape and its snapshot, not its truth. In Stip 3 the engine runs the tests itself, but a test can still miss the point, which is why you read it before you approve. [Guarantees and limits →](docs/getting-started.md#guarantees-and-limits)
-
 ## Your project's files
 
 ```text
-AGENTS.md            # Project instructions and workflow guidance
-.stip/               # Stip 3
+PRODUCT.md           # Users, journeys, MVP
+DESIGN.md            # Tokens, screens, voice
+ARCHITECTURE.md      # Technical decisions
+AGENTS.md            # How the team works
+.stip/
   stip.py            # The engine, copied into the project
   config.json        # Base branch, tests, checks, budgets, agents
   specs/<id>/        # Approved contracts
-.workflow/           # The seven skills
-  project.md         # Intent, project map, commands, known gaps
-  config.json        # Available extensions and settings
-  specs/             # Currently accepted behaviour
-  changes/<id>/      # proposal, spec, tasks, evidence, state
-  archive/           # Closed changes
-tests/acceptance/    # Stip 3's locked tests, one folder per spec
+tests/acceptance/    # Their locked tests, one folder per spec
 ```
 
-`PRODUCT.md`, `DESIGN.md`, `ARCHITECTURE.md` and `AGENTS.md` tell the agents what to build. Specs cite them, and no Stip 3 agent may change them. [Stip 3 layout →](docs/stip3.md#your-projects-files) · [Seven-skill layout →](docs/getting-started.md#what-lives-in-your-project)
-
-## Optional integrations
-
-Stip works without them. Codex, and Claude Code without the mod, can delegate to their own [native subagents](docs/native-agents.md).
-
-### OpenCode v2 plugin
-
-`--agent opencode`, the launcher's default, also installs seven `/stip-*` commands and a native plugin: a **workflow sidebar**, native subagent workers, and `/stip-settings` to choose a model per role. It downloads locked JavaScript dependencies and targets OpenCode 2 beta-19296; `--no-opencode-plugin` skips it.
-
-<img src="assets/screenshots/opencode-sidebar.png" alt="Stipulate sidebar showing Bootstrap and Explore complete, Validate awaiting approval, two selected extensions, and no tracked workers yet." width="280">
-
-[Orchestration guide](docs/orchestration.md) · [Panel and settings](docs/opencode-plugin-ui.md)
-
-### Claude Code mod
-
-`--agent claude-code` also installs the `stipulate` mod: a band above the prompt, a `/stip` pane, and workers per role that can run in isolated Git worktrees. **Approval comes only from you**, and workers are denied edits outside their owned paths. These guards coordinate inside Claude Code; they are not an operating-system sandbox. The mod API is early access, qualified on Claude Code 2.1.293, 2.1.294 and 2.1.296.
-
-<img src="assets/screenshots/claude-code-3-apply.jpg" alt="Stip pane in Apply: two Haiku workers running in isolated worktrees with their live steps, a third task ready to delegate, the plan graph and the criteria ruler at 0 of 11." width="600">
-
-[Claude Code mod guide](docs/claude-code-plugin.md) · [Orchestration guide](docs/orchestration.md)
+The four files at the top are yours, and all are optional. They tell the agents what to build: specs cite them, and no agent the engine starts may change them. `stip-define` offers a template for the first three. [Project inputs →](docs/stip3.md#project-inputs)
 
 ## Documentation
 
 | Start here | For |
 | --- | --- |
-| [Stip 3 guide](docs/stip3.md) | The engine, the cockpit, CI, promotion, sandboxes, QA, budgets and configuration. |
-| [Getting started](docs/getting-started.md) | The seven skills: a first feature from idea to archive, troubleshooting, guarantees and limits. |
-| [Installation](docs/installation.md) | Every install variant, client, scope, update and removal. |
-| [Client setup](docs/clients.md) | Per-client installation, commands and verification. |
+| [The Stip guide](docs/stip3.md) | The engine, the cockpit, CI, promotion, sandboxes, QA, budgets and configuration. |
+| [Installation](docs/installation.md) | Clients, scopes, updates and removal. |
 | [Cockpit](packages/cockpit/README.md) | Install, build and verify `stip-cockpit`. |
-| [Migration to Stip 3](docs/migration-stip3.md) | What changes for a project on the seven skills. |
-| [Workflow reference](docs/workflow.md) | Lifecycle commands, contracts, state and evidence. |
-| [Domain extensions](docs/extensions.md) | Package installation, selection and contribution rules. |
-| [Writing for agents](docs/writing-for-agents.md) | How skills and extensions are written: craft, not rules. |
-| [Native orchestration](docs/orchestration.md) | Plans, tools, worker records, runtime commands and rebase. |
-| [Organization as code](docs/org.md) | Roles, tiers, lanes, gates, scorers, `org retro`, and the OFS v0.1 and bench exports. |
-| [Engineering docs standard](docs/engineering-docs-standard.md) | One standard for humans and agents (PRD, TDR, ADR, System Design, Runbook, Postmortem), with [templates](docs/templates/). |
-| [JSON Schemas](schemas/) | Strict 2020-12 schemas for org, roles, scorers, plans, config and extensions, with a [CI guard](docs/ci-guard.yml). |
-| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | Engine changes and validation commands · Boundaries and security reporting. |
+| [Coming from Stip 2](docs/migration-stip3.md) | What replaces each of the seven skills, and what to do with a change in progress. |
+| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | How to change the engine · What it protects, and what it does not. |
+
+**Stip 2 is archived.** The seven skills, the 32 domain extensions, the OpenCode plugin and the Claude Code mod live on the [`stip-2` branch](https://github.com/BRYANN2K/stip/tree/stip-2). They still install from there, and get no more updates.
 
 ## License
 
