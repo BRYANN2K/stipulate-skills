@@ -494,7 +494,7 @@ A spec's `try` in `spec.json` holds:
 | `try.health` | Optional, for a web app: the HTTP path that answers when the app is up. burner checks `/` when it is absent. |
 | `try.pages` | Optional, for a web app: the pages handed to a QA recipe that looks at pages, such as `qa/a11y`. A list of paths starting with `/`, such as `["/", "/stats"]`. See [QA in burner](#qa-in-burner). |
 
-**The sandboxed try.** A PR is code written by a bot overnight, and a try on your machine runs it with your rights. So when `burner` (from sbx-burner) is on `PATH` and the try has a `command` and a `port`, `try <id> --run` does not run the command on your machine. It runs:
+**The sandboxed try.** A PR is code written by a bot overnight, and a try on your machine runs it with your rights. So when `burner` (from sbx-burner, v0.2.0 or later) is on `PATH` and the try has a `command` and a `port`, `try <id> --run` does not run the command on your machine. It runs:
 
 ```sh
 burner preview <folder> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --runs-dir .stip/state/<id>/previews --json
@@ -821,7 +821,7 @@ A command that fails in the sandbox makes a red attempt, as on the host: its exi
 
 The first three end with `Full output: .stip/state/<id>/checks/burner-exec.txt`: the `burner exec` line, its exit code, and all of its stdout and stderr.
 
-The cause is the sandbox or the builder's own change, and burner's error line tells which. Repair the sandbox when it is the sandbox (`sbx login`, or update sbx-burner so that it has `burner exec`). When the builder's change does not install (burner exits 4, for example on a lock file out of sync with its manifest), there is nothing for you to repair: say in the answer what you want done. Then answer the parked spec (`answer <id> "logged in again"`) and `run` again. The work of the parked attempt is still in the worktree, so the next run checks it first, before any builder:
+The cause is the sandbox or the builder's own change, and burner's error line tells which. Repair the sandbox when it is the sandbox (`sbx login`, or `burner update --install` when burner has no `exec` command: it came with v0.2.0). When the builder's change does not install (burner exits 4, for example on a lock file out of sync with its manifest), there is nothing for you to repair: say in the answer what you want done. Then answer the parked spec (`answer <id> "logged in again"`) and `run` again. The work of the parked attempt is still in the worktree, so the next run checks it first, before any builder:
 
 | The checks, after your answer | What happens |
 |---|---|
@@ -839,7 +839,7 @@ The same happens after a review fix and after a CI fix, with one difference: the
 
 **The record.** The step keeps its folder as any other: `prompt.md`, `command.txt` (the `burner run` line), `output.txt` (burner's events) and `meta.json`, which also holds `sandbox`: `{"recipe", "run_dir", "patch", "error"}`. `patch` is the path of the applied patch, under `workspace/evidence/artifacts/`, or `null` when nothing was applied; `error` is the reason from the table above, or `null`. `status --json` gives `builder_sandbox` at the top level: the recipe, or `null`.
 
-**What the sandbox needs.** sbx-burner installed so that `burner` is on `PATH`, with both `burner run` and `burner exec`; `sbx login` run once (without it burner cannot start a sandbox: a builder step ends in `the sandbox gave no report`, and the checks park the spec); and the credentials of the agent burner runs inside the sandbox, set up as sbx-burner documents. The repository must install and test without the network once its dependencies are in place. A sandboxed step is slower than a local one: the sandbox starts and the repository is copied for each step and for each check command.
+**What the sandbox needs.** sbx-burner v0.2.0 or later installed so that `burner` is on `PATH`, with both `burner run` and `burner exec`; `sbx login` run once (without it burner cannot start a sandbox: a builder step ends in `the sandbox gave no report`, and the checks park the spec); and the credentials of the agent burner runs inside the sandbox, set up as sbx-burner documents. The repository must install and test without the network once its dependencies are in place. A sandboxed step is slower than a local one: the sandbox starts and the repository is copied for each step and for each check command.
 
 ## The daily budget
 
