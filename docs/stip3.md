@@ -570,7 +570,7 @@ python3 .stip/stip.py qa <id>
 
 ## Builders in a sandbox
 
-By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back. The acceptance tests and the repository checks, which run the code the builder wrote, run in a sandbox too. So the engine runs none of the builder's code on your machine, with one exception that is yours to close: tracked git hooks, below.
+By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back. The acceptance tests and the repository checks, which run the code the builder wrote, run in a sandbox too. So a run starts none of the builder's code on your machine, unless your own setup does it: git hooks that run files of the repository, or a reviewer that is not `claude`. Those two are yours to close; both are described below.
 
 **Setting it up.** `.stip/config.json` carries `builder_sandbox`, a burner recipe id:
 
@@ -586,13 +586,35 @@ By default a builder is `agents.builder` running on your machine with `--permiss
 |---|---|
 | Every step of the builder, with `burner run`: build attempts, review fixes and CI fixes, with whatever the builder runs (installs, the code, the tests it tries). | The engine itself, with `git` and `gh`: it commits, restores the locked files, opens the PR and reads its CI. |
 | The acceptance tests and the `check` command, with `burner exec`: after each attempt, on the final commit, after a review fix or a CI fix, and for `check <id>`. | `git apply`, which puts the builder's patch into the worktree. It writes files and runs none of them. |
-| | The reviewer (`agents.reviewer`) and the agent that revises a draft (`agents.define`, or `agents.builder` without one). They read code; they do not run it. |
+| | The reviewer (`agents.reviewer`), which can only read: see below. |
+| | The agent that revises a draft (`agents.define`, or `agents.builder` without one). It works on the draft before the spec starts, never in a builder's worktree. |
 | | The acceptance tests of a draft, at `approve` and for `check <id>` before the spec starts: you and the define agent wrote them, and no builder has touched them yet. `verify` also runs where you call it, on code that is already merged. |
 | | The QA recipes and `try <id> --run`: burner already runs those in a sandbox of their own when it is installed (see [QA in burner](#qa-in-burner) and [Trying a PR](#trying-a-pr)). A try without a `port`, or with `--local`, runs on your machine. |
 
-`builder_sandbox` is the one switch for both: without it, the builders and the checks run on your machine as before.
+`builder_sandbox` is the one switch for all of it: without it, the builders and the checks run on your machine as before, and the reviewer keeps its own flags.
 
-**One thing left to you: git hooks.** The engine's own `git commit` and `git push` run your repository's git hooks, on your machine. A builder cannot reach `.git/hooks`: `git apply` refuses a path under `.git`. It can reach a hook that is a tracked file, which is the case when `core.hooksPath` points into the repository (husky sets it up that way): its patch can then change a hook that the engine's next commit runs. Before an unattended run on such a repository, unset `core.hooksPath` in the checkout Stip runs from.
+**The reviewer can only read.** The reviewer reads the builder's work on your machine, in the spec's worktree. With `builder_sandbox`, the engine changes the command of a `claude` reviewer so that it runs nothing from there, for the review of the build and for the review of a CI fix:
+
+- **No settings file** (`--setting-sources=`). A hook in the worktree's `.claude/settings.json` is a command, and a builder can write that file.
+- **Only tools that read** (`--tools=Read,Grep,Glob`): no Bash, no edits, no subagents. A `--tools` or `--setting-sources` of your own in `agents.reviewer` is replaced; the rest of the command is kept.
+- **Your settings, not the builder's.** A relative path in its `--settings` is read from the checkout Stip runs from, not from the worktree.
+
+Two consequences. The reviewer no longer loads the repository's `CLAUDE.md` by itself: it gets the contract, the diff and the inputs the spec cites, and can open any other file, so cite `AGENTS.md` in the spec's `inputs` when the review must follow it. And the engine knows only `claude`'s flags: when `agents.reviewer` is another program, or a wrapper around `claude`, make it read-only yourself.
+
+**One thing left to you: git hooks.** The engine's own `git` commands (`commit`, `push`, `checkout`) run your repository's git hooks, on your machine. A builder cannot write in `.git/hooks`: `git apply` refuses a path under `.git`. But a hook often runs files that are in the repository, and a builder can change those:
+
+- `core.hooksPath` points into the repository, as husky sets it up: the hook itself is a tracked file.
+- A hook in `.git/hooks` reads a tracked file: pre-commit and its `.pre-commit-config.yaml`, lefthook and its `lefthook.yml`, or a hook of yours that calls `npm test` or a script of the repository.
+
+The engine does not turn your hooks off by itself, because some protect you (a scan for secrets before a push) or are needed (git-lfs uploads its files in `pre-push`). When a hook of yours runs files of the repository, turn hooks off in the checkout Stip runs from before an unattended run. The specs' worktrees share that setting:
+
+```sh
+git config --local --get core.hooksPath  # note the value, if there is one
+git config core.hooksPath /dev/null      # no hook runs, neither tracked ones nor those in .git/hooks
+git config --unset core.hooksPath        # after the run; or set the value you noted
+```
+
+What those hooks checked is then left to `check`, which runs in the sandbox, and to the PR's CI. The same care applies to a git filter, diff driver or `core.fsmonitor` of your git config whose command is a file of the repository: `core.hooksPath` does not turn those off.
 
 **The refusal.** With `builder_sandbox` set and no `burner` on `PATH`, `run` exits 1 before it starts anything, with `builder_sandbox is set but burner is not found`. No spec starts and no branch is created. A builder never falls back to the host, and neither do the checks: `check <id>` on a started spec exits 1 with `the sandbox could not run the checks: builder_sandbox is set but burner is not found`. `run --dry-run`, which builds nothing, still answers.
 
@@ -655,9 +677,19 @@ A command that fails in the sandbox makes a red attempt, as on the host: its exi
 
 The first three end with `Full output: .stip/state/<id>/checks/burner-exec.txt`: the `burner exec` line, its exit code, and all of its stdout and stderr.
 
-Repair the sandbox (`sbx login`, or update sbx-burner so that it has `burner exec`), then answer the parked spec (`answer <id> "logged in again"`) and `run` again. The work of the parked attempt is still in the worktree, so the next run checks it first and starts no builder for that: green, it goes on to the review and the PR; red, the next attempt starts with the failing output. `check <id>` runs the same checks without changing the spec, to see whether the sandbox works again; when it does not, `check` exits 1 with the same reason and leaves the spec as it was.
+The cause is the sandbox or the builder's own change, and burner's error line tells which. Repair the sandbox when it is the sandbox (`sbx login`, or update sbx-burner so that it has `burner exec`). When the builder's change does not install (burner exits 4, for example on a lock file out of sync with its manifest), there is nothing for you to repair: say in the answer what you want done. Then answer the parked spec (`answer <id> "logged in again"`) and `run` again. The work of the parked attempt is still in the worktree, so the next run checks it first, before any builder:
 
-The same happens after a review fix and after a CI fix, with one difference: the fix that could not be checked is undone before the spec parks. A review fix is recorded as not fixed (`it could not be checked`), and the review runs again once the spec resumes. A CI fix is not pushed, and the answer sends the next run back to the CI fix, as for a [parked CI fix](#ci-on-the-pr).
+| The checks, after your answer | What happens |
+|---|---|
+| green | The spec goes on to the review and the PR. No attempt is spent. |
+| red | The next attempt starts with your answer and the failing output. |
+| still cannot run | One attempt starts with your answer and what burner printed, to repair what the builder's change broke. If the checks cannot run after it either, the spec parks again: each answer gives one attempt, never a loop. |
+| still cannot run, and burner exits 3 (its code for a machine that is not ready: no sbx, no login) or is not on `PATH` | The spec parks again and no attempt is spent: no builder can repair your machine. |
+| still cannot run, and the spec's budget is spent | The spec parks again and says so. It never becomes a PR whose checks did not run. Finish its branch yourself, or `reject` it. |
+
+`check <id>` runs the same checks without changing the spec, to see whether the sandbox works again; when it does not, `check` exits 1 with the same reason and leaves the spec as it was.
+
+The same happens after a review fix and after a CI fix, with one difference: the fix that could not be checked is undone before the spec parks. A review fix is recorded as not fixed (`it could not be checked`), and the review runs again once the spec resumes. A CI fix is not pushed, and the answer sends the next run back to the CI fix, as for a [parked CI fix](#ci-on-the-pr); the builder of the next fix gets your answer and what burner printed about the last one.
 
 **Why links are refused.** The agent in the sandbox can write the run folder. A link there, such as `reply.json` pointing at a file of your machine, would make the engine read that file and copy it into the spec's record and pull request. So the engine reads these three files only when each is a regular file that really is inside the run folder, and it checks all three before it applies anything.
 
@@ -702,13 +734,13 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `ci_poll_s` | 60 | Seconds between two readings of a PR's checks. See [CI on the PR](#ci-on-the-pr). |
 | `ci_wait_s` | 1800 | The longest a run waits for one PR's CI before it leaves it `pending` for the next run. |
 | `qa_timeout_minutes` | 60 | The longest one burner run of a QA recipe may take before it is stopped and recorded as an `error`. See [QA in burner](#qa-in-burner). |
-| `builder_sandbox` | none | A burner recipe id, such as `dev/agent-dev`: every builder step runs in a sandbox with `burner run`, and its patch is applied to the worktree. The acceptance tests and `check` then run in a sandbox too, with `burner exec`. See [Builders in a sandbox](#builders-in-a-sandbox). |
+| `builder_sandbox` | none | A burner recipe id, such as `dev/agent-dev`: every builder step runs in a sandbox with `burner run`, and its patch is applied to the worktree. The acceptance tests and `check` then run in a sandbox too, with `burner exec`, and a `claude` reviewer can only read files. See [Builders in a sandbox](#builders-in-a-sandbox). |
 | `qa_promote` | none | The promotion QA that `promote <target> --qa` runs: `{"recipes", "command", "port", "health"}`. See [QA at promotion](#qa-at-promotion). |
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
 | `agents.define` | `agents.builder` | The command of the agent that revises a draft from your comments. See [Revising a draft](#revising-a-draft). |
 
-The default agents are `claude -p --permission-mode auto --output-format json --setting-sources project,local --strict-mcp-config`, with `--model sonnet` added for the reviewer. Leaving out the user's settings and MCP servers makes a run behave the same on every machine. It also keeps personal hooks out of the night. Claude Code also reads instruction files from the folders above the repository, for instance `~/.claude/CLAUDE.md` when the project sits under the home folder. So the engine passes `--settings` with `claudeMdExcludes` listing those files, and only the repository's own instructions apply (`"isolate": false` turns this off). The same `--settings` carries the deny rules for the human's commands, with or without `isolate`. An agent command that already has its own `--settings` (JSON or a file, written `--settings X` or `--settings=X`) keeps them: the engine adds the deny rules to its `permissions.deny` and leaves the rest alone, without `claudeMdExcludes`. If those settings cannot be read as a JSON object, the step stops with an error instead of starting an agent without the rules. The engine reads cost, tokens and session from Claude's JSON output. Any other CLI that takes a prompt and prints the agent's reply works too, though without cost or token tracking.
+The default agents are `claude -p --permission-mode auto --output-format json --setting-sources project,local --strict-mcp-config`, with `--model sonnet` added for the reviewer. Leaving out the user's settings and MCP servers makes a run behave the same on every machine. It also keeps personal hooks out of the night. With `builder_sandbox`, the reviewer does not load the project's settings either (see [Builders in a sandbox](#builders-in-a-sandbox)). Claude Code also reads instruction files from the folders above the repository, for instance `~/.claude/CLAUDE.md` when the project sits under the home folder. So the engine passes `--settings` with `claudeMdExcludes` listing those files, and only the repository's own instructions apply (`"isolate": false` turns this off). The same `--settings` carries the deny rules for the human's commands, with or without `isolate`. An agent command that already has its own `--settings` (JSON or a file, written `--settings X` or `--settings=X`) keeps them: the engine adds the deny rules to its `permissions.deny` and leaves the rest alone, without `claudeMdExcludes`. If those settings cannot be read as a JSON object, the step stops with an error instead of starting an agent without the rules. The engine reads cost, tokens and session from Claude's JSON output. Any other CLI that takes a prompt and prints the agent's reply works too, though without cost or token tracking.
 
 The builder ends its reply with `{"status": "done" | "park", "decisions": [{"decision", "why"}], "question"}`. The reviewer ends with `{"verdict": "ok" | "changes", "findings": [{"where", "problem", "severity"}]}`. A reply without that object counts as saying nothing, and the engine's tests still decide.
 
