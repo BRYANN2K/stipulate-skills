@@ -2249,11 +2249,19 @@ def schedule(s: Stip, running: set[str] | None = None,
 
 # ---------- build ----------------------------------------------------------------
 
+# How a builder hands its work over: with commits in the spec's worktree, or as the patch burner takes from a copy.
+# burner forbids a commit there: asked for one, a builder reports the contradiction, or parks on it.
+ON_HOST = {"place": "Work only in this worktree, on branch {branch}. Do not push or merge.",
+           "commits": ", in small commits with conventional messages", "end": ", then commit everything"}
+IN_SANDBOX = {"place": "You work in a sandbox, on a copy of this worktree: work only there. Do not commit, push or merge: leave your "
+                       "changes uncommitted, Stip takes them as a patch and commits them on branch {branch}. This is settled: do "
+                       "not list it as a decision, and never park on it.", "commits": "", "end": ""}
+
 BUILDER_PROMPT = """You are a builder on an unattended Stip run. Nobody can answer a question before the morning, so never wait for one.
 
 Spec: {sid} ({title})
 Worktree: {wt}
-Work only in this worktree, on branch {branch}. Do not push or merge.
+{place}
 
 The contract is .stip/specs/{sid}/contract.md and the acceptance tests are in tests/acceptance/{sid}/. Both are locked: the engine checks their hash and restores them if they change.
 Acceptance command: {acceptance}
@@ -2266,9 +2274,9 @@ Project inputs, locked (only the tech lead changes them; the engine undoes any c
 
 What to do:
 1. Read the contract and the acceptance tests.
-2. Build test-first, in small commits with conventional messages. Fix the code, never the acceptance tests.
+2. Build test-first{commits}. Fix the code, never the acceptance tests.
 3. Run the acceptance command and the repository checks yourself until both pass.
-4. Update the docs listed above so a user can use the feature, then commit everything.
+4. Update the docs listed above so a user can use the feature{end}.
 5. Inside the contract's latitude, decide. Outside it (scope, public API, data migration, new dependency, security), stop and park with your question.
 
 Stay inside this repository: do not contact people or outside services. Stop the processes you start, by their PID; never use pkill or killall.
@@ -2776,8 +2784,10 @@ def diff_lines(wt: Path, st: dict, sid: str) -> int:
 def builder_prompt(s: Stip, sid: str, st: dict, situation: str) -> str:
     wt = Path(st["worktree"])
     spec = s.spec_json(sid, wt)
+    hand_over = IN_SANDBOX if s.builder_sandbox() else ON_HOST
     return BUILDER_PROMPT.format(
-        sid=sid, title=st.get("title", sid), wt=wt, branch=st["branch"],
+        sid=sid, title=st.get("title", sid), wt=wt, place=hand_over["place"].format(branch=st["branch"]),
+        commits=hand_over["commits"], end=hand_over["end"],
         acceptance=s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt),
         check=s.cfg.get("check") or "(none)", files=", ".join(spec.get("files", [])) or "(not listed)",
         docs=", ".join(spec.get("docs", [])) or "(none)", locked=", ".join(s.project_inputs()) or "(none)",

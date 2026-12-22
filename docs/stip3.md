@@ -731,7 +731,7 @@ burner run <recipe> --target <worktree> --prompt-file .stip/state/<id>/steps/NN-
 4. The step's reply is `reply.json` in the same `workspace/evidence/artifacts/` folder when present, else `summary.md` beside it, else nothing. The decisions and a parked question are read from it as from any builder's reply.
 5. The step's cost is `metrics.cost_usd` of `report.json`, 0 when absent. Tokens are not tracked for a sandboxed step.
 
-After the step, the engine commits what the patch left, restores the locked contract, acceptance tests and project inputs, runs the checks in a sandbox (see below), and the reviewer reads the diff. Which agent and which model run inside the sandbox are burner's defaults; `agents.builder` is not used for these steps.
+The prompt of such a step says that the builder commits nothing: burner forbids it, and the patch is the delivery. After the step, the engine commits what the patch left, restores the locked contract, acceptance tests and project inputs, runs the checks in a sandbox (see below), and the reviewer reads the diff. Which agent and which model run inside the sandbox are burner's defaults; `agents.builder` is not used for these steps.
 
 **When the sandbox gives nothing usable.** Nothing is applied, and the step's reply is the reason:
 
