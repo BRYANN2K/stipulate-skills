@@ -52,6 +52,35 @@ def day(offset: int = 0) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + offset * 86400))
 
 
+def kill_during_the_review(lab: Lab, tmp: Path, does: str = "") -> None:
+    """A run that dies in the middle of a review, whose reviewer ran the Python lines `does` first."""
+    path, at, slow = lab.root / ".stip/config.json", tmp / "review.at", tmp / "slow.py"
+    config = path.read_text()
+    slow.write_text(f"import pathlib, time\n{does}\npathlib.Path({str(at)!r}).write_text('')\ntime.sleep(60)\n")
+    agents = {**json.loads(config)["agents"], "reviewer": [sys.executable, str(slow)]}
+    path.write_text(json.dumps({**json.loads(config), "agents": agents}))
+    p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "run"], cwd=lab.root, env=lab.env,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        deadline = time.time() + 60
+        while not at.exists():
+            assert time.time() < deadline and p.poll() is None, "no review started"
+            time.sleep(0.05)
+    finally:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        path.write_text(config)
+
+
+def reviewer_that_also(lab: Lab, tmp: Path, does: str) -> None:
+    """The fake reviewer, after it ran the Python lines `does` in the worktree."""
+    path, also = lab.root / ".stip/config.json", tmp / "also.py"
+    config = json.loads(path.read_text())
+    also.write_text(f"import pathlib, subprocess, sys\n{does}\nsys.exit(subprocess.run({config['agents']['reviewer']!r}).returncode)\n")
+    config["agents"]["reviewer"] = [sys.executable, str(also)]
+    path.write_text(json.dumps(config))
+
+
 class BudgetPureTest(unittest.TestCase):
     def test_dollars_are_written_without_trailing_zeros_or_exponents(self):
         for amount, text in ((0.5, "0.5"), (0.015, "0.015"), (0.001, "0.001"), (10, "10"), (10.0, "10"), (0, "0"),
@@ -127,6 +156,40 @@ class BudgetPureTest(unittest.TestCase):
             self.assertNotIn("waits for its review", stip.ci_label(st))
 
 
+    def repo(self, wt: Path, *steps: list[str]):
+        """A worktree of alpha, and `git` in it, after these git commands."""
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=wt, env={**os.environ, **GIT_ENV},
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        for args in (["init", "-q", "-b", "bot/alpha"], ["commit", "-q", "--allow-empty", "-m", "build"], *steps):
+            git(*args)
+        return types.SimpleNamespace(root=wt), {"id": "alpha", "worktree": str(wt), "branch": "bot/alpha"}, git
+
+    def test_evidence_on_another_branch_proves_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wt = Path(tmp)
+            s, st, git = self.repo(wt, ["switch", "-q", "-c", "mine"], ["commit", "-q", "--allow-empty", "-m", "elsewhere"])
+            head = git("rev-parse", "HEAD")
+            self.assertEqual(stip.settle(s, "alpha", st, True, {"head": head})[0], False)
+            self.assertIn("did not run on the last commit of bot/alpha: mine is checked out there", st["unproven_reason"])
+            (wt / "mine.txt").write_text("not the engine's\n")
+            git("branch", "-q", "-f", "bot/alpha", "HEAD~1")
+            proven = {"head": git("rev-parse", "bot/alpha")}
+            self.assertEqual(stip.settle(s, "alpha", st, True, proven), (True, proven), "its branch did not move")
+            self.assertEqual((git("rev-parse", "mine"), (wt / "mine.txt").exists()), (head, True), "the engine touched another branch")
+
+    def test_what_git_cannot_add_stops_no_sweep(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wt = Path(tmp)
+            s, _, git = self.repo(wt)
+            subprocess.run(["git", "init", "-q", str(wt / "nested")], check=True)  # with no commit, git refuses to add it
+            (wt / "typed.txt").write_text("notes\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                stip.sweep(s, "alpha", wt, "the checks")
+            self.assertEqual(git("show", "refs/stip/swept/alpha:typed.txt"), "notes")
+            self.assertEqual(((wt / "typed.txt").exists(), (wt / "nested/.git").exists()), (False, True))
+
+
 class BudgetTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -152,7 +215,7 @@ class BudgetTest(unittest.TestCase):
     def with_burner(self, lab: Lab, present: bool = True) -> None:
         """Put the fake burner first on PATH, or take every burner off it."""
         bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
+        bin_dir.mkdir(exist_ok=True)
         if present:
             (bin_dir / "burner").write_text(FAKE_BURNER)
             (bin_dir / "burner").chmod(0o755)
@@ -401,6 +464,136 @@ class BudgetTest(unittest.TestCase):
         lab.stip("check", "alpha")  # what the tech lead runs leaves its report for them to read
         self.assertTrue((wt / "report.txt").exists())
 
+    def swept(self, lab: Lab, path: str) -> str:
+        return lab.git("show", f"refs/stip/swept/alpha:{path}")
+
+    def test_what_a_killed_review_left_is_swept_and_not_committed(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        self.set_budget(lab, 1)
+        kill_during_the_review(lab, self.tmp, "pathlib.Path('scratch.txt').write_text('of the reviewer')")
+        self.assertIn("1 uncommitted change(s) swept out of its worktree after the interrupted run", lab.stip("run").stdout)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], self.roles(lab)), ("pr", True, ["builder", "reviewer"]), st["history"])
+        self.assertNotIn("scratch.txt", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
+        self.assertEqual(self.swept(lab, "scratch.txt"), "of the reviewer")
+
+    def test_a_run_killed_after_it_checked_a_commit_goes_on_from_the_same_step(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha", max_attempts=1)  # none is left: from the first step again, the build would end unproven
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        wt = Path(lab.state("alpha")["worktree"])
+        (wt / "NOTES.md").write_text("by hand\n")
+        self.commit_all(lab, wt, "docs: by hand")
+        self.set_budget(lab, 1)
+        kill_during_the_review(lab, self.tmp)
+        self.assertIn("checked again, its branch moved during the pause: green", self.events(lab, "alpha"))
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 1), st["history"])
+        self.assertNotIn("paused", st)
+
+    def test_what_is_typed_while_the_checks_run_is_kept(self):
+        lab = Lab(self.tmp, check=f"touch {self.tmp / 'checking'}; while [ ! -e {self.tmp / 'typed'} ]; do sleep 0.05; done")
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "run"], cwd=lab.root, env=lab.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(lambda: (p.kill(), p.communicate()) if p.poll() is None else None)
+        deadline = time.time() + 60
+        while not (self.tmp / "checking").exists():
+            self.assertLess(time.time(), deadline, "the checks did not start")
+            time.sleep(0.05)
+        (lab.root / ".stip/worktrees/alpha/typed.txt").write_text("during the checks\n")
+        (self.tmp / "typed").write_text("")
+        out = p.communicate(timeout=60)[0]
+        self.assertIn("swept out of its worktree after the checks, kept on refs/stip/swept/alpha", out)
+        self.assertEqual(self.swept(lab, "typed.txt"), "during the checks")
+        self.assertNotIn("typed.txt", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
+        self.assertEqual(lab.state("alpha")["proven"], True)
+
+    def test_a_qa_that_writes_in_the_worktree_holds_nothing_back(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.4)
+        self.with_burner(lab)
+        self.qa_spec(lab, qa=("qa/scenarios", "qa/smoke"))
+        burner = self.tmp / "bin/burner"
+        burner.write_text(burner.read_text() + "\n(Path(args[args.index('--target-app') + 1]) / 'app.db').write_text('x')\n")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["paused"]["stage"], "qa")
+        self.set_budget(lab, 5)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], len(st["qa"])), ("pr", True, 2), st["history"])
+        self.assertNotIn("app.db", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
+        self.assertEqual(len(st["evidence"]), 1, "the build was checked again for a file of its QA")
+
+    def test_a_commit_made_during_the_qa_is_checked_before_the_pr(self):
+        for code, proven in (("alpha.py", False), ("other.py", True)):
+            with self.subTest(code), tempfile.TemporaryDirectory(dir=self.tmp) as tmp:
+                lab = Lab(Path(tmp))
+                self.with_burner(lab)
+                self.qa_spec(lab)
+                burner = self.tmp / "bin/burner"
+                burner.write_text(burner.read_text() + f"""
+import subprocess
+app = Path(args[args.index('--target-app') + 1])
+(app / 'src/{code}').write_text('def answer():\\n    return 0\\n')
+subprocess.run(['git', 'add', '-A'], cwd=app, check=True)
+subprocess.run(['git', 'commit', '-q', '-m', 'by hand, during the QA'], cwd=app, check=True)
+""")
+                lab.stip("run")
+                st = lab.state("alpha")
+                self.assertEqual((st["status"], st["proven"], len(st["evidence"])), ("pr", proven, 2), st["history"])
+                self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "bot/alpha"))
+
+    def test_what_a_reviewer_writes_is_not_in_the_fix_of_its_findings(self):
+        lab = Lab(self.tmp)
+        lab.spec("alpha")
+        lab.plan(alpha=["right", "right"], **{"review:alpha": "changes"})
+        reviewer_that_also(lab, self.tmp, "pathlib.Path('scratch.txt').write_text('of the reviewer')")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["review"]["fixed"]), ("pr", True, True), st["history"])
+        self.assertNotIn("scratch.txt", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
+        self.assertEqual(self.swept(lab, "scratch.txt"), "of the reviewer")
+
+    def test_a_red_commit_made_during_the_review_gets_no_qa(self):
+        lab = Lab(self.tmp)
+        self.with_burner(lab)
+        self.qa_spec(lab)
+        reviewer_that_also(lab, self.tmp, "pathlib.Path('src/alpha.py').write_text('def answer(): return 0')\n"
+                           "subprocess.run(['git', 'commit', '-qam', 'by hand, during the review'], check=True)")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], len(st["evidence"])), ("pr", False, 2), st["history"])
+        self.assertEqual(self.burner_calls(), [], "a QA was paid for on code whose checks are red")
+
+    def test_a_merge_keeps_what_nobody_committed_in_the_worktree(self):
+        lab = Lab(self.tmp)
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        (Path(lab.state("alpha")["worktree"]) / "mine.txt").write_text("notes\n")
+        p = lab.stip("accept", "alpha")
+        self.assertIn("Warning: the merge goes without them. See them with: git diff refs/stip/swept/alpha^", p.stderr)
+        self.assertEqual((lab.state("alpha")["status"], self.swept(lab, "mine.txt")), ("merged", "notes"))
+        self.assertIn("mine.txt", lab.git("diff", "--name-only", "refs/stip/swept/alpha^", "refs/stip/swept/alpha"))
+
+    def test_a_test_edited_before_the_last_attempt_is_not_the_builders_fault(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha", max_attempts=2)
+        lab.plan(alpha=["wrong", "right"])
+        lab.stip("run")
+        test = Path(lab.state("alpha")["worktree"]) / "tests/acceptance/alpha/alpha_test.py"
+        test.write_text("print('debug')\n" + test.read_text())
+        self.set_budget(lab, 1)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 2), st["history"])
+
     def test_an_answer_typed_during_a_pause_reaches_the_next_attempt(self):
         lab = Lab(self.tmp, daily_budget_usd=0.005)
         lab.spec("alpha")
@@ -571,7 +764,7 @@ class BudgetCiTest(unittest.TestCase):
         return lab.git("-C", lab.state("alpha")["worktree"], "rev-parse", "HEAD")
 
     def held_refs(self, lab: Lab) -> str:
-        return lab.git("for-each-ref", "--format=%(refname)", "refs/stip")
+        return lab.git("for-each-ref", "--format=%(refname)", "refs/stip/held")
 
     def fixes(self, lab: Lab) -> int:
         return len([c for c in lab.calls() if c["role"] == "builder" and c["ci_fix"]])
@@ -617,18 +810,8 @@ class BudgetCiTest(unittest.TestCase):
         lab = self.lab(0.025, max_attempts=2)  # the fix used the last attempt: lost, nothing could replace it
         lab.stip("run")
         self.assertEqual(self.held_refs(lab), "refs/stip/held/alpha")
-        agents = json.loads((lab.root / ".stip/config.json").read_text())["agents"]
-        slow, at = self.tmp / "slow.py", self.tmp / "review.at"
-        slow.write_text(f"import pathlib, time\npathlib.Path({str(at)!r}).write_text('')\ntime.sleep(60)\n")
-        self.configure(lab, daily_budget_usd=1, agents={**agents, "reviewer": [sys.executable, str(slow)]})
-        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "run"], cwd=lab.root, env=lab.env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        try:
-            self.wait_for(at.exists, "the held fix was not reviewed")
-        finally:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-        self.configure(lab, agents=agents)
+        self.set_budget(lab, 1)
+        kill_during_the_review(lab, self.tmp)
         lab.stip("run")
         st = lab.state("alpha")
         self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pass", 1), st["history"])
@@ -647,6 +830,59 @@ class BudgetCiTest(unittest.TestCase):
         self.assertEqual((st["status"], st["ci"]["state"], st["ci"]["last_fix"]["kept"]), ("pr", "fail", False), st["history"])
         self.assertEqual((self.fixes(lab), self.reviews(lab), self.held_refs(lab), "paused_fix" in st["ci"]), (1, 2, "", False))
         self.assertNotIn("# ci ok", self.on_origin())
+
+    def test_a_held_fix_github_refuses_is_reviewed_once_and_pushed_later(self):
+        lab = self.lab(0.025, max_attempts=2)
+        lab.stip("run")
+        hook = self.gh_dir / "origin.git/hooks/pre-receive"
+        hook.write_text("#!/bin/sh\necho protected >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.set_budget(lab, 1)
+        for _ in range(3):
+            lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((self.reviews(lab), self.fixes(lab), st["attempts"]), (2, 1, 2), "a refused push was paid for again")
+        self.assertIn("protected", st["ci"]["error"])
+        self.assertIn("(a reviewed fix waits for its push)", lab.stip("status").stdout)
+        self.set_budget(lab, 0.001)  # nothing is left to pay for: the push does not wait for the budget
+        hook.unlink()
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["ci"]["state"], st["ci"]["fixes"], self.reviews(lab)), ("pass", 1, 2), st["history"])
+        self.assertIn("# ci ok", self.on_origin())
+        self.assertEqual(self.held_refs(lab), "")
+
+    def test_no_ci_fix_starts_while_someone_works_in_the_worktree(self):
+        lab = self.lab(0.015, max_attempts=2)
+        lab.stip("run")
+        wt = Path(lab.state("alpha")["worktree"])
+        (wt / "docs/alpha.md").write_text("an hour of the tech lead\n")
+        (wt / "mine.txt").write_text("notes\n")
+        self.set_budget(lab, 1)
+        self.assertIn("alpha: CI red (test), its fix waits: 2 uncommitted change(s) there", lab.stip("run").stdout)
+        self.assertEqual((self.fixes(lab), lab.state("alpha")["attempts"]), (0, 1))
+        self.assertEqual(((wt / "mine.txt").read_text(), (wt / "docs/alpha.md").read_text()), ("notes\n", "an hour of the tech lead\n"))
+        lab.git("-C", str(wt), "checkout", "-q", "docs/alpha.md")
+        (wt / "mine.txt").unlink()
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["ci"]["state"], self.fixes(lab)), ("pass", 1))
+
+    def test_a_spec_waits_while_another_branch_is_checked_out_in_its_worktree(self):
+        lab = self.lab(0.005)
+        self.scenario([{**RED, "bucket": "pass"}])
+        lab.plan(alpha=["wrong", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["paused"]["stage"]), ("resume", "build"))
+        lab.git("-C", st["worktree"], "switch", "-q", "-c", "mine")
+        mine = lab.git("rev-parse", "mine")
+        self.set_budget(lab, 1)
+        self.assertIn("someone works in its worktree: mine is checked out there", lab.stip("run").stdout)
+        self.assertEqual((lab.state("alpha")["attempts"], lab.git("rev-parse", "mine")), (1, mine), "the engine built on another branch")
+        lab.git("-C", st["worktree"], "switch", "-q", "bot/alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["evidence"][-1]["head"]), ("pr", True, lab.git("rev-parse", "origin/bot/alpha")))
 
     def test_a_rejection_typed_as_a_fix_is_put_aside_leaves_no_ref_behind_the_next_approval(self):
         lab = self.lab(0.025)

@@ -1098,6 +1098,7 @@ class CiTest(unittest.TestCase):
         st = lab.state("alpha")
         self.assertEqual((st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), (2, "fail", 0))
         self.assertEqual(self.on_origin("alpha", "lint.cfg"), "")
+        self.assertIn("lint.cfg", lab.git("ls-tree", "-r", "--name-only", "refs/stip/swept/alpha"), "the undone fix is nowhere")
         self.assertFalse((Path(st["worktree"]) / "lint.cfg").exists())
         self.assertEqual(len([c for c in lab.calls() if c["role"] == "reviewer"]), 1, "an empty fix was reviewed")
 

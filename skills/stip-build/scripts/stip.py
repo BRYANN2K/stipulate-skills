@@ -2083,18 +2083,20 @@ def budget_spent(s: Stip) -> tuple[float, float] | None:
     return (spent, budget) if spent >= budget else None
 
 
-def paused_in_use(st: dict) -> str:
-    """Why a spec that the daily budget paused after its build stays where it is: someone works in its
-    worktree, which the review would clean and the QA would test. '' when nobody does. Before a build
-    attempt it does not matter: the attempt goes on from what is there, and commits it."""
+def resume_in_use(st: dict) -> str:
+    """Why a spec that was paused, answered or interrupted stays where it is: someone works in its
+    worktree. '' when nobody does. Another branch checked out there always holds it: the engine would
+    build and test that branch. Uncommitted changes hold it once its build is over; before a build
+    attempt they do not, since the attempt starts from them and commits them."""
     stage, wt = (st.get("paused") or {}).get("stage"), st.get("worktree")
-    if st.get("status") != "resume" or stage not in PAUSE_STAGES or stage == "build" or not (wt and Path(wt).is_dir()):
+    if st.get("status") != "resume" or not (wt and Path(wt).is_dir()):
         return ""
+    built = stage in PAUSE_STAGES and stage != "build"
     try:
-        busy = worktree_in_use(st)
+        busy = worktree_in_use(st) if built else other_branch(st)
     except (StipError, OSError):  # not a worktree any more: the spec's worker says so, not the schedule
         return ""
-    return (f"paused before its {PAUSE_STAGES[stage]}, and someone works in its worktree: {busy} ({wt}). "
+    return (f"{f'paused before its {PAUSE_STAGES[stage]}, and ' if built else ''}someone works in its worktree: {busy} ({wt}). "
             f"Commit or undo it on {st['branch']}, and the next run goes on") if busy else ""
 
 
@@ -2203,7 +2205,7 @@ def schedule(s: Stip, running: set[str] | None = None,
     specs come first, then approved ones by approval time. A spec starts when
     its dependencies are proven and their CI is green, when it touches no file owned by another
     unmerged branch, when the daily budget is not spent, and when a slot is free. A resumed spec does
-    not go on while a build below it is rejected, nor a paused one while someone works in its worktree. A rejected build claims no file, whatever the status of its spec since: the spec claims its files again when its
+    not go on while a build below it is rejected, nor while someone works in its worktree. A rejected build claims no file, whatever the status of its spec since: the spec claims its files again when its
     new build starts. The specs this run could not start (refused) are left out, so they hold neither
     a file nor a slot. `running` is what the run's workers are on; a command outside the run reads it
     from the heartbeat."""
@@ -2259,7 +2261,7 @@ def schedule(s: Stip, running: set[str] | None = None,
                 waiting[sid] = f"{', '.join(above)} is still running on its rejected build: starts once it has ended"
                 continue
         else:
-            stays = sent_back_base(states, st) or paused_in_use(st)
+            stays = sent_back_base(states, st) or resume_in_use(st)
             if stays:
                 waiting[sid] = stays
                 continue
@@ -2669,11 +2671,33 @@ def commit_leftovers(wt: Path, sid: str, label: str, *flags: str) -> None:
         git(wt, "commit", "-q", *flags, "-m", f"chore({sid}): uncommitted work from {label}")
 
 
-def clean_tree(wt: Path) -> None:
-    """Drop changes from a step that must not change files (the review, the checks)."""
-    if git(wt, "status", "--porcelain"):
-        git(wt, "reset", "-q", "--hard", "HEAD")
-        git(wt, "clean", "-q", "-fd")
+def swept_ref(sid: str) -> str:
+    return f"refs/stip/swept/{sid}"
+
+
+def keep_swept(s: Stip, sid: str, wt: Path, step: str) -> None:
+    """Commit the worktree as it is, uncommitted changes included, on refs/stip/swept/<id>: a private
+    ref that is never pushed. Its first parent is the commit checked out, its second what was swept before."""
+    run(["git", "add", "-A", "--ignore-errors"], wt)  # a repository in the worktree, or a file nobody may read, stops nothing
+    last = ref_tip(s, swept_ref(sid))
+    kept = git(wt, "commit-tree", git(wt, "write-tree"), "-p", "HEAD", *(["-p", last] if last else []),
+               "-m", f"stip({sid}): the worktree after {step}, before it was swept")
+    git(wt, "update-ref", swept_ref(sid), kept)
+
+
+def sweep(s: Stip, sid: str, wt: Path, step: str, to: str = "HEAD") -> int:
+    """Bring a worktree to the commit `to`, clean: after a step that must not change files (the checks,
+    a review), or to undo a fix. Someone may have typed there meanwhile, so nothing is destroyed: see
+    keep_swept. Returns how many uncommitted changes left the worktree."""
+    changed = git(wt, "status", "--porcelain").splitlines()
+    if not changed and git(wt, "rev-parse", "HEAD") == git(wt, "rev-parse", to):
+        return 0
+    keep_swept(s, sid, wt, step)
+    git(wt, "reset", "-q", "--hard", to)
+    git(wt, "clean", "-q", "-fd")
+    if changed:
+        say(f"{sid}: {len(changed)} uncommitted change(s) swept out of its worktree after {step}, kept on {swept_ref(sid)}")
+    return len(changed)
 
 
 # With `builder_sandbox`, nothing a builder wrote runs on this machine: the acceptance command and the
@@ -2780,8 +2804,8 @@ def run_check(s: Stip, sid: str, cmd: str, wt: Path) -> tuple[dict, str]:
 def evaluate(s: Stip, sid: str, st: dict, tidy: bool = True) -> tuple[bool, dict]:
     """Run the acceptance tests and the repository checks on the worktree's
     HEAD, and check that the listed docs changed. The engine's own evidence.
-    What the checks write in a clean worktree is no part of the build: it is dropped,
-    unless `tidy` is False. Raises ChecksNotRun when the checks belong in the sandbox
+    What the checks write in a clean worktree is no part of the build: it is swept
+    out, unless `tidy` is False. Raises ChecksNotRun when the checks belong in the sandbox
     and it cannot run them."""
     wt = Path(st["worktree"])
     tidy = tidy and not git(wt, "status", "--porcelain")
@@ -2789,7 +2813,7 @@ def evaluate(s: Stip, sid: str, st: dict, tidy: bool = True) -> tuple[bool, dict
     acc, output = run_check(s, sid, s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt), wt)
     chk = run_check(s, sid, s.cfg["check"], wt)[0] if s.cfg.get("check") else None
     if tidy:
-        clean_tree(wt)
+        sweep(s, sid, wt, "the checks")
     changed = set(git(wt, "diff", "--name-only", st["spec_commit"], "HEAD").splitlines())
     docs_missing = [d for d in spec.get("docs", []) if d not in changed]
     ids = [c["id"] for c in st.get("criteria") or contract_criteria(s.contract_text(sid, st))]
@@ -2886,6 +2910,32 @@ def failed_checks_note(ev: dict) -> str:
     return f"the engine ran the checks and they failed:\n```\n{failure_text(ev)}\n```\nFix the cause."
 
 
+def check_tip(s: Stip, sid: str, st: dict) -> tuple[bool, dict]:
+    """The checks once more, on a commit that no builder made in this run: with the approved contract,
+    tests and project inputs, whatever that commit did to them. The evidence is kept."""
+    restore_contract(s, sid, st)
+    restore_inputs(s, sid, st)
+    ok, ev = evaluate(s, sid, st)
+    st.setdefault("evidence", []).append(ev)
+    return ok, ev
+
+
+def settle(s: Stip, sid: str, st: dict, ok: bool, ev: dict | None) -> tuple[bool, dict | None]:
+    """The verdict a pull request may carry: a proven one has its evidence on the last commit of its
+    branch. What was committed there since the last checks is checked first; what nobody committed is
+    no part of it. Another branch checked out in the worktree is left alone."""
+    wt, elsewhere = Path(st["worktree"]), other_branch(st)
+    if not elsewhere:
+        sweep(s, sid, wt, "its build")
+        if ok and git(wt, "rev-parse", "HEAD") != ev["head"]:
+            ok, ev = check_tip(s, sid, st)
+            if not ok:
+                st["unproven_reason"] = "the final commit failed the checks"
+    if ok and ref_tip(s, f"refs/heads/{st['branch']}") != ev["head"]:
+        ok, st["unproven_reason"] = False, f"the checks did not run on the last commit of {st['branch']}: {elsewhere}"
+    return ok, ev
+
+
 def build_to_pr(s: Stip, sid: str, st: dict) -> None:
     """The attempts, the review, the QA and the PR of one spec, from the stage where the daily
     budget paused it, if it did. When the branch moved during the pause, the checks run again first,
@@ -2900,17 +2950,18 @@ def build_to_pr(s: Stip, sid: str, st: dict) -> None:
         late = [x["text"] for x in st.get("answers", []) if x.get("at", "") >= paused.get("at", "")]
         situation += "\n\nSince then, the tech lead added:\n- " + "\n- ".join(late) if late else ""
     if moved:  # someone committed there since: that code has no verdict yet
-        restore_contract(s, sid, st)
-        restore_inputs(s, sid, st)
-        ok, ev = evaluate(s, sid, st)
-        st.setdefault("evidence", []).append(ev)
-        s.save(sid, st, f"checked again, its branch moved during the pause: {'green' if ok else 'red'}")
-        say(f"{sid}: its branch moved during the pause: checked again, {'green' if ok else 'red'}")
+        ok, ev = check_tip(s, sid, st)
         if ok:
             st.pop("unproven_reason", None)
         else:
             stage, situation = "build", (f"This is attempt {st['attempts'] + 1} of {st['max_attempts']}. Someone committed on "
                                          "the branch while the spec was paused. After that, " + failed_checks_note(ev))
+        st.pop("qa", None)  # played on the code from before
+        # a run that dies during the next step goes on from there, not from the first attempt
+        st["paused"] = {"at": now(), "stage": stage, "proven": ok, **({} if ok else {"situation": situation})}
+        s.save(sid, st, f"checked again, its branch moved during the pause: {'green' if ok else 'red'}")
+        st.pop("paused")
+        say(f"{sid}: its branch moved during the pause: checked again, {'green' if ok else 'red'}")
     if stage == "build":
         ok, ev = build_attempts(s, sid, st, situation)
         if ok is None:
@@ -2918,14 +2969,11 @@ def build_to_pr(s: Stip, sid: str, st: dict) -> None:
     if stage != "qa":
         if not (fix_round if stage == "fix" else review_spec)(s, sid, st, proven=ok):
             return  # paused before the review or before its fix round
-        if ok and git(Path(st["worktree"]), "rev-parse", "HEAD") != ev["head"]:  # the review's fix moved the branch
-            ok, ev = evaluate(s, sid, st)  # evidence on the final commit
-            st.setdefault("evidence", []).append(ev)
-            if not ok:
-                st["unproven_reason"] = "the final commit failed the checks"
+        ok, ev = settle(s, sid, st, ok, ev)  # the review's fix moved the branch
         st.pop("qa", None)  # the QA of an earlier build is not this build's
     if ok and not qa_spec(s, sid, st, resumed=stage == "qa" and not moved):  # a recipe played on other code is played again
         return  # paused before a QA recipe
+    ok, ev = settle(s, sid, st, ok, ev)
     open_pr(s, sid, st, ev, proven=ok)
     if str(st.get("pr", "")).startswith("http"):
         follow_ci_safely(s, sid, st)
@@ -2937,7 +2985,9 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
     paused by the daily budget before an attempt. `situation` is what the attempt a pause
     held back was going to be told."""
     wt = Path(st["worktree"])
-    commit_leftovers(wt, sid, "before this run")  # the tech lead's, or an interrupted attempt's: nothing below may drop it
+    commit_leftovers(wt, sid, "before this run")  # the tech lead's, or an interrupted attempt's: it is where this run starts
+    restore_contract(s, sid, st)
+    restore_inputs(s, sid, st)
     answers = [x["text"] for x in st.get("answers", [])]
     situation = situation or (
         f"This is attempt 1 of {st['max_attempts']}." if not answers else
@@ -3054,7 +3104,7 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> bool:
     say(f"{sid}: fresh review ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "review")
     charge(st, res)
-    clean_tree(wt)
+    sweep(s, sid, wt, "its review")
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
     review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings, "fixed": False}
@@ -3101,7 +3151,7 @@ def fix_round(s: Stip, sid: str, st: dict, proven: bool) -> bool:
         elif green and not tampered:
             review["fixed"] = True
         else:
-            git(wt, "reset", "-q", "--hard", before)
+            sweep(s, sid, wt, "its review fix", before)
             review["fixed"] = False
             broke = "changed locked files" if tampered else "could not be checked" if unchecked else "broke the checks"
             review["undone"] = f"it {broke}"
@@ -3356,9 +3406,10 @@ def ci_failed(ci: dict) -> list[str]:
 
 
 def ci_label(st: dict) -> str:
-    red = ci_failed(st.get("ci") or {})
+    red, held = ci_failed(st.get("ci") or {}), (st.get("ci") or {}).get("paused_fix")
     return (f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
-            + (" (a tested fix waits for its review)" if (st.get("ci") or {}).get("paused_fix") else ""))
+            + ("" if not held else " (a reviewed fix waits for its push)" if held.get("review")
+               else " (a tested fix waits for its review)"))
 
 
 def never_started(s: Stip, link: str) -> bool:
@@ -3531,7 +3582,7 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
             return
         names = ", ".join(ci["no_machine"] if idle else ci_failed(ci))
         head = git(wt, "rev-parse", "HEAD")
-        held = bool(held_fix(s, sid, st))  # a fix the daily budget stopped before its review: only that is left
+        held = held_fix(s, sid, st)  # a fix the daily budget stopped before its review: only that is left
         if ci_stale(s, ci, head):  # the previous commit's red result: neither a rerun nor a fix answers it
             stale_since = stale_since or time.time()
             if time.time() - stale_since < float(s.cfg["ci_wait_s"]):
@@ -3582,13 +3633,14 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
             s.save(sid, st, f"ci red, left to the tech lead: {why}")
             say(f"{sid}: CI red ({names}) and {why}")
             return
-        if pause_ci(s, sid, st, "the review of the CI fix waits" if held else f"CI red ({names}), its fix waits"):
+        if not (held or {}).get("review") and pause_ci(
+                s, sid, st, "the review of the CI fix waits" if held else f"CI red ({names}), its fix waits"):
             return
-        busy = worktree_in_use(st) if held else ""
+        busy = worktree_in_use(st)
         if busy:
             save_once(s, sid, st, "ci fix waits: someone works in its worktree")
-            say(f"{sid}: the tested CI fix still waits for its review: {busy} ({st['worktree']}). "
-                f"Commit or undo it on {st['branch']}, and the next run goes on")
+            say(f"{sid}: {'the tested CI fix still waits for its review' if held else f'CI red ({names}), its fix waits'}: "
+                f"{busy} ({st['worktree']}). Commit or undo it on {st['branch']}, and the next run goes on")
             return
         outcome, note = ci_fix(s, sid, st, note)
         if outcome in {"parked", "stop"}:
@@ -3648,6 +3700,7 @@ def drop_outside(s: Stip, sid: str, st: dict, before: str) -> list[str]:
     if not outside:
         return []
     subjects = git(wt, "log", "--reverse", "--format=- %s", f"{before}..HEAD")
+    keep_swept(s, sid, wt, "its CI fix")  # what is undone below stays there
     git(wt, "reset", "-q", "--soft", before)
     for rel in outside:
         if run(["git", "cat-file", "-e", f"{before}:{rel}"], wt).code == 0:
@@ -3672,7 +3725,7 @@ def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
     say(f"{sid}: fresh review of the CI fix ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "ci-review")
     charge(st, res)
-    clean_tree(wt)
+    sweep(s, sid, wt, "the review of its CI fix")
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
     review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings}
@@ -3709,15 +3762,17 @@ def held_ref(sid: str) -> str:
     return f"refs/stip/held/{sid}"
 
 
+def other_branch(st: dict) -> str:
+    """What is checked out in the spec's worktree when it is not the spec's branch, or ''."""
+    branch = git(Path(st["worktree"]), "rev-parse", "--abbrev-ref", "HEAD")
+    return "" if branch == st["branch"] else f"{'a detached commit' if branch == 'HEAD' else branch} is checked out there"
+
+
 def worktree_in_use(st: dict) -> str:
     """What someone is doing in the spec's worktree, so that the engine leaves it alone; empty when
-    it is as the engine left it. Only asked while a fix is held: the engine left the tree clean then."""
-    wt = Path(st["worktree"])
-    branch = git(wt, "rev-parse", "--abbrev-ref", "HEAD")
-    if branch != st["branch"]:
-        return f"{'a detached commit' if branch == 'HEAD' else branch} is checked out there"
-    changed = git(wt, "status", "--porcelain").splitlines()
-    return f"{len(changed)} uncommitted change(s) there" if changed else ""
+    it is as the engine left it: on the spec's branch and clean, after a pause as on an open PR."""
+    changed = git(Path(st["worktree"]), "status", "--porcelain").splitlines()
+    return other_branch(st) or (f"{len(changed)} uncommitted change(s) there" if changed else "")
 
 
 def held_fix(s: Stip, sid: str, st: dict) -> dict | None:
@@ -3795,8 +3850,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
         commit_leftovers(wt, sid, f"the CI fix, attempt {n}")
 
     def back(status: str, event: str) -> None:
-        git(wt, "reset", "-q", "--hard", before)
-        git(wt, "clean", "-q", "-fd")
+        sweep(s, sid, wt, f"its CI fix, attempt {n}", before)
         ci.pop("fix_from", None)
         st["status"] = status
         # the attempt, its cost and its decisions count even when the fix is not kept
@@ -3845,7 +3899,8 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
         return "parked", ""
     if not ok:
         return undo(f"the engine ran the checks after it and they failed:\n```\n{failure_text(ev)}\n```")
-    hit = budget_spent(s)
+    review = (held or {}).get("review")  # it passed, and GitHub refused the push: only the push is left
+    hit = None if review else budget_spent(s)
     if hit:
         # The builder's fix is paid for and green: it is kept aside, unpushed, and the next run
         # with budget left has it reviewed before anything reaches the PR.
@@ -3855,7 +3910,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
         back("pr", paused_event(hit[1]))
         say(f"{sid}: the review of the CI fix waits: the daily budget (${usd(hit[1])}) is spent")
         return "stop", ""
-    review = review_fix(s, sid, st, before, names)
+    review = review or review_fix(s, sid, st, before, names)
     real = [f for f in review["findings"] if str(f.get("severity", "")).lower() in {"high", "medium"}]
     if real:
         listing = "\n".join(f"- [{f.get('severity', '?')}] {f.get('where', '?')}: {f.get('problem', '')}" for f in real)
@@ -3863,6 +3918,8 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
     p = run(["git", "push", "-q", "origin", st["branch"]], wt)
     if p.code != 0:
         ci["error"] = "the CI fix was not pushed: " + tail(p.err.strip(), 400)
+        if held:
+            ci["paused_fix"]["review"] = review  # it stays held: the next run only pushes it
         back("pr", "ci fix not pushed")
         say(f"{sid}: {ci['error']}")
         return "stop", ""
@@ -3890,7 +3947,8 @@ def follow_ci_safely(s: Stip, sid: str, st: dict) -> None:
         ci = st.setdefault("ci", {})
         before = ci.pop("fix_from", None)
         if before:  # a fix was under way: drop it, the PR's branch is unchanged
-            run(["git", "reset", "-q", "--hard", before], Path(st["worktree"]))
+            with contextlib.suppress(StipError, OSError):
+                sweep(s, sid, Path(st["worktree"]), "a CI fix that failed", before)
         ci["error"] = f"{type(e).__name__}: {e}"
         if st.get("status") == "building":
             st["status"] = "pr"
@@ -3903,8 +3961,7 @@ def resume_ci(s: Stip, sid: str, st: dict) -> None:
     ci, wt = st["ci"], Path(st["worktree"])
     before = ci.pop("fix_from", None)
     if before:
-        git(wt, "reset", "-q", "--hard", before)
-        git(wt, "clean", "-q", "-fd")
+        sweep(s, sid, wt, "a CI fix that was interrupted", before)
     if ci.pop("parked", False):
         ci["answered"] = True  # for every fix until the CI passes, in this run or a later one: nothing may read it before
     st["status"] = "pr"
@@ -4002,9 +4059,11 @@ def cmd_run(s: Stip, a) -> None:
             if st["status"] == "building":
                 with contextlib.suppress(TakenOver), s.hold(st["id"], "building", st):
                     wt = Path(st["worktree"])
-                    with contextlib.suppress(StipError, OSError):  # not committed, the spec waits: see paused_in_use
-                        # it had just gone on from a pause: what is on its branch, uncommitted, is that step's work
-                        if st.get("paused") and git(wt, "rev-parse", "--abbrev-ref", "HEAD") == st["branch"]:
+                    with contextlib.suppress(StipError, OSError):  # left there, the spec waits: see resume_in_use
+                        # it had just gone on from a pause: what is on its branch, uncommitted, is that step's
+                        if (st.get("paused") or {}).get("stage") in {"review", "qa"} and not other_branch(st):
+                            sweep(s, st["id"], wt, "the interrupted run")
+                        elif st.get("paused") and not other_branch(st):  # a builder was at work
                             commit_leftovers(wt, st["id"], "the interrupted run")
                     st["status"] = "resume"
                     s.save(st["id"], st, "previous run interrupted")
@@ -4510,6 +4569,7 @@ def qa_spec(s: Stip, sid: str, st: dict, resumed: bool = False) -> bool:
         if shutil.which("burner") and pause(s, sid, st, "qa", proven=True):
             return False
         q, cost = qa_safely(s, sid, recipe, wt, t)
+        sweep(s, sid, wt, f"its QA {recipe}")
         st["qa"].append(q)
         charge_qa(st, cost)
         save_paid(s, sid, st, f"qa {recipe}: {q['state']}", f"qa {recipe}", lambda late: charge_qa(late, cost))
@@ -4588,6 +4648,15 @@ def merge_message(s: Stip, sid: str, st: dict) -> tuple[str, str]:
     return title, contract_section(s.contract_text(sid, st), "Why")
 
 
+def remove_worktree(s: Stip, sid: str, st: dict) -> None:
+    """Remove the worktree of a spec that is being merged. What nobody committed there is not in the merge: it is kept, and told."""
+    wt = Path(st["worktree"])
+    with contextlib.suppress(StipError, OSError):  # a folder git no longer knows as a worktree
+        if (wt / ".git").exists() and sweep(s, sid, wt, "the merge"):
+            print(f"Warning: the merge goes without them. See them with: git diff {swept_ref(sid)}^ {swept_ref(sid)}", file=sys.stderr)
+    git(s.root, "worktree", "remove", "--force", str(wt), check=False)
+
+
 def cmd_accept(s: Stip, a) -> None:
     st = s.load(a.id)
     if st["status"] != "pr":
@@ -4636,7 +4705,7 @@ def cmd_accept(s: Stip, a) -> None:
     title, why = merge_message(s, a.id, st)
     if pr.startswith("http"):
         # the branch must not be checked out in a worktree when gh deletes it
-        git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
+        remove_worktree(s, a.id, st)
         method, n = merge_method(s), pr_number(pr)
         # a rebase keeps the branch's own commits: there is no merge message to write
         subject = ["--subject", f"{title} (#{n})" if n else title, "--body", why] if method != "rebase" else []
@@ -4659,7 +4728,7 @@ def cmd_accept(s: Stip, a) -> None:
         if git(s.root, "status", "--porcelain", "--untracked-files=no"):
             raise StipError("The main checkout has uncommitted changes.")
         git(s.root, "merge", "--no-ff", "-q", st["branch"], "-m", title, *(["-m", why] if why else []))
-        git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
+        remove_worktree(s, a.id, st)
     git(s.root, "branch", "-D", st["branch"], check=False)
     release_held_fix(s, a.id, st)
     st["status"] = "merged"
@@ -4784,7 +4853,7 @@ def cmd_status(s: Stip, a) -> None:
             "rejected": f"sent back: {st.get('rejection', '')}",
             "error": f"error: {st.get('error', '')}",
             "changed": changed_detail(st, s.base),
-            "resume": sent_back_base(by_id, st) or paused_in_use(st) or resume_detail(st),
+            "resume": sent_back_base(by_id, st) or resume_in_use(st) or resume_detail(st),
         }.get(status, waiting.get(sid, ""))
         detail += input_warning(s, st)
         print(f"{sid:<24} {status:<9} {st.get('attempts', 0)}/{st.get('max_attempts', '-'):<4} "
