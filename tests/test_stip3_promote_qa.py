@@ -25,7 +25,8 @@ with log.open("a") as f:
     f.write(json.dumps(args) + "\n")
 run_dir = Path(args[args.index("--runs-dir") + 1]) / f"run-{calls + 1}"
 run_dir.mkdir(parents=True)
-(run_dir / "report.json").write_text('{"metrics": {"scenarios_passed": 3, "scenarios_failed": 0, "scenarios_blocked": 1}}')
+(run_dir / "report.json").write_text("{nope" if os.environ.get("FAKE_QA_GARBAGE") else os.environ.get("FAKE_QA_REPORT")
+    or '{"metrics": {"scenarios_passed": 3, "scenarios_failed": 0, "scenarios_blocked": 1}}')
 (run_dir / "report.md").write_text("# report\n")
 print(json.dumps({"type": "done", "report": str(run_dir / "report.md")}), flush=True)
 """
@@ -104,6 +105,18 @@ class PromoteQaLabTest(unittest.TestCase):
 
     def calls(self) -> list[list[str]]:
         return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def promote(self, *args: str, **env: str):
+        return self.lab.stip("promote", "staging", "--qa", "--dry-run", *args, env={**self.env, **env})
+
+    def test_a_promotion_that_played_nothing_has_no_verdict(self):
+        self.configure({**QA_PROMOTE, "recipes": ["qa/scenarios"]})
+        void = '{"metrics": {"scenarios_total": 0, "scenarios_passed": 0, "scenarios_failed": 0, "scenarios_blocked": 0}}'
+        p = self.promote(FAKE_QA_REPORT=void)
+        self.assertIn("| qa/scenarios | error | 0 passed, 0 failed, 0 blocked | can block |", p.stdout)
+        self.assertIn("- `qa/scenarios`: no scenario was played; report `", p.stdout)
+        self.assertIn("promotion QA qa/scenarios: error, 0 passed, 0 failed, 0 blocked (no scenario was played)", p.stderr)
+        self.assertEqual(len(self.calls()), 1)
 
     def test_the_inputs_the_health_and_the_runs_dir_reach_burner(self):
         self.configure({**QA_PROMOTE, "health": "/up"}, **{"PRODUCT.md": "# P\n", "DESIGN.md": "# D\n"})

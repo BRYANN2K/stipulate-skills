@@ -3155,6 +3155,9 @@ def try_in_sandbox(s: Stip, sid: str, st: dict, wt: Path, t: dict, burner: str) 
 QA_RECIPE = re.compile(r"[a-z0-9-]+/[a-z0-9-]+\Z")
 QA_ONCE = "failed once, passed on the second run"
 QA_NO_BURNER = "burner not found"
+QA_NOT_PLAYED = "no scenario was played"
+QA_NOT_CHECKED = "burner reports nothing checked"
+QA_SCENARIO_METRICS = ("scenarios_passed", "scenarios_failed", "scenarios_blocked")
 
 
 def qa_recipes(spec: dict) -> list[str]:
@@ -3205,9 +3208,28 @@ def qa_counts(report: dict) -> dict:
             "blocked": qa_count(metrics.get("scenarios_blocked")) or 0}
 
 
+def qa_unchecked(report: dict, counts: dict) -> str:
+    """Why a report that shows no failure still gives no verdict: it says it checked nothing.
+    "" when it checked something, and when it has no number to tell from: then the failed count
+    decides alone. A recipe that only counts problems must also say how much it checked."""
+    if counts["failed"]:
+        return ""
+    metrics = report.get("metrics") if isinstance(report.get("metrics"), dict) else {}
+    if any(k in metrics for k in QA_SCENARIO_METRICS):
+        if counts["passed"]:
+            return ""
+        return QA_NOT_PLAYED + (f" ({counts['blocked']} blocked)" if counts["blocked"] else "")
+    numbers = {k: v for k, v in metrics.items()
+               if k != "cost_usd" and isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if not numbers or any(v > 0 for v in numbers.values()):
+        return ""
+    return f"{QA_NOT_CHECKED}: no finding, and no count of its report is over 0 ({', '.join(sorted(numbers))})"
+
+
 def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[Path],
             runs_dir: Path) -> tuple[dict | None, str | None, str]:
-    """One `burner run`: its counts, the path of its report.md, and why there are no counts."""
+    """One `burner run`: its counts, the path of its report.md, and why it gives no verdict
+    ("" when it gives one). A report that checked nothing has counts and no verdict."""
     cmd = [burner, "run", recipe, "--target-app", str(wt), "--app-cmd", str(t["command"]), "--app-port", str(t["port"])]
     if t.get("health"):
         cmd += ["--app-health", str(t["health"])]
@@ -3235,9 +3257,11 @@ def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[
         return None, None, f"burner ended without a report (exit {r.code}){detail}"
     path = Path(report) if Path(report).is_absolute() else s.root / report
     try:
-        return qa_counts(json.loads(path.with_name("report.json").read_text())), report, ""
+        data = json.loads(path.with_name("report.json").read_text())
+        counts = qa_counts(data)
     except (OSError, ValueError) as e:
         return None, report, f"unreadable {path.with_name('report.json')}: {tail(str(e), 200)}{detail}"
+    return counts, report, qa_unchecked(data, counts)
 
 
 def qa_recipe(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
@@ -3264,11 +3288,11 @@ def qa_rounds(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: lis
     for n in (1, 2):
         tell(n)
         counts, report, why = qa_once(s, burner, recipe, wt, t, prompts, runs_dir)
-        if counts is None:
+        if why:  # no verdict: no readable report, or one that says nothing was checked. It is not run again
             if first:  # the failure neither reproduced nor went away: keep what the first run saw
                 return qa_item(recipe, "error", f"the first run failed, the second gave no verdict: {why}", n,
                                first[0], report or first[1])
-            return qa_item(recipe, "error", why, n, None, report)
+            return qa_item(recipe, "error", why, n, counts, report)
         if not counts["failed"]:
             return qa_item(recipe, "passed", QA_ONCE if first else "", n, counts, report)
         first = first or (counts, report)
