@@ -673,6 +673,7 @@ class Stip:
         self.events_path = self.state_dir / "events.ndjson"
         self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
         self.budget_hit: tuple[float, float] | None = None  # (spent, budget) when the daily budget paused a spec of this run
+        self.blocked: set[str] = set()  # specs whose agent could not start: this run does not start them again
         self.no_machine_reruns: dict[str, int] = {}  # per spec, for this command: see follow_ci
         self.held = threading.local()  # the spec this thread works on, and the status it left it with: see hold
 
@@ -957,7 +958,7 @@ class Stip:
         write_json(live_path, live)
         last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
         detail = (": " + tail("\n".join(last), 500)) if last else ""
-        text, cost, error, run_dir, refused = "", 0.0, "", None, ""
+        text, cost, error, run_dir, refused, blocked = "", 0.0, "", None, "", ""
         report = done[-1].get("report") if done else None
         if r.timed_out:
             error = f"{SANDBOX_NO_REPORT}: burner ran longer than the step timeout{detail}"
@@ -986,6 +987,9 @@ class Stip:
                 changed = sandbox_reports_change(report_data)
             except (OSError, ValueError, AttributeError):
                 pass  # no readable cost: 0, as for an agent CLI that reports none
+            agent_log = sandbox_file(run_dir, SANDBOX_AGENT_LOG, SANDBOX_LOGS)[0]
+            if agent_log and not cost:
+                blocked = could_not_start(agent_log.decode("utf-8", errors="replace"))
             # The agent in the sandbox can write this folder: every file is checked before any is
             # used, so a link beside a good patch still applies nothing.
             found: dict[str, bytes | None] = {}
@@ -1023,7 +1027,7 @@ class Stip:
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
         return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost, "tokens": no_tokens(),
                 "seconds": r.seconds, "err": r.err, "step": sdir.name, "sandbox_error": error,
-                "sandbox_refused": refused}
+                "sandbox_refused": refused, "blocked": blocked}
 
     def agent(self, role: str, prompt: str, cwd: Path, sid: str, kind: str) -> dict:
         """Start one agent process for one step and keep a record of it:
@@ -1083,7 +1087,8 @@ class Stip:
                 "session_id": session}
         (sdir / "meta.json").write_text(json.dumps(meta, indent=2))
         return {"text": text, "code": r.code, "timed_out": r.timed_out, "cost": cost, "tokens": tokens,
-                "seconds": r.seconds, "err": r.err, "step": sdir.name}
+                "seconds": r.seconds, "err": r.err, "step": sdir.name,
+                "blocked": "" if r.timed_out else could_not_start(r.out)}
 
 
 TOKEN_KEYS = ("in", "out", "cache")
@@ -1097,6 +1102,34 @@ SANDBOX_LINK = "the sandbox left a link instead of a file"
 SANDBOX_ARTIFACTS = ("workspace", "evidence", "artifacts")
 SANDBOX_PATCH = "changes.patch"
 SANDBOX_REPLIES = ("reply.json", "summary.md")  # the first one present is the step's reply
+# Where burner keeps what the agent's command printed, under the same run folder.
+SANDBOX_LOGS = ("logs",)
+SANDBOX_AGENT_LOG = "agent.log"
+BLOCKED_MESSAGE = 300  # characters of an agent's message that the history and the status show
+
+
+def could_not_start(out: str) -> str:
+    """Why the agent that printed `out` could not start, as the first line of its message, or ''. Its
+    last result then has `is_error` true, no cost and no output token: an expired login, for instance.
+    An output without a result, or whose agent worked before it failed, gives ''."""
+    for text in [out, *reversed(out.split("\n"))]:
+        if '"result"' not in text:
+            continue
+        try:
+            found = json.loads(text)
+        except (ValueError, RecursionError):
+            continue
+        for d in reversed(found if isinstance(found, list) else [found]):  # one result, or every event in one array
+            if not isinstance(d, dict) or d.get("type", "result") != "result" or not ("type" in d or "result" in d):
+                continue
+            if d.get("is_error") is not True or dollars(d.get("total_cost_usd")) or tokens_of(d.get("usage"))["out"]:
+                return ""
+            lines = [" ".join(x.split()) for x in str(d.get("result") or "").splitlines() if x.strip()]
+            said = "".join(c for c in lines[0] if c.isprintable()) if lines else ""
+            if len(said) > BLOCKED_MESSAGE:
+                said = said[:BLOCKED_MESSAGE - 1] + "…"
+            return said or "(it gave no message)"
+    return ""
 
 
 def sandbox_path(run_dir: Path, name: str) -> Path:
@@ -1118,14 +1151,14 @@ def sandbox_reports_change(report) -> bool:
     return isinstance(n, (int, float)) and not isinstance(n, bool) and n > 0
 
 
-def sandbox_file(run_dir: Path, name: str) -> tuple[bytes | None, bool]:
-    """One file a sandboxed builder left: `(content, linked)`. The content is None when the file
+def sandbox_file(run_dir: Path, name: str, folder: tuple[str, ...] = SANDBOX_ARTIFACTS) -> tuple[bytes | None, bool]:
+    """One file a sandboxed builder left in `folder`: `(content, linked)`. The content is None when the file
     is not there. `linked` is True, with no content, when the file may not be read: it or a
     folder above it (below the run folder) is a symbolic link, it is not a regular file, or it
     is not really inside the run folder. The agent in the sandbox writes this folder, so a link
     there would make the engine read a file of this machine."""
     here = run_dir
-    parts = (*SANDBOX_ARTIFACTS, name)
+    parts = (*folder, name)
     info = None
     for i, part in enumerate(parts):
         here = here / part
@@ -1534,7 +1567,7 @@ def approve(s: Stip, a, st: dict, spec: dict, contract: str, recorded: dict) -> 
     release_held_fix(s, a.id, st)
     st.pop("ci", None)  # a spec approved again starts over: the CI of its old PR is not its CI
     st.pop("qa", None)  # nor is the QA of its old build
-    st.pop("paused", None)  # nor does it continue where the daily budget paused its old build
+    st.pop("paused", None)  # nor does it continue where its old build paused
     st.pop("checks_pending", None)  # nor are the checks its old build waited for
     s.save(a.id, st, "approved", a.said)
 
@@ -2120,6 +2153,33 @@ def pause(s: Stip, sid: str, st: dict, stage: str, **keep) -> bool:
     return True
 
 
+# ---------- an agent that could not start ------------------------------------------
+# An agent whose login expired ends at once, without reading a file (see could_not_start). Nothing is
+# wrong with the spec and no builder can repair it: the spec pauses at that step, as for the daily
+# budget, and no attempt is spent. A run starts that step once per spec; the next run starts it again.
+# `paused.blocked`, or `ci.blocked` for an open PR, says which agent, and what it answered.
+
+def blocked_text(role: str, why: str) -> str:
+    return f"the {role} could not start: {why}"
+
+
+def blocked_agent(st: dict) -> str:
+    """What stopped a spec that waits for an agent that could not start, or ''."""
+    kept = st.get({"resume": "paused", "pr": "ci"}.get(st.get("status"), "")) or {}
+    blocked = kept.get("blocked") or {}
+    return blocked_text(blocked["role"], blocked["text"]) if blocked else ""
+
+
+def pause_blocked(s: Stip, sid: str, st: dict, stage: str, role: str, why: str, **keep) -> None:
+    """Called after an agent step of a build whose agent could not start. The spec waits as `resume`;
+    `stage` and `keep` say where the next run continues it, as in `pause`."""
+    s.blocked.add(sid)
+    st["status"] = "resume"
+    st["paused"] = {"at": now(), "stage": stage, "blocked": {"role": role, "text": why}, **keep}
+    s.save(sid, st, f"paused: {blocked_text(role, why)}")
+    say(f"{sid}: paused before its {PAUSE_STAGES[stage]}: {blocked_text(role, why)}")
+
+
 def budget_view(s: Stip) -> dict | None:
     """`budget` in `status --json`; None without the key, and for a value `run` refuses."""
     try:
@@ -2586,6 +2646,7 @@ def ready_states(s: Stip, sid: str, st: dict) -> dict:
 
 def start_held(s: Stip, sid: str, st: dict) -> None:
     if st["status"] == "resume":
+        (st.get("paused") or {}).pop("blocked", None)  # its agent is started again
         st["status"] = "building"
         s.save(sid, st, "resumed")
         return
@@ -2966,10 +3027,10 @@ def settle(s: Stip, sid: str, st: dict, ok: bool, ev: dict | None) -> tuple[bool
 
 
 def build_to_pr(s: Stip, sid: str, st: dict) -> None:
-    """The attempts, the review, the QA and the PR of one spec, from the stage where the daily
-    budget paused it, if it did. When the branch moved during the pause, the checks run again first,
+    """The attempts, the review, the QA and the PR of one spec, from the stage where it paused
+    (the daily budget, an agent that could not start), if it did. When the branch moved during the pause, the checks run again first,
     and a red result goes back to the attempts. ChecksNotRun leaves it for `build_spec` to park."""
-    paused = st.pop("paused", None) or {}  # the daily budget stopped an earlier run before this stage
+    paused = st.pop("paused", None) or {}  # an earlier run stopped before this stage
     stage = paused.get("stage") if paused.get("stage") in PAUSE_STAGES else "build"
     situation, moved = paused.get("situation"), False
     if stage != "build":  # the attempts ended before the pause: their verdict and their evidence stand
@@ -3014,7 +3075,7 @@ def build_to_pr(s: Stip, sid: str, st: dict) -> None:
 def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) -> tuple[bool | None, dict | None]:
     """The builder's attempts, until the checks are green or a budget of the spec runs out:
     (green, the last evidence). (None, None) when the spec stops here instead: parked, or
-    paused by the daily budget before an attempt. `situation` is what the attempt a pause
+    paused, by the daily budget or by a builder that could not start. `situation` is what the attempt a pause
     held back was going to be told."""
     wt = Path(st["worktree"])
     commit_leftovers(wt, sid, "before this run")  # the tech lead's, or an interrupted attempt's: it is where this run starts
@@ -3064,6 +3125,10 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
         n = st["attempts"]
         say(f"{sid}: attempt {n}/{st['max_attempts']}")
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"build-{n}")
+        if res["blocked"]:
+            st["attempts"] -= 1
+            pause_blocked(s, sid, st, "build", "builder", res["blocked"], situation=situation)
+            return None, None
         verdict = record_agent(s, sid, st, res, f"attempt {n}")
         if other_branch(st) and pause(s, sid, st, "build", situation=(  # what is in the worktree is someone's own now
                 f"This is attempt {n + 1} of {st['max_attempts']}. Someone checked out another branch in the worktree "
@@ -3125,8 +3190,8 @@ def finding_counts(findings: list) -> str:
 def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> bool:
     """A fresh reviewer reads the engine-computed diff. When the build is
     green, its findings get one fix round; a round that breaks the tests or
-    changes a locked file is undone. Returns False when the daily budget pauses
-    the spec before the review or before the fix round."""
+    changes a locked file is undone. Returns False when the spec pauses before the
+    review or before the fix round: the daily budget is spent, or the agent could not start."""
     if pause(s, sid, st, "review", proven=proven):
         return False
     wt = Path(st["worktree"])
@@ -3141,6 +3206,9 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> bool:
     res = s.agent("reviewer", prompt, wt, sid, "review")
     charge(st, res)
     sweep(s, sid, wt, "after its review")
+    if res["blocked"]:
+        pause_blocked(s, sid, st, "review", "reviewer", res["blocked"], proven=proven)
+        return False
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
     review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings, "fixed": False}
@@ -3151,8 +3219,8 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> bool:
 
 def fix_round(s: Stip, sid: str, st: dict, proven: bool) -> bool:
     """The one fix round of the review kept in the state, for its high and medium findings.
-    Also where a later run continues a spec that the daily budget paused before this round:
-    the review is not run again. Returns False when the daily budget pauses the spec here."""
+    Also where a later run continues a spec that paused before this round: the review is not
+    run again. Returns False when the spec pauses here, as in `review_spec`."""
     wt = Path(st["worktree"])
     review = st.setdefault("review", {"at": now(), "verdict": "none", "findings": [], "fixed": False})
     real = [f for f in review.get("findings") or []
@@ -3168,6 +3236,9 @@ def fix_round(s: Stip, sid: str, st: dict, proven: bool) -> bool:
                      f"each finding you reject as a decision, with the reason.\n{listing}")
         say(f"{sid}: fixing {len(real)} review finding(s)")
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, "fix")
+        if res["blocked"]:  # the round is not spent
+            pause_blocked(s, sid, st, "fix", "builder", res["blocked"], proven=proven)
+            return False
         record_agent(s, sid, st, res, "review fix")
         if other_branch(st):  # what is in the worktree is someone's own now, not the fix: the round is made again later
             sweep(s, sid, wt, "after its review fix", before)
@@ -3446,7 +3517,8 @@ def ci_failed(ci: dict) -> list[str]:
 def ci_label(st: dict) -> str:
     ci = st.get("ci") or {}
     red, held = ci_failed(ci), ci.get("paused_fix")
-    waits = (f"its fix waits: {ci['waits']}" if ci.get("waits") else "" if not held else
+    waits = (f"its fix waits: {ci['waits']}" if ci.get("waits") else
+             ("its fix waits: the builder could not start" if ci.get("blocked") else "") if not held else
              "a reviewed fix waits for its push" if held.get("review") else "a tested fix waits for its review")
     return (f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
             + (f" ({waits})" if waits else ""))
@@ -3610,7 +3682,9 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
                          ("no_machine", [])):
         ci.setdefault(key, default)
     ci.pop("waits", None)
-    wt, poll, note = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"])), ""
+    # a fix whose builder could not start is told again why the one before it was undone
+    note = (ci.pop("blocked", None) or {}).get("note", "")
+    wt, poll = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"]))
     stale_since = refused_since = None
     while True:
         state = wait_ci(s, sid, st)
@@ -3624,7 +3698,7 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
         names = ", ".join(ci["no_machine"] if idle else ci_failed(ci))
         # the commit the CI tested: a later one, committed by hand, may wait on the branch for its push
         head = ref_tip(s, f"refs/remotes/origin/{st['branch']}") or git(wt, "rev-parse", "HEAD")
-        held = held_fix(s, sid, st)  # a fix the daily budget stopped before its review: only that is left
+        held = held_fix(s, sid, st)  # a fix that stopped before its review: only that is left
         if ci_stale(s, ci, head):  # the previous commit's red result: neither a rerun nor a fix answers it
             stale_since = stale_since or time.time()
             if time.time() - stale_since < float(s.cfg["ci_wait_s"]):
@@ -3759,7 +3833,8 @@ def drop_outside(s: Stip, sid: str, st: dict, before: str) -> list[str]:
 
 
 def review_fix(s: Stip, sid: str, st: dict, before: str, head: str, names: str) -> dict:
-    """A fresh reviewer reads the diff of the CI fix alone, up to the commit that was checked."""
+    """A fresh reviewer reads the diff of the CI fix alone, up to the commit that was checked.
+    When it could not start there is no review: only `blocked`, with its message."""
     wt = Path(st["worktree"])
     diff = git(wt, "diff", before, head)
     stat = git(wt, "diff", "--numstat", before, head).splitlines()
@@ -3770,6 +3845,8 @@ def review_fix(s: Stip, sid: str, st: dict, before: str, head: str, names: str) 
     res = s.agent("reviewer", prompt, wt, sid, "ci-review")
     charge(st, res)
     sweep(s, sid, wt, "after the review of its CI fix")
+    if res["blocked"]:
+        return {"blocked": res["blocked"]}
     v = last_json(res["text"], "verdict") or {"verdict": "none", "findings": []}
     findings = [f for f in v.get("findings", []) or [] if isinstance(f, dict)]
     review = {"at": now(), "verdict": str(v.get("verdict")), "findings": findings}
@@ -3799,7 +3876,8 @@ def pause_ci(s: Stip, sid: str, st: dict, what: str) -> bool:
     return True
 
 
-# A CI fix that the daily budget stopped before its review is paid for, green and unreviewed. It
+# A CI fix that stopped before its review (the daily budget is spent, or the reviewer could not
+# start) is paid for, green and unreviewed. It
 # waits on a private ref, never pushed, and the worktree goes back to the PR's commit: `try`, `qa`
 # and `check` run what the PR holds, and a tech lead can work there. `ci.paused_fix` says which
 # commit waits and on which one it stands.
@@ -3863,8 +3941,8 @@ def drop_held_fix(s: Stip, sid: str, st: dict, why: str) -> None:
 def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
     """One builder attempt at the red CI. Returns (outcome, why): `pushed`,
     `undone` (with the reason, for the next attempt), `parked`, or `stop`
-    when the fix could not be pushed, or waits for the daily budget before its
-    review. A fix that waited that way is taken up again at its checks: the
+    when the fix could not be pushed, when its builder could not start, or when it
+    waits for its review: the daily budget is spent, or the reviewer could not start. A fix that waited that way is taken up again at its checks: the
     caller made sure that nobody works in the worktree (`worktree_in_use`).
     It stays held until it is pushed or undone: a run that stops before that,
     or a sandbox that cannot run the checks, does not lose it."""
@@ -3899,7 +3977,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
             hand_over=(IN_SANDBOX if s.builder_sandbox() else ON_HOST)["fix"],
             checks="\n".join(f"- {c['name']}" + (f" ({c['link']})" if c["link"] else "") for c in red))
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"ci-fix-{n}")
-        verdict = record_agent(s, sid, st, res, f"ci fix, attempt {n}")
+        verdict = {} if res["blocked"] else record_agent(s, sid, st, res, f"ci fix, attempt {n}")
         taken, tampered = other_branch(st), False
         if not taken:
             tampered = restore_contract(s, sid, st)
@@ -3921,7 +3999,19 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
         say(f"{sid}: CI fix undone: {why.splitlines()[0]}")
         return "undone", why
 
+    def wait_for_agent(role: str, why: str, **keep) -> tuple[str, str]:
+        s.blocked.add(sid)
+        ci["blocked"] = {"role": role, "text": why, **keep}
+        back("pr", f"paused: {blocked_text(role, why)}")
+        say(f"{sid}: {'the CI fix' if role == 'builder' else 'the review of the CI fix'} waits: {blocked_text(role, why)}")
+        return "stop", ""
+
     if not held:
+        if res["blocked"]:  # this attempt was not made: the next run makes it, with the same prompt
+            st["attempts"] -= 1
+            if unchecked:
+                ci["unchecked"] = unchecked
+            return wait_for_agent("builder", res["blocked"], note=note)
         if verdict.get("status") == "park" and not tampered:
             st["question"] = str(verdict.get("question") or "(the builder parked without a question)")
             ci["parked"] = True  # the answer resumes the CI fix, not the build
@@ -3960,16 +4050,19 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
         return undo(f"the engine ran the checks after it and they failed:\n```\n{failure_text(ev)}\n```")
     review = (held or {}).get("review")  # it passed, and GitHub refused the push: only the push is left
     hit = None if review else budget_spent(s)
-    if hit:
-        # The builder's fix is paid for and green: it is kept aside, unpushed, and the next run
-        # with budget left has it reviewed before anything reaches the PR.
-        s.budget_hit = hit
+    if not review and not hit:
+        review = review_fix(s, sid, st, before, ev["head"], names)
+    if hit or review.get("blocked"):
+        # The builder's fix is paid for and green: it is kept aside, unpushed, and a later run
+        # has it reviewed before anything reaches the PR.
         git(wt, "update-ref", held_ref(sid), ev["head"])
         ci["paused_fix"] = {"at": now(), "from": before, "head": ev["head"], "attempt": n, "outside": outside}
+        if not hit:
+            return wait_for_agent("reviewer", review["blocked"])
+        s.budget_hit = hit
         back("pr", paused_event(hit[1]))
         say(f"{sid}: the review of the CI fix waits: the daily budget (${usd(hit[1])}) is spent")
         return "stop", ""
-    review = review or review_fix(s, sid, st, before, ev["head"], names)
     real = [f for f in review["findings"] if str(f.get("severity", "")).lower() in {"high", "medium"}]
     if real:
         listing = "\n".join(f"- [{f.get('severity', '?')}] {f.get('where', '?')}: {f.get('problem', '')}" for f in real)
@@ -4152,7 +4245,7 @@ def cmd_run(s: Stip, a) -> None:
                 hold_changed_inputs(s, a.only)
                 stand = standing(s)
                 refused = {sid: seen for sid, seen in refused.items() if seen == stand}
-                ready, _ = schedule(s, set(running), set(refused))
+                ready, _ = schedule(s, set(running), set(refused) | s.blocked)
                 again = False
                 for sid in ready:
                     if a.only and sid not in a.only:
@@ -4908,6 +5001,8 @@ def resume_detail(st: dict) -> str:
     """Why a spec waits as `resume`, for the text `status`."""
     paused = st.get("paused") or {}
     if paused.get("stage") in PAUSE_STAGES:
+        if blocked_agent(st):
+            return f"paused before its {PAUSE_STAGES[paused['stage']]}: {blocked_agent(st)} · the next run starts it again"
         run = "the next run" if paused.get("in_use") else "the next run with daily budget left"
         return f"paused before its {PAUSE_STAGES[paused['stage']]}: {run} continues it"
     return "answered: the next run resumes it"

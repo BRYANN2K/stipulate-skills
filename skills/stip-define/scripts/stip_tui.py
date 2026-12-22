@@ -154,7 +154,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
     elif status == "merged":
         detail = pr_label
     else:
-        detail = reason
+        detail = reason or engine.blocked_agent(st)
     try:  # a citation that changed on the base after the spec started
         warning = engine.input_warning(s, st).strip()
     except Exception:  # noqa: BLE001 - the monitor must keep showing what it can
@@ -171,6 +171,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "time": engine.spec_time(s, st, now), "diff_lines": st.get("diff_lines"),
         "pr": pr, "pr_label": pr_label, "detail": detail, "proven": bool(st.get("proven")),
         "question": st.get("question"), "error": st.get("error"),
+        "could_not_start": engine.blocked_agent(st),  # the agent a paused spec waits for and its message, or ''
         "decisions": [{"decision": d.get("decision") or d.get("text", ""), "why": d.get("why", "")}
                       for d in st.get("decisions", [])], "review": st.get("review") or {},
         "findings": engine.finding_counts((st.get("review") or {}).get("findings") or []),
@@ -273,6 +274,8 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
             items.append({"kind": "changed", "id": sid, "text": v["detail"], "commands": [f"approve {sid}"]})
         elif status == "error":
             items.append({"kind": "error", "id": sid, "text": v["error"] or "", "commands": [f'reject {sid} "<why>"']})
+        if v.get("could_not_start"):  # signed out, most often: the next run starts that agent again
+            items.append({"kind": "error", "id": sid, "text": v["could_not_start"], "commands": ["run"]})
         if v.get("warning") and status not in {"changed", "merged", "rejected"}:
             items.append({"kind": "warning", "id": sid, "text": v["warning"].lstrip("⚠ "), "commands": []})
     for d in pending:
