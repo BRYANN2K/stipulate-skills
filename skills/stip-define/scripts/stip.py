@@ -1858,20 +1858,31 @@ def chain_below(states: dict, sid: str) -> set[str]:
     return seen
 
 
-def schedule(s: Stip, running: set[str] = frozenset(),
+def held_specs(s: Stip) -> set[str]:
+    """The specs the active run's workers are on, as its heartbeat lists them. Empty without a run."""
+    try:
+        beat = json.loads((s.state_dir / "run.beat").read_text())
+        return set(beat["running"]) if not beat["ended"] and beat["pid"] == run_pid(s) else set()
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def schedule(s: Stip, running: set[str] | None = None,
              refused: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
     its dependencies are proven and their CI is green, when it touches no file owned by another
     unmerged branch, and when a slot is free. A rejected build claims no file, whatever the status
     of its spec since: the spec claims its files again when its new build starts. The specs this
-    run could not start (refused) are left out, so they hold neither a file nor a slot."""
+    run could not start (refused) are left out, so they hold neither a file nor a slot. `running`
+    is what the run's workers are on; a command outside the run reads it from the heartbeat."""
+    running = held_specs(s) if running is None else running
     states = {st["id"]: st for st in s.all_states()}
     busy = {sid for sid, st in states.items() if st["status"] == "building"} | set(running)
     slots = s.max_parallel - len(busy)
     claimed = [(sid, st.get("files", [])) for sid, st in states.items()
                if st.get("branch") and st["status"] not in {"merged", "rejected"}
-               and not rejected_build(st, st["branch"])]
+               and (sid in running or not rejected_build(st, st["branch"]))]
     resumed = [st for st in states.values() if st["status"] == "resume" and st["id"] not in running]
     approved = sorted((st for st in states.values() if st["status"] == "approved"),
                       key=lambda x: x.get("approved_at", ""))
@@ -1881,6 +1892,10 @@ def schedule(s: Stip, running: set[str] = frozenset(),
         sid, deps = st["id"], st.get("depends_on", [])
         if sid in refused:
             waiting[sid] = "could not start: see the run's output"
+            continue
+        if sid in running:  # rejected and approved under its own worker, which still writes the state and the worktree
+            waiting[sid] = ("its rejected build is still running and will overwrite this approval: "
+                            "once it has ended, reject and approve it again")
             continue
         if st["status"] == "approved":
             stale = s.stale_inputs(st)
@@ -1979,8 +1994,10 @@ BUILD_FILES = ("steps", "PR.md", "notes.md")  # the build's records under .stip/
 
 
 def rejected_build(st: dict, branch: str) -> bool:
-    """True when the state explains the branch: the spec was built on it, then rejected."""
-    return bool(st.get("rejection")) and st.get("branch") == branch
+    """True when the state explains the branch: the spec was built on it, then rejected, even without
+    a reason. The status counts: older engines kept the `rejection` of a build long replaced."""
+    return (st.get("status") in {"rejected", "approved", "changed"} and st.get("rejection") is not None
+            and st.get("branch") == branch)
 
 
 def ref_tip(s: Stip, ref: str) -> str:
@@ -2028,12 +2045,42 @@ def free_name(taken, name) -> tuple[int, str]:
     return n, name(n)
 
 
-def set_aside(s: Stip, sid: str, st: dict) -> None:
-    """Keep the rejected build of a spec that was approved again, and clear it from the state.
-    Raises, with nothing changed, when the build cannot be kept whole or is still in use."""
+def nested_repos(wt: Path) -> list[str]:
+    """The git repositories inside the worktree that a commit keeps only as a link, without their files:
+    untracked ones, and those committed as a link. A submodule's checkout has a .git file, not a folder."""
+    untracked = [p for p in git(wt, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p.endswith("/")]
+    links = [x.split("\t", 1)[1] for x in git(wt, "ls-files", "--stage", "-z").split("\0") if x.startswith("160000 ")]
+    return untracked + [p for p in links if (wt / p / ".git").is_dir()]
+
+
+def put_away(sid: str, wt: Path, live: bool) -> None:
+    """Free the worktree's path with one rename, then delete the folder: a removal that stops halfway
+    is never read as the user's work, and the next one deletes the rest. A folder that cannot be deleted
+    stays, and so does one that git no longer knows as a worktree: nobody committed what it holds."""
+    if wt.exists():
+        _, away = free_name(Path.exists, lambda n: wt.with_name(f".{'old' if live else 'left'}-{sid}-{n}"))
+        try:
+            wt.rename(away)
+            if (away / ".git").is_file():
+                (away / ".git").unlink()  # it would point at the next worktree of the spec
+        except OSError as e:
+            raise StipError(f"{sid}: not started, {wt} cannot be moved out of the way: {e}") from e
+        if not live:
+            say(f"{sid}: {wt} was not a git worktree any more, so its files are on no branch: they are left in {away}")
+    for old in sorted(wt.parent.glob(".old-*")):
+        shutil.rmtree(old, ignore_errors=True)
+        if old.exists():
+            say(f"{sid}: {old} could not be deleted: delete it by hand. The build goes on without it")
+
+
+def set_aside(s: Stip, sid: str, st: dict, base: str) -> None:
+    """Keep the rejected build of a spec that was approved again, and clear it from the state: the
+    new build starts from `base`. Raises, with nothing changed, when the build cannot be kept whole
+    or is still in use."""
     branch, rejection = st["branch"], st["rejection"]
     wt = Path(st.get("worktree") or s.worktree(sid))
     stop = f"{sid}: not started, its rejected build on {branch} stays as it is: "
+    late = f"{sid}: not started, the next run finishes setting its rejected build aside: "
     pr = str(st.get("pr") or "")
     online, github = pr.startswith("http"), on_github(s)
     if not github and (online or ref_tip(s, f"refs/remotes/origin/{branch}")):
@@ -2048,11 +2095,12 @@ def set_aside(s: Stip, sid: str, st: dict) -> None:
         based = prs_based_on(s, branch)
         if based:
             raise StipError(stop + f"an open pull request is based on it: {', '.join(based)}. "
-                                   "Merge or close it first.")
+                                   f"Rejecting its spec does not close it: close it by hand (`gh pr close {based[0]}`), "
+                                   "then run again.")
     stacked = [x["id"] for x in s.all_states() if x.get("base") == branch and x["id"] != sid
                and x.get("status") not in {"merged", "rejected"} and not rejected_build(x, x.get("branch", ""))]
     if stacked:
-        raise StipError(stop + f"{', '.join(stacked)} is built on it. Merge or reject it first.")
+        raise StipError(stop + f"{', '.join(stacked)} is built on it. Reject it first.")
     remote = remote_tip(s, branch) if github and has_origin(s) else ""
     kept = str((st.get("set_aside") or {}).get("branch") or "")
     local = ref_tip(s, f"refs/heads/{branch}")
@@ -2067,50 +2115,65 @@ def set_aside(s: Stip, sid: str, st: dict) -> None:
         raise StipError(stop + f"{holder[len('refs/heads/'):]} and origin/{branch} have diverged: each has commits "
                                f"the other does not have. Bring them together by hand (for example "
                                f"`git branch <name> {remote[:12]}`, then delete the remote branch), then run again.")
-    live = (wt / ".git").exists()
+    admin = git(wt, "rev-parse", "--absolute-git-dir", check=False) if (wt / ".git").exists() else ""
+    live = bool(admin)  # git still knows the folder as a worktree
     if local and live:  # work committed off the branch would miss the kept branch, and be lost with the worktree
         head = git(wt, "symbolic-ref", "-q", "--short", "HEAD", check=False)
         if head != branch:
             raise StipError(stop + f"its worktree {wt} is on {head or 'a detached HEAD'}, not on {branch}. "
                                    f"Finish or abort what is under way there, check out {branch} "
                                    f"(`git -C {wt} switch {branch}`), then run again.")
+        nested = nested_repos(wt)
+        if nested:
+            raise StipError(stop + f"its worktree {wt} holds another git repository ({', '.join(nested)}), which a branch "
+                                   "cannot keep. Move it somewhere else, then run again.")
+        if (Path(admin) / "locked").exists():
+            raise StipError(stop + f"its worktree is locked. Unlock it (`git worktree unlock {wt}`), then run again.")
     # 2. the local branch: the remote's commits, the worktree's work, then the new name
     if behind and local and live:
         p = run(["git", "merge", "-q", "--ff-only", remote], wt)
         if p.code != 0:
             raise StipError(stop + f"origin/{branch} has commits the local branch does not have, and the uncommitted "
-                                   f"work in {wt} is in their way:\n{tail(p.err.strip(), 500)}")
+                                   f"work in {wt} is in their way. Stash it (`git -C {wt} stash -u`), then run again; "
+                                   f"a commit would make the two diverge.\n{tail(p.err.strip(), 500)}")
     elif behind:
         git(s.root, "update-ref", holder, remote, held)
     if local and live:
-        commit_leftovers(wt, sid, "the rejected build")
-    if local or (remote and not holder):
-        if not kept:
-            _, kept = free_name(lambda b: bool(ref_tip(s, f"refs/heads/{b}")), lambda n: f"rejected/{sid}-{n}")
-            st["set_aside"] = {"branch": kept}
-            s.save(sid, st, f"setting the rejected build aside as {kept}")
-        if local and live:
-            git(s.root, "worktree", "remove", "--force", str(wt))
-        git(s.root, "worktree", "prune")
-        if local:
-            git(s.root, "branch", "-m", branch, kept)
-        else:
-            git(s.root, "branch", kept, remote)
+        commit_leftovers(wt, sid, "the rejected build", "--no-verify")  # a hook that refuses it would block every run
+    rename = bool(local or (remote and not holder))  # else an earlier run did it, or no branch is left
+    if rename and not kept:
+        _, kept = free_name(lambda b: bool(ref_tip(s, f"refs/heads/{b}")), lambda n: f"rejected/{sid}-{n}")
+        st["set_aside"] = {"branch": kept}
+        s.save(sid, st, f"setting the rejected build aside as {kept}")
+    if local or not live:
+        put_away(sid, wt, live)
+    git(s.root, "worktree", "prune")
+    if local:
+        git(s.root, "branch", "--unset-upstream", branch, check=False)  # the new build pushes to the same name
+        git(s.root, "branch", "-m", branch, kept)
+    elif rename:
+        git(s.root, "branch", kept, remote)
     # 3. GitHub: only now that every commit is on the kept branch
     if github and state == "OPEN":
         where = f"the local branch `{kept}` of the tech lead's repository" if kept else "no branch: it was deleted by hand"
         comment = (f"Stip closed this pull request: the tech lead rejected this build, then approved the spec "
-                   f"again, so `{sid}` is built again from `{st.get('base') or s.base}` in a new pull request.\n\n"
-                   f"**Reason of the rejection**\n\n{rejection}\n\nThe commits of this build are kept on {where}.")
+                   f"again, so `{sid}` is built again from `{base}` in a new pull request.\n\n"
+                   f"**Reason of the rejection**\n\n{rejection or 'None was given.'}\n\n"
+                   f"The commits of this build are kept on {where}.")
         p = run(["gh", "pr", "close", pr, "--comment", comment], s.root, timeout=GH_TIMEOUT)
         if p.code != 0:
-            raise StipError(stop + f"gh pr close {pr} failed:\n{tail(p.err.strip(), 500)}")
+            raise StipError(late + f"gh pr close {pr} failed:\n{tail(p.err.strip(), 500)}")
     if remote:
         if not (kept and contains(s, ref_tip(s, f"refs/heads/{kept}"), remote)):
-            raise StipError(stop + f"origin/{branch} is not held by {kept or 'a kept branch'}.")
-        p = run(["git", "push", "-q", "origin", "--delete", branch], s.root, timeout=GH_TIMEOUT)
+            raise StipError(late + f"origin/{branch} is not held by {kept or 'a kept branch'}.")
+        # the lease: a commit pushed since the branch was read is on no other branch
+        p = run(["git", "push", "-q", f"--force-with-lease=refs/heads/{branch}:{remote}", "origin",
+                 f":refs/heads/{branch}"], s.root, timeout=GH_TIMEOUT)
         if p.code != 0:
-            raise StipError(stop + f"git push origin --delete {branch} failed:\n{tail(p.err.strip(), 500)}")
+            if remote_tip(s, branch) != remote:
+                raise StipError(late + f"origin/{branch} changed in the meantime, so it was not deleted. "
+                                       "The next run fetches it again.")
+            raise StipError(late + f"the deletion of origin/{branch} failed:\n{tail(p.err.strip(), 500)}")
     # 4. the state: the build's records move aside, the new build starts empty
     records = s.state_dir / sid
     old = [records / name for name in BUILD_FILES if (records / name).exists()]
@@ -2145,7 +2208,7 @@ def start_spec(s: Stip, sid: str) -> dict:
     base = f"bot/{unmerged[0]}" if unmerged else s.base
     branch, wt = f"bot/{sid}", s.worktree(sid)
     if rejected_build(st, branch):
-        set_aside(s, sid, st)
+        set_aside(s, sid, st, base)
     st.pop("rejection", None)  # of a draft that was never built: it is not about the build that starts now
     if git(s.root, "branch", "--list", branch):
         raise StipError(f"{sid}: branch {branch} already exists. Delete it or reject the spec.")
@@ -2211,10 +2274,10 @@ def restore_inputs(s: Stip, sid: str, st: dict) -> bool:
     return True
 
 
-def commit_leftovers(wt: Path, sid: str, label: str) -> None:
+def commit_leftovers(wt: Path, sid: str, label: str, *flags: str) -> None:
     if git(wt, "status", "--porcelain"):
         git(wt, "add", "-A")
-        git(wt, "commit", "-q", "-m", f"chore({sid}): uncommitted work from {label}")
+        git(wt, "commit", "-q", *flags, "-m", f"chore({sid}): uncommitted work from {label}")
 
 
 def clean_tree(wt: Path) -> None:
@@ -3099,7 +3162,8 @@ def cmd_run(s: Stip, a) -> None:
                 write_json(beat_path, beat)
                 stop.wait(BEAT_SECONDS)
 
-        threading.Thread(target=heartbeat, daemon=True).start()
+        beater = threading.Thread(target=heartbeat, daemon=True)
+        beater.start()
         with ThreadPoolExecutor(max_workers=s.max_parallel) as pool:
             for st in s.all_states():  # the CI of the PRs an earlier run left pending or red
                 if ci_open(st) and not (a.only and st["id"] not in a.only):
@@ -3130,6 +3194,7 @@ def cmd_run(s: Stip, a) -> None:
                 for sid in [k for k, f in running.items() if f in done]:
                     running.pop(sid)
         stop.set()
+        beater.join()  # two writers of run.beat would share its temporary file
         beat.update(beat=now(), running=[], ended=now())
         write_json(beat_path, beat)
     finally:

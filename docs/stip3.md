@@ -414,6 +414,7 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - after each attempt, restores the contract and the project inputs if they changed, commits leftovers, and runs the acceptance tests, the repository checks and the docs check itself;
    - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
+   - runs the same checks once more when the review moved the branch to another commit; when it did not, the last attempt's results are already those of the final commit, and they are not run again;
    - opens a draft PR with a conventional title and a public description, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub, and keeps its own notes in `.stip/state/<id>/notes.md` (see [The PR](#the-pr));
    - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
 4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered. A rejected spec that you approve again is built again from the base branch, and its old build is kept as `rejected/<id>-<n>` (see [After a rejection](#after-a-rejection)).
@@ -519,9 +520,9 @@ The marks live in the spec's state (`try_checks`), and each one adds a history e
 
 1. commits the uncommitted work of the old worktree on the old branch (`chore(<id>): uncommitted work from the rejected build`);
 2. renames the old branch to the local branch `rejected/<id>-<n>`, where n is the first free number from 1, and removes its worktree;
-3. on GitHub, closes the old pull request with a comment that gives your reason, then deletes the remote `bot/<id>`.
+3. on GitHub, closes the old pull request with a comment that gives your reason, then deletes the remote `bot/<id>`, only if it is still at the commit the engine read.
 
-Nothing is lost: `rejected/<id>-<n>` holds every commit of the build. When the remote branch has commits the local one does not have (someone pushed to the PR's branch), the engine fetches them into the kept branch first. The kept branch is local only: it is never pushed. The build's step records, `PR.md` and `notes.md` move to `.stip/state/<id>/previous/<k>/`.
+Nothing is lost: `rejected/<id>-<n>` holds every commit of the build. When the remote branch has commits the local one does not have (someone pushed to the PR's branch), the engine fetches them into the kept branch first. The kept branch is local only: it has no upstream and is never pushed. The commit of step 1 skips the repository's `pre-commit` and `commit-msg` hooks. Files that git ignores are not kept: they go with the worktree. The build's step records, `PR.md` and `notes.md` move to `.stip/state/<id>/previous/<k>/`.
 
 **When it changes nothing.** Every check comes before the first change. The spec stays `approved`, no branch moves, nothing is closed, and the run says why, when:
 
@@ -529,14 +530,21 @@ Nothing is lost: `rejected/<id>-<n>` holds every commit of the build. When the r
 |---|---|
 | `... have diverged` | The local and the remote `bot/<id>` each have commits the other lacks. Keep the remote's commits under a name of your own (`git fetch origin bot/<id> && git branch <name> FETCH_HEAD`), delete the remote branch, then run again. |
 | `its pull request <url> was merged` | A merged build cannot be rejected. Write a new spec for what is wrong. |
-| `an open pull request is based on it: <url>`, or `<other id> is built on it` | Another spec is stacked on the branch. Merge it, close it or reject it first. |
+| `an open pull request is based on it: <url>` | Another spec is stacked on the branch. `reject` does not close its pull request: close it by hand (`gh pr close <url>`), reject its spec if it is not rejected yet, then run again. |
+| `<other id> is built on it` | Another spec is stacked on the branch. Reject it, then run again (`accept` refuses it while the spec below is not merged). |
 | `it was pushed to GitHub, and gh cannot reach GitHub now` | Run again once `gh` works. |
 | `its worktree <path> is on <branch>, not on bot/<id>`, or `... is on a detached HEAD ...` | The old worktree was left on another commit (an inspection, an unfinished rebase), so its work would not reach the kept branch. Finish or abort what is under way there, `git -C <path> switch bot/<id>`, then run again. |
-| `... the uncommitted work in <worktree> is in their way` | The remote has new commits and the worktree has changes to the same files. Commit or remove them in the worktree, then run again. |
+| `its worktree <path> holds another git repository (<folder>)` | A commit keeps only a link to a git repository inside another one, not its files. Move the folder out of the worktree, then run again. |
+| `its worktree is locked` | `git worktree unlock <path>`, then run again. |
+| `... the uncommitted work in <worktree> is in their way` | The remote has new commits and the worktree has changes to the same files. Stash them (`git -C <worktree> stash -u`), then run again: the stash stays in your repository. Do not commit them there, the two branches would diverge. |
 
 A spec that is refused this way holds no file and no slot: the other approved specs start in the same run, those that share its files included. The same goes for a rejected build before its spec starts again.
 
-A run that stops in the middle (an outage while the pull request is closed, for example) loses nothing either: the branch is renamed before anything is touched on GitHub, and the next run finishes the job.
+A run that stops in the middle (an outage while the pull request is closed, or a commit pushed to the remote branch just before its deletion) loses nothing either: the branch is renamed before anything is touched on GitHub, and the next run finishes the job.
+
+**The old worktree's folder** is first renamed to `.stip/worktrees/.old-<id>-<n>`, then deleted. When it cannot be deleted (a read-only folder in it, for example), the run names it, the build goes on, and the next rejected build tries again. A folder that git no longer knows as a worktree is only moved, to `.stip/worktrees/.left-<id>-<n>`: nobody committed what it holds, so look at it before you delete it.
+
+**While the build is still running.** A spec you reject and approve while a run still works on it is not built again by that run, and its worker overwrites your rejection when it saves its next step. `status` and `run --dry-run` say so: `its rejected build is still running and will overwrite this approval`. Once that build has ended, reject and approve the spec again.
 
 **The state.** The spec's state gets `previous_builds`, one entry for each build set aside, oldest first, which `status --json` shows on every spec (`[]` without one):
 
@@ -544,7 +552,7 @@ A run that stops in the middle (an outage while the pull request is closed, for 
 {"branch": "rejected/<id>-1", "pr": "https://github.com/<owner>/<repo>/pull/12", "rejection": "<your reason>", "at": "2026-12-22T02:14:07"}
 ```
 
-`pr` is the closed pull request, or the path of the old `PR.md` when the repository is not on GitHub. `evidence`, `decisions` and `review` start empty for the new build, like its attempts and its cost: what you read in the morning is about the new build only.
+`pr` is the closed pull request, or the path of the old `PR.md` when the repository is not on GitHub. `rejection` is empty when you gave no reason. `evidence`, `decisions` and `review` start empty for the new build, like its attempts and its cost: what you read in the morning is about the new build only.
 
 **Reading or deleting a rejected build.** The engine never deletes a `rejected/*` branch.
 
@@ -743,7 +751,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
   - builders in a sandbox (`tests/test_stip3_builder_sandbox.py`, `tests/acceptance/builder-sandbox/`): `burner run` called through a fake `burner` for a build, a review fix and a CI fix, the patch applied, the reply and the cost, a patch that does not apply, no report, a timeout, a missing or empty patch, a park, the refusal without burner or with a malformed value, `status --json`. The files are read from the layout of a recorded real `burner run dev/agent-dev` (`tests/acceptance/sandbox-artifacts/`): the patch and the reply under `workspace/evidence/artifacts/`, a reported patch that is missing, a linked reply, patch, summary or folder. Not observed yet: a whole build through the real sbx-burner and its `dev/agent-dev` recipe with this layout;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
-  - a rejected spec built again (`tests/test_stip3_rebuild.py`, `tests/acceptance/rebuild-after-reject/`): the kept branch with the worktree's work and the remote's commits, a second rejection, the pull request closed through a fake `gh` and the remote branch deleted on a bare origin, a diverged remote, a merged pull request, a stacked one, `gh` down, a stop in the middle that the next run finishes, a worktree left on a detached HEAD or on another branch, two rejected specs that share files, `previous_builds`. Not observed yet: a pull request closed on GitHub itself;
+  - a rejected spec built again (`tests/test_stip3_rebuild.py`, `tests/acceptance/rebuild-after-reject/`): the kept branch with the worktree's work and the remote's commits, a second rejection, the pull request closed through a fake `gh` and the remote branch deleted on a bare origin, a commit pushed just before that deletion, a diverged remote, a merged pull request, a stacked one, `gh` down, a stop in the middle that the next run finishes, a worktree that cannot be deleted, a git repository inside it, a rejection while the build still runs, a worktree left on a detached HEAD or on another branch, two rejected specs that share files, `previous_builds`. Not observed yet: a pull request closed on GitHub itself;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
