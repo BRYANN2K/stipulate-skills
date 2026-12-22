@@ -3207,6 +3207,13 @@ def qa_item(recipe: str, state: str, reason: str = "", runs: int = 0, counts: di
             "blocked": c.get("blocked", 0), "runs": runs, "report": report, "reason": reason}
 
 
+def qa_reason(said: str, detail: str = "") -> str:
+    """The reason the state, the terminal and `--json` keep. `said` is the engine's own words: they alone
+    go into a pull request, which can be public. `detail` is what came from burner or from the system
+    (its stderr, a path, an error): it can name anything of this machine, so it never does."""
+    return f"{said}: {detail}" if detail else said
+
+
 def qa_count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
@@ -3224,28 +3231,30 @@ def qa_counts(report: dict) -> dict:
             "blocked": qa_count(metrics.get("scenarios_blocked")) or 0}
 
 
-def qa_unchecked(report: dict, counts: dict) -> str:
+def qa_unchecked(report: dict, counts: dict) -> tuple[str, str]:
     """Why a report that shows no failure still gives no verdict: it says it checked nothing.
-    "" when it checked something, and when it has no number to tell from: then the failed count
-    decides alone. A recipe that only counts problems must also say how much it checked."""
+    The two parts of a `qa_reason`, both "" when it checked something, and when it has no number to
+    tell from: then the failed count decides alone. A recipe that only counts problems must also say
+    how much it checked."""
     if counts["failed"]:
-        return ""
+        return "", ""
     metrics = report.get("metrics") if isinstance(report.get("metrics"), dict) else {}
     if any(k in metrics for k in QA_SCENARIO_METRICS):
         if counts["passed"]:
-            return ""
-        return QA_NOT_PLAYED + (f" ({counts['blocked']} blocked)" if counts["blocked"] else "")
+            return "", ""
+        return QA_NOT_PLAYED + (f" ({counts['blocked']} blocked)" if counts["blocked"] else ""), ""
     numbers = {k: v for k, v in metrics.items()
                if k != "cost_usd" and isinstance(v, (int, float)) and not isinstance(v, bool)}
     if not numbers or any(v > 0 for v in numbers.values()):
-        return ""
-    return f"{QA_NOT_CHECKED}: no finding, and no count of its report is over 0 ({', '.join(sorted(numbers))})"
+        return "", ""
+    return f"{QA_NOT_CHECKED}, no finding and no count over 0 in its report", ", ".join(sorted(numbers))
 
 
 def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[Path],
-            runs_dir: Path) -> tuple[dict | None, str | None, str]:
-    """One `burner run`: its counts, the path of its report.md, and why it gives no verdict
-    ("" when it gives one). A report that checked nothing has counts and no verdict."""
+            runs_dir: Path) -> tuple[dict | None, str | None, tuple[str, str]]:
+    """One `burner run`: its counts, the path of its report.md, and why it gives no verdict, as the
+    two parts of a `qa_reason` (both "" when it gives one). A report that checked nothing has counts
+    and no verdict."""
     cmd = [burner, "run", recipe, "--target-app", str(wt), "--app-cmd", str(t["command"]), "--app-port", str(t["port"])]
     if t.get("health"):
         cmd += ["--app-health", str(t["health"])]
@@ -3254,10 +3263,9 @@ def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[
     cmd += ["--runs-dir", str(runs_dir), *BURNER_MACHINE_FLAGS]
     minutes = float(s.cfg["qa_timeout_minutes"])
     r = run(cmd, s.root, timeout=minutes * 60)
-    last = [x for x in r.err.strip().splitlines() if x.strip()][-5:]
-    detail = (": " + tail("\n".join(last), 500)) if last else ""
+    detail = tail("\n".join([x for x in r.err.strip().splitlines() if x.strip()][-5:]), 500)
     if r.timed_out:
-        return None, None, f"burner ran longer than {minutes:g} minutes{detail}"
+        return None, None, (f"burner ran longer than {minutes:g} minutes", detail)
     done = None
     for line in r.out.splitlines():
         try:
@@ -3267,16 +3275,17 @@ def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[
         if isinstance(event, dict) and event.get("type") == "done":
             done = event
     if done is None:
-        return None, None, f"burner gave no done event (exit {r.code}){detail}"
+        return None, None, (f"burner gave no done event (exit {r.code})", detail)
     report = done.get("report")
     if not (isinstance(report, str) and report):
-        return None, None, f"burner ended without a report (exit {r.code}){detail}"
+        return None, None, (f"burner ended without a report (exit {r.code})", detail)
     path = Path(report) if Path(report).is_absolute() else s.root / report
     try:
         data = json.loads(path.with_name("report.json").read_text())
         counts = qa_counts(data)
     except (OSError, ValueError) as e:
-        return None, report, f"unreadable {path.with_name('report.json')}: {tail(str(e), 200)}{detail}"
+        return None, report, ("unreadable report.json",
+                              qa_reason(f"{path.with_name('report.json')}: {tail(str(e), 200)}", detail))
     return counts, report, qa_unchecked(data, counts)
 
 
@@ -3297,27 +3306,32 @@ def qa_recipe(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
     scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
     write_qa_try(qa_dir / "try.json", {"command": t["command"], "scenarios": scenarios,
                                        "pages": qa_pages(t.get("pages")) or ["/"]})
-    return qa_rounds(s, burner, recipe, wt, t, [qa_dir / "try.json"], qa_dir / "runs",
+    q, _ = qa_rounds(s, burner, recipe, wt, t, [qa_dir / "try.json"], qa_dir / "runs",
                      lambda n: say(f"{sid}: QA {recipe}, run {n}"))
+    return q
 
 
 def qa_rounds(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[Path], runs_dir: Path,
-              tell) -> dict:
+              tell) -> tuple[dict, str]:
     """The QA run a spec and a promotion share: one `burner run`, and one more when it fails.
-    `tell(n)` announces run `n`."""
+    `tell(n)` announces run `n`. Returns the result and its reason in the engine's words alone,
+    the one a pull request may show."""
+    def result(state: str, said: str, detail: str, *kept) -> tuple[dict, str]:
+        return qa_item(recipe, state, qa_reason(said, detail), *kept), said
+
     first = None
     for n in (1, 2):
         tell(n)
-        counts, report, why = qa_once(s, burner, recipe, wt, t, prompts, runs_dir)
-        if why:  # no verdict: no readable report, or one that says nothing was checked. It is not run again
+        counts, report, (said, detail) = qa_once(s, burner, recipe, wt, t, prompts, runs_dir)
+        if said:  # no verdict: no readable report, or one that says nothing was checked. It is not run again
             if first:  # the failure neither reproduced nor went away: keep what the first run saw
-                return qa_item(recipe, "error", f"the first run failed, the second gave no verdict: {why}", n,
-                               first[0], report or first[1])
-            return qa_item(recipe, "error", why, n, counts, report)
+                return result("error", f"the first run failed, the second gave no verdict: {said}", detail, n,
+                              first[0], report or first[1])
+            return result("error", said, detail, n, counts, report)
         if not counts["failed"]:
-            return qa_item(recipe, "passed", QA_ONCE if first else "", n, counts, report)
+            return result("passed", QA_ONCE if first else "", "", n, counts, report)
         first = first or (counts, report)
-    return qa_item(recipe, "failed", "the failure reproduced on the second run", 2, counts, report)
+    return result("failed", "the failure reproduced on the second run", "", 2, counts, report)
 
 
 def qa_safely(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
@@ -3887,12 +3901,27 @@ def qa_promotion_try(s: Stip, commit: str, sids: list[str], app: dict) -> dict |
     return {"command": app["command"], "scenarios": scenarios, "pages": pages or ["/"]}
 
 
-def qa_promotion(s: Stip, target: str, commit: str, sids: list[str], recipes: list[str], app: dict) -> list[dict]:
+def qa_promotion(s: Stip, target: str, commit: str, sids: list[str], recipes: list[str],
+                 app: dict) -> list[tuple[dict, str]]:
     """Run each recipe on `commit`, checked out in a detached worktree that is removed at the end.
-    `sids` are the promoted specs, in the order of the table: a `qa/` recipe plays their try."""
+    `sids` are the promoted specs, in the order of the table: a `qa/` recipe plays their try.
+    Each result comes with its reason in the engine's words alone, the one the pull request shows."""
+    results = []
+
+    def add(q: dict, said: str) -> None:
+        results.append(({**q, "effect": qa_effect(q["recipe"])}, said))
+        # the terminal gets the whole reason: the body does not
+        print(f"stip: promotion QA {qa_line(q)}" + (f" ({q['reason']})" if q["reason"] else ""),
+              file=sys.stderr, flush=True)
+
+    def none_ran(state: str, said: str, detail: str = "") -> list[tuple[dict, str]]:
+        for r in recipes:
+            add(qa_item(r, state, qa_reason(said, detail)), said)
+        return results
+
     burner = shutil.which("burner")
     if not burner:  # nothing would run: no worktree to make
-        return [{**qa_item(r, "unavailable", QA_NO_BURNER), "effect": qa_effect(r)} for r in recipes]
+        return none_ran("unavailable", QA_NO_BURNER)
     wt = s.dir / "worktrees" / ("promote-" + re.sub(r"[^A-Za-z0-9._-]+", "-", target))
     runs_dir = s.state_dir / "promotions" / target / "runs"
     try_path = runs_dir.with_name("try.json")
@@ -3903,7 +3932,6 @@ def qa_promotion(s: Stip, target: str, commit: str, sids: list[str], recipes: li
             shutil.rmtree(wt, ignore_errors=True)
         run(["git", "worktree", "prune"], s.root)
 
-    results = []
     try:
         remove()  # what a stopped promotion left behind
         try:
@@ -3911,8 +3939,7 @@ def qa_promotion(s: Stip, target: str, commit: str, sids: list[str], recipes: li
             git(s.root, "worktree", "add", "-q", "--detach", str(wt), commit)
             prompts = [wt / name for name in QA_PROMOTE_INPUTS if (wt / name).is_file()]
         except (StipError, OSError) as e:
-            why = tail(f"the commit could not be checked out: {e}", 500)
-            return [{**qa_item(r, "error", why), "effect": qa_effect(r)} for r in recipes]
+            return none_ran("error", "the commit could not be checked out", tail(str(e), 500))
         try:
             block = qa_promotion_try(s, commit, sids, app)
             if block:
@@ -3920,51 +3947,36 @@ def qa_promotion(s: Stip, target: str, commit: str, sids: list[str], recipes: li
             else:  # the block of an earlier promotion is not this one's
                 try_path.unlink(missing_ok=True)
         except OSError as e:
-            why = tail(f"what the promotion plays could not be written to {try_path}: {e}", 500)
-            return [{**qa_item(r, "error", why), "effect": qa_effect(r)} for r in recipes]
+            return none_ran("error", "what the promotion plays could not be written", tail(f"{try_path}: {e}", 500))
         for recipe in recipes:
             def tell(n: int, recipe: str = recipe) -> None:
                 print(f"stip: promotion QA {recipe}, run {n}", file=sys.stderr, flush=True)
             given = prompts + ([try_path] if block and recipe.split("/", 1)[0] == "qa" else [])
             try:
-                q = qa_rounds(s, burner, recipe, wt, app, given, runs_dir, tell)
+                q, said = qa_rounds(s, burner, recipe, wt, app, given, runs_dir, tell)
             except Exception as e:  # noqa: BLE001 - QA informs the promotion, it never breaks it
-                q = qa_item(recipe, "error", tail(f"{type(e).__name__}: {e}", 500))
-            results.append({**q, "effect": qa_effect(recipe)})
-            print(f"stip: promotion QA {qa_line(q)}" + (f" ({q['reason']})" if q["reason"] else ""),
-                  file=sys.stderr, flush=True)
+                said = f"the QA stopped on an error of its own ({type(e).__name__})"
+                q = qa_item(recipe, "error", qa_reason(said, tail(str(e), 500)))
+            add(q, said)
     finally:
         remove()
     return results
 
 
-def repo_relative(root: Path, path: str) -> str:
-    """A report's path as a pull request shows it: from the repository, never a path of the machine.
-    A report outside the repository keeps its run folder and its name."""
-    p = Path(path)
-    if not p.is_absolute():
-        return path  # burner gave it from the repository it ran in
+def repo_relative(root: Path, path: str) -> str | None:
+    """A report's path as a pull request shows it: from the repository. None when it is not a file of
+    the repository: where it is instead is nobody else's business."""
     try:
-        return Path(os.path.realpath(p)).relative_to(os.path.realpath(root)).as_posix()
-    except ValueError:
-        return "/".join(x for x in ("…", p.parent.name, p.name) if x)
+        real = Path(os.path.realpath(root / path))  # burner gives an absolute path, or one from the repository
+        return real.relative_to(os.path.realpath(root)).as_posix() if real.is_file() else None
+    except (OSError, ValueError):
+        return None
 
 
-def no_machine_path(root: Path, text: str) -> str:
-    """A reason as a pull request shows it: a path under the repository is given from it, and
-    the home folder is `~`. A folder that only starts or ends like the repository is left alone."""
-    for base in sorted({str(root), os.path.realpath(root)} - {os.sep}, key=len, reverse=True):
-        text = re.sub(r"(?<![\w./~-])" + re.escape(base) + r"(/|(?![\w.-]))", lambda m: "" if m.group(1) else ".", text)
-    home = os.path.expanduser("~")
-    if home.count(os.sep) >= 2:  # a real home folder, not `/` or an unknown one
-        text = re.sub(r"(?<![\w./~-])" + re.escape(home) + r"(?![\w.-])", "~", text)
-    return text
-
-
-def qa_public(root: Path, q: dict) -> dict:
-    """A QA result as a pull request shows it. The state and `--json` keep what burner gave."""
-    return {**q, "report": repo_relative(root, q["report"]) if q["report"] else q["report"],
-            "reason": no_machine_path(root, q["reason"])}
+def qa_public(root: Path, q: dict, said: str) -> dict:
+    """A QA result as a pull request shows it: `said`, the engine's words, for its reason, and its report
+    from the repository. The state and `--json` keep what burner gave."""
+    return {**q, "report": repo_relative(root, q["report"]) if q["report"] else None, "reason": said}
 
 
 def qa_promotion_section(short: str, qa: list[dict]) -> list[str]:
@@ -4033,15 +4045,17 @@ def cmd_promote(s: Stip, a) -> None:
               "specs": carried_specs(s, refs[source], refs[a.target]) if commits else [], "pr": None,
               "qa": [], "qa_commit": None}
     title = f"promote: {source} → {a.target}"
-    qa_short = ""
+    qa_short, qa_shown = "", []
     if qa_kit and commits:
         if not a.dry_run and not shutil.which("gh"):  # before the long QA, not after it
             raise StipError("gh is not installed: install the GitHub CLI, or read the body with --dry-run "
                             "and open the pull request by hand.")
         result["qa_commit"] = git(s.root, "rev-parse", f"{refs[source]}^{{commit}}")
         qa_short = git(s.root, "rev-parse", "--short", result["qa_commit"])
-        result["qa"] = qa_promotion(s, a.target, result["qa_commit"], [x["id"] for x in result["specs"]], *qa_kit)
-    body = promotion_body(source, a.target, commits, result["specs"], [qa_public(s.root, q) for q in result["qa"]], qa_short)
+        ran = qa_promotion(s, a.target, result["qa_commit"], [x["id"] for x in result["specs"]], *qa_kit)
+        result["qa"] = [q for q, _ in ran]
+        qa_shown = [qa_public(s.root, q, said) for q, said in ran]
+    body = promotion_body(source, a.target, commits, result["specs"], qa_shown, qa_short)
     note = None
     if not commits:
         note = f"Nothing to promote: {a.target} already has every commit of {source}."

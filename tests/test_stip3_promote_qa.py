@@ -15,6 +15,8 @@ stip = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(stip)
 
 # A fake `burner run`: logs its argv, writes a report without failure and prints a done event.
+# FAKE_QA_STDERR is what it says on stderr; FAKE_QA_DIES=1 ends it there, without a done event;
+# FAKE_QA_REPORT_PATH is a report path it gives without writing one.
 FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -23,6 +25,12 @@ log = Path(os.environ["FAKE_BURNER_LOG"])
 calls = len(log.read_text().splitlines()) if log.exists() else 0
 with log.open("a") as f:
     f.write(json.dumps(args) + "\n")
+print(os.environ.get("FAKE_QA_STDERR", ""), file=sys.stderr)
+if os.environ.get("FAKE_QA_DIES"):
+    sys.exit(5)
+if os.environ.get("FAKE_QA_REPORT_PATH"):
+    print(json.dumps({"type": "done", "report": os.environ["FAKE_QA_REPORT_PATH"]}), flush=True)
+    sys.exit(0)
 run_dir = Path(args[args.index("--runs-dir") + 1]) / f"run-{calls + 1}"
 run_dir.mkdir(parents=True)
 (run_dir / "report.json").write_text("{nope" if os.environ.get("FAKE_QA_GARBAGE") else os.environ.get("FAKE_QA_REPORT")
@@ -82,51 +90,36 @@ class PromoteQaPureTest(unittest.TestCase):
         self.assertIn("`abc1234`", body)
         self.assertNotIn("- `ux/x`", body)
 
-    def test_a_report_path_is_given_from_the_repository(self):
+    def test_a_report_path_is_given_from_the_repository_or_not_at_all(self):
         with tempfile.TemporaryDirectory() as tmp:
-            real = Path(tmp).resolve() / "repo"
-            (real / ".stip/state").mkdir(parents=True)
-            (Path(tmp).resolve() / "link").symlink_to(real, target_is_directory=True)
-            link = Path(tmp).resolve() / "link"
-            for root, given in ((real, real), (link, real), (real, link)):  # burner may name the folder by another path
-                self.assertEqual(stip.repo_relative(root, str(given / ".stip/state/promotions/staging/runs/r1/report.md")),
-                                 ".stip/state/promotions/staging/runs/r1/report.md")
-            self.assertEqual(stip.repo_relative(real, "runs/r1/report.md"), "runs/r1/report.md")
-            self.assertEqual(stip.repo_relative(real, str(Path(tmp).resolve() / "elsewhere/r7/report.md")), "…/r7/report.md")
-            self.assertEqual(stip.repo_relative(real, str(real) + "-old/r7/report.md"), "…/r7/report.md")
-
-    def test_a_reason_loses_the_paths_of_the_machine(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            real = Path(tmp).resolve() / "repo"
-            real.mkdir()
-            link = Path(tmp).resolve() / "link"
+            top = Path(tmp).resolve()
+            real, link, inside = top / "repo", top / "link", ".stip/state/promotions/staging/runs/r1/report.md"
+            for folder in (real, top / "repo-old", top / "elsewhere"):
+                (folder / inside).parent.mkdir(parents=True)
+                (folder / inside).write_text("# report\n")
             link.symlink_to(real, target_is_directory=True)
-            home = os.path.expanduser("~")
-            for root in (real, link):
-                self.assertEqual(stip.no_machine_path(root, f"unreadable {real}/.stip/state/r1/report.json: [Errno 2] "
-                                                            f"No such file: '{real}/.stip/state/r1/report.json'"),
-                                 "unreadable .stip/state/r1/report.json: [Errno 2] No such file: '.stip/state/r1/report.json'")
-            self.assertEqual(stip.no_machine_path(link, f"fatal: {link}/.stip is locked, see {real}"),
-                             "fatal: .stip is locked, see .")
-            self.assertEqual(stip.no_machine_path(real, f"kept: {real}-old/x and /backup{real}/x"),
-                             f"kept: {real}-old/x and /backup{real}/x")  # another folder is not this repository
-            self.assertEqual(stip.no_machine_path(real, "no scenario was played (3 blocked)"), "no scenario was played (3 blocked)")
-            self.assertEqual(stip.no_machine_path(Path(os.sep), "GET /health gave 500 / 3 times"), "GET /health gave 500 / 3 times")
-            if home.count(os.sep) >= 2 and not str(real).startswith(home):
-                self.assertEqual(stip.no_machine_path(real, f"sbx: {home}/.sbx/login is missing"), "sbx: ~/.sbx/login is missing")
+            for root, given in ((real, real), (link, real), (real, link)):  # burner may name the folder by another path
+                self.assertEqual(stip.repo_relative(root, str(given / inside)), inside)
+            self.assertEqual(stip.repo_relative(real, inside), inside)  # burner ran in the repository
+            for outside in (str(top / "elsewhere" / inside), str(top / "repo-old" / inside), "../elsewhere/" + inside,
+                            (real / inside).as_uri(), str(real / "gone/report.md"), "gone/report.md", str(real), "a\0b"):
+                self.assertIsNone(stip.repo_relative(real, outside), outside)
 
-    def test_what_a_pull_request_shows_keeps_the_result_itself(self):
+    def test_what_a_pull_request_shows_is_the_engines_words_and_keeps_the_result_itself(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            q = {**stip.qa_item("qa/a11y", "error", f"unreadable {root}/.stip/x/report.json: nope", 1, None,
+            (root / ".stip/x").mkdir(parents=True)
+            (root / ".stip/x/report.md").write_text("# report\n")
+            q = {**stip.qa_item("qa/a11y", "error", f"unreadable report.json: {root}/.stip/x/report.json: nope", 1, None,
                                 str(root / ".stip/x/report.md")), "effect": "can block"}
-            shown = stip.qa_public(root, q)
-            self.assertEqual((shown["report"], shown["reason"]), (".stip/x/report.md", "unreadable .stip/x/report.json: nope"))
-            self.assertEqual(q["report"], str(root / ".stip/x/report.md"))  # --json and the state keep burner's path
-            self.assertIsNone(stip.qa_public(root, {**q, "report": None})["report"])
+            kept = dict(q)
+            shown = stip.qa_public(root, q, "unreadable report.json")
+            self.assertEqual((shown["report"], shown["reason"]), (".stip/x/report.md", "unreadable report.json"))
+            self.assertEqual(q, kept)  # --json and the state keep what burner gave
+            self.assertIsNone(stip.qa_public(root, {**q, "report": None}, "")["report"])
             body = stip.promotion_body("dev", "staging", 2, [], [shown], "abc1234")
             self.assertNotIn(str(root), body)
-            self.assertIn("report `.stip/x/report.md`", body)
+            self.assertIn("- `qa/a11y`: unreadable report.json; report `.stip/x/report.md`", body)
 
 
 class PromoteQaLabTest(unittest.TestCase):
@@ -218,13 +211,63 @@ class PromoteQaLabTest(unittest.TestCase):
     def test_the_body_gives_no_path_of_the_machine_and_json_keeps_burners(self):
         self.configure({**QA_PROMOTE, "recipes": ["qa/a11y"]})
         out = self.promote(FAKE_QA_GARBAGE="1").stdout
-        self.assertIn("unreadable .stip/state/promotions/staging/runs/run-1/report.json", out)
-        self.assertIn("report `.stip/state/promotions/staging/runs/run-1/report.md`", out)
+        self.assertIn("- `qa/a11y`: unreadable report.json; "
+                      "report `.stip/state/promotions/staging/runs/run-1/report.md`\n", out)
         for folder in (str(self.lab.root), str(self.lab.root.resolve()), self.tmp.name):
             self.assertNotIn(folder, out)
         q = json.loads(self.promote("--json", FAKE_QA_GARBAGE="1").stdout)["qa"][0]
         self.assertTrue(Path(q["report"]).is_absolute() and Path(q["report"]).is_file(), q["report"])
         self.assertIn(str(Path(q["report"]).with_name("report.json")), q["reason"])
+        self.assertEqual(set(q), {*stip.qa_item("x", "error"), "effect"})  # what is public is not one more field
+
+    def test_burners_words_stay_out_of_the_body(self):
+        self.configure({**QA_PROMOTE, "recipes": ["qa/a11y"]})
+        root, home = self.lab.root.resolve(), os.path.expanduser("~")
+        said = "\n".join((f"open file://{root}/app.js", "see /opt/lab-secret/log", f"home is {home}.",
+                          f"\x1b[31m{home}/.sbx/login\x1b[0m", "/root/lab-secret " + "x" * 470))
+        for env, public in (({"FAKE_QA_DIES": "1"}, "burner gave no done event (exit 5)"),
+                            ({"FAKE_QA_GARBAGE": "1"}, "unreadable report.json")):
+            p = self.promote(FAKE_QA_STDERR=said, **env)
+            line = next(x for x in p.stdout.splitlines() if x.startswith("- `qa/a11y`"))
+            self.assertEqual(line.split("; report")[0], f"- `qa/a11y`: {public}")
+            for word in ("file://", "lab-secret", "xxx", "\x1b", self.tmp.name, home):
+                self.assertNotIn(word, p.stdout)
+            self.assertIn("xxx", p.stderr)  # the terminal still says it all
+            self.assertIn("xxx", json.loads(self.promote("--json", FAKE_QA_STDERR=said, **env).stdout)["qa"][0]["reason"])
+
+    def test_a_report_outside_the_repository_is_not_located_in_the_body(self):
+        self.configure({**QA_PROMOTE, "recipes": ["qa/a11y"]})
+        for given in ("file:///opt/lab-secret/report.md", "/opt/lab-secret/report.md", "../../lab-secret/report.md"):
+            out = self.promote(FAKE_QA_REPORT_PATH=given).stdout
+            self.assertIn("- `qa/a11y`: unreadable report.json\n", out)
+            self.assertNotIn("lab-secret", out)
+            q = json.loads(self.promote("--json", FAKE_QA_REPORT_PATH=given).stdout)["qa"][0]
+            self.assertEqual(q["report"], given)
+
+    def test_the_names_a_report_gives_its_numbers_stay_out_of_the_body(self):
+        self.configure({**QA_PROMOTE, "recipes": ["qa/a11y"]})
+        p = self.promote(FAKE_QA_REPORT='{"metrics": {"/opt/lab-secret": 0}, "counts": {"findings": 0}}')
+        self.assertIn("- `qa/a11y`: burner reports nothing checked", p.stdout)
+        self.assertNotIn("lab-secret", p.stdout)
+        self.assertIn("lab-secret", p.stderr)
+
+    def test_a_promotion_that_cannot_start_its_qa_says_where_on_the_terminal_alone(self):
+        self.configure(QA_PROMOTE)
+        block_path = self.lab.root / ".stip/state/promotions/staging/try.json"
+        self.land("alpha", command="serve", port=8000, scenarios=["Open /alpha."])
+        block_path.mkdir(parents=True)  # a folder where the file goes: it cannot be written
+        p = self.promote()
+        self.assertEqual(p.stdout.count("what the promotion plays could not be written\n"), 2, p.stdout)
+        self.assertNotIn(self.tmp.name, p.stdout)
+        self.assertIn("try.json", p.stderr)
+        block_path.rmdir()
+        runs = block_path.with_name("runs")
+        runs.rmdir()  # made by the promotion above, which ran nothing
+        runs.write_text("not a folder\n")
+        p = self.promote()
+        self.assertEqual(p.stdout.count("the commit could not be checked out\n"), 2, p.stdout)
+        self.assertNotIn(self.tmp.name, p.stdout)
+        self.assertIn(self.tmp.name, p.stderr)
 
     def test_a_promotion_that_played_nothing_has_no_verdict(self):
         self.configure({**QA_PROMOTE, "recipes": ["qa/scenarios"]})

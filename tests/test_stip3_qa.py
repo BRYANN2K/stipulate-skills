@@ -71,7 +71,7 @@ class QaPureTest(unittest.TestCase):
     def test_a_report_that_played_no_scenario_gives_no_verdict(self):
         def why(metrics: dict, findings: int = 0) -> str:
             report = {"metrics": metrics, "counts": {"findings": findings}}
-            return stip.qa_unchecked(report, stip.qa_counts(report))
+            return stip.qa_reason(*stip.qa_unchecked(report, stip.qa_counts(report)))
         zeros = {"scenarios_passed": 0, "scenarios_failed": 0, "scenarios_blocked": 0}
         self.assertEqual(why(zeros), "no scenario was played")
         self.assertEqual(why({**zeros, "scenarios_blocked": 3}), "no scenario was played (3 blocked)")
@@ -86,7 +86,7 @@ class QaPureTest(unittest.TestCase):
     def test_a_report_whose_numbers_are_all_zero_gives_no_verdict(self):
         def why(metrics: object, findings: int = 0) -> str:
             report = {"metrics": metrics, "counts": {"findings": findings}}
-            return stip.qa_unchecked(report, stip.qa_counts(report))
+            return stip.qa_reason(*stip.qa_unchecked(report, stip.qa_counts(report)))
         self.assertIn("burner reports nothing checked", why({"a11y_serious": 0, "a11y_pages": 0, "cost_usd": 0.17}))
         self.assertIn("a11y_pages", why({"a11y_serious": 0, "a11y_pages": 0}))  # the reason names what is 0
         self.assertIn("burner reports nothing checked", why({"scenarios_total": 0}))
