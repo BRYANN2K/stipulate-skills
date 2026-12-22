@@ -3821,6 +3821,7 @@ def carried_specs(s: Stip, source: str, target: str) -> list[dict]:
 # ---------- QA at promotion -----------------------------------------------------------
 # `promote <target> --qa` plays the recipes of `qa_promote` (.stip/config.json) on the commit
 # being promoted, frozen in a detached worktree, and reports them in the promotion body.
+# Its `qa/` recipes play what is promoted: the try scenarios and the pages of the promoted web apps.
 # It informs the human's decision: whatever the results, the pull request is written.
 
 QA_INFORMS, QA_CAN_BLOCK = "informs", "can block"
@@ -3865,13 +3866,36 @@ def qa_promote_kit(s: Stip) -> tuple[list[str], dict]:
     return list(dict.fromkeys(recipes)), {"command": command, "port": port, "health": health, "pages": qa_pages(pages)}
 
 
-def qa_promotion(s: Stip, target: str, commit: str, recipes: list[str], app: dict) -> list[dict]:
-    """Run each recipe on `commit`, checked out in a detached worktree that is removed at the end."""
+def qa_promotion_try(s: Stip, commit: str, sids: list[str], app: dict) -> dict | None:
+    """What the `qa/` recipes of a promotion play: the try scenarios of the promoted web apps, each
+    under its spec id, and the pages to look at. None when no scenario and no page is set anywhere."""
+    scenarios, pages = [], []
+    for sid in sids:
+        try:
+            spec = json.loads(blob(s.root, commit, f".stip/specs/{sid}/spec.json") or "{}")
+        except ValueError:
+            continue
+        t = spec.get("try") if isinstance(spec, dict) else None
+        if not (isinstance(t, dict) and t.get("port")):
+            continue  # not a web app: nothing a browser can play
+        if isinstance(t.get("scenarios"), list):
+            scenarios += [f"{sid}: {x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)}" for x in t["scenarios"]]
+        pages += qa_pages(t.get("pages"))
+    pages = app.get("pages") or list(dict.fromkeys(pages))
+    if not (scenarios or pages):
+        return None
+    return {"command": app["command"], "scenarios": scenarios, "pages": pages or ["/"]}
+
+
+def qa_promotion(s: Stip, target: str, commit: str, sids: list[str], recipes: list[str], app: dict) -> list[dict]:
+    """Run each recipe on `commit`, checked out in a detached worktree that is removed at the end.
+    `sids` are the promoted specs, in the order of the table: a `qa/` recipe plays their try."""
     burner = shutil.which("burner")
     if not burner:  # nothing would run: no worktree to make
         return [{**qa_item(r, "unavailable", QA_NO_BURNER), "effect": qa_effect(r)} for r in recipes]
     wt = s.dir / "worktrees" / ("promote-" + re.sub(r"[^A-Za-z0-9._-]+", "-", target))
     runs_dir = s.state_dir / "promotions" / target / "runs"
+    try_path = runs_dir.with_name("try.json")
 
     def remove() -> None:
         run(["git", "worktree", "remove", "--force", str(wt)], s.root)
@@ -3889,11 +3913,21 @@ def qa_promotion(s: Stip, target: str, commit: str, recipes: list[str], app: dic
         except (StipError, OSError) as e:
             why = tail(f"the commit could not be checked out: {e}", 500)
             return [{**qa_item(r, "error", why), "effect": qa_effect(r)} for r in recipes]
+        try:
+            block = qa_promotion_try(s, commit, sids, app)
+            if block:
+                write_qa_try(try_path, block)
+            else:  # the block of an earlier promotion is not this one's
+                try_path.unlink(missing_ok=True)
+        except OSError as e:
+            why = tail(f"what the promotion plays could not be written to {try_path}: {e}", 500)
+            return [{**qa_item(r, "error", why), "effect": qa_effect(r)} for r in recipes]
         for recipe in recipes:
             def tell(n: int, recipe: str = recipe) -> None:
                 print(f"stip: promotion QA {recipe}, run {n}", file=sys.stderr, flush=True)
+            given = prompts + ([try_path] if block and recipe.split("/", 1)[0] == "qa" else [])
             try:
-                q = qa_rounds(s, burner, recipe, wt, app, prompts, runs_dir, tell)
+                q = qa_rounds(s, burner, recipe, wt, app, given, runs_dir, tell)
             except Exception as e:  # noqa: BLE001 - QA informs the promotion, it never breaks it
                 q = qa_item(recipe, "error", tail(f"{type(e).__name__}: {e}", 500))
             results.append({**q, "effect": qa_effect(recipe)})
@@ -3977,7 +4011,7 @@ def cmd_promote(s: Stip, a) -> None:
                             "and open the pull request by hand.")
         result["qa_commit"] = git(s.root, "rev-parse", f"{refs[source]}^{{commit}}")
         qa_short = git(s.root, "rev-parse", "--short", result["qa_commit"])
-        result["qa"] = qa_promotion(s, a.target, result["qa_commit"], *qa_kit)
+        result["qa"] = qa_promotion(s, a.target, result["qa_commit"], [x["id"] for x in result["specs"]], *qa_kit)
     body = promotion_body(source, a.target, commits, result["specs"], result["qa"], qa_short)
     note = None
     if not commits:

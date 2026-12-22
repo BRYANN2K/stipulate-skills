@@ -110,8 +110,64 @@ class PromoteQaLabTest(unittest.TestCase):
     def calls(self) -> list[list[str]]:
         return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
 
+    def land(self, sid: str, **try_kit) -> None:
+        """Put an accepted spec on dev, as a merge would: its contract and its spec.json."""
+        d = self.lab.root / ".stip/specs" / sid
+        d.mkdir(parents=True)
+        (d / "contract.md").write_text(f"# {sid}\n\n## Acceptance criteria (EARS)\n- AC-1: When asked, it shall answer.\n")
+        (d / "spec.json").write_text(json.dumps({"id": sid, "title": f"answer {sid}", "try": try_kit}))
+        self.lab.git("add", "-A")
+        self.lab.git("commit", "-q", "-m", f"feat: {sid}")
+
     def promote(self, *args: str, **env: str):
         return self.lab.stip("promote", "staging", "--qa", "--dry-run", *args, env={**self.env, **env})
+
+    def prompts(self, argv: list[str]) -> list[Path]:
+        return [Path(argv[i + 1]) for i, x in enumerate(argv) if x == "--prompt-file"]
+
+    def test_the_block_holds_the_web_specs_in_the_order_of_the_table(self):
+        web = {"command": "serve", "port": 8000}
+        self.land("zeta", **web, scenarios=["Open / and read hi.", {"steps": ["open /"]}], pages=["/z", "/"])
+        self.land("cli", command="python3 -m cli", scenarios=["Run it."], pages=["/cli"])  # no port: not a web app
+        self.land("alpha", **web, scenarios=["Open /alpha."], pages="nope")  # unsound pages are not pages
+        self.land("empty", **web)
+        self.configure({**QA_PROMOTE, "recipes": ["qa/a11y", "ux/design-conformance", "a11y-2/wcag"]}, **{"PRODUCT.md": "# P\n"})
+        out = self.promote().stdout
+        table = [line.split("|")[1].strip() for line in out.splitlines() if line.startswith("| ") and "answer " in line]
+        self.assertEqual(table, ["zeta", "cli", "alpha", "empty"])
+        block_path = self.lab.root / ".stip/state/promotions/staging/try.json"
+        self.assertEqual(json.loads(block_path.read_text()),
+                         {"command": QA_PROMOTE["command"],
+                          "scenarios": ["zeta: Open / and read hi.", 'zeta: {"steps": ["open /"]}', "alpha: Open /alpha."],
+                          "pages": ["/z", "/"]})
+        qa, ux, other = self.calls()
+        self.assertEqual([x.name for x in self.prompts(qa)], ["PRODUCT.md", "try.json"])
+        self.assertEqual(self.prompts(qa)[1].resolve(), block_path.resolve())
+        self.assertEqual([x.name for x in self.prompts(ux)], ["PRODUCT.md"])
+        self.assertEqual([x.name for x in self.prompts(other)], ["PRODUCT.md"])  # only the qa/ category plays it
+        self.assertEqual(self.lab.git("status", "--porcelain"), "")
+
+    def test_the_block_reads_the_promoted_commit_and_goes_when_there_is_nothing_left_to_play(self):
+        self.land("alpha", command="serve", port=8000, scenarios=["Open /alpha."])
+        self.configure({**QA_PROMOTE, "recipes": ["qa/a11y"]})
+        (self.lab.root / ".stip/specs/alpha/spec.json").write_text('{"try": {"command": "serve", "port": 8000, '
+                                                                   '"scenarios": ["Not committed."]}}')
+        self.promote()
+        block_path = self.lab.root / ".stip/state/promotions/staging/try.json"
+        self.assertEqual(json.loads(block_path.read_text())["scenarios"], ["alpha: Open /alpha."])
+        self.lab.git("checkout", "-q", "--", ".stip/specs/alpha/spec.json")
+        self.lab.git("branch", "-f", "staging", "dev")  # alpha is promoted: the next promotion carries beta alone
+        self.land("beta", command="python3 -m cli", scenarios=["Run it."])
+        self.promote()
+        self.assertFalse(block_path.exists(), "the block of the promotion before would be played again")
+        self.assertEqual([x.name for x in self.prompts(self.calls()[-1])], [])
+
+    def test_pages_set_for_the_promotion_are_enough_for_a_block(self):
+        self.land("cli", command="python3 -m cli", scenarios=["Run it."])
+        self.configure({**QA_PROMOTE, "recipes": ["qa/a11y"], "pages": ["/", "/about"]})
+        self.promote()
+        block = json.loads(self.prompts(self.calls()[0])[0].read_text())
+        self.assertEqual(block, {"command": QA_PROMOTE["command"], "scenarios": [], "pages": ["/", "/about"]})
 
     def test_a_promotion_that_played_nothing_has_no_verdict(self):
         self.configure({**QA_PROMOTE, "recipes": ["qa/scenarios"]})
