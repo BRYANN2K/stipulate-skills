@@ -23,7 +23,7 @@ Do not build, fix or review the specs yourself during a run. The engine owns the
 
 When the run ends, read `python3 .stip/stip.py status`. Present each spec in one line, by status:
 
-- **PR**: link, title, attempts, cost, diff size, whether it is proven, and its CI (`CI pass`, `CI pending`, or `CI fail` with the red checks). For a NOT PROVEN or oversized PR, or a red CI, say so first. A red CI with the budget spent is the user's: they fix it on the PR's branch or send the spec back, and the next run reads the CI again. Do not rerun or fix the CI yourself.
+- **PR**: link, title, attempts, cost, diff size, whether it is proven, and its CI (`CI pass`, `CI pending`, or `CI fail` with the red checks). For a NOT PROVEN or oversized PR, or a red CI, say so first. A red CI with the budget spent is the user's: they fix it on the PR's branch or send the spec back, and the next run reads the CI again. A `CI pending` after the run said "GitHub still has no machine for <checks>" is not a failure: GitHub never started those jobs, and the next run asks again. Do not rerun or fix the CI yourself.
 - **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
 - **Waiting or error**: the reason the engine gives. A spec that waits for the CI of its dependency starts on a later run, once that CI is green.
 
