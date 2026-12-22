@@ -323,6 +323,7 @@ def build_model(s, engine) -> dict:
     return {
         "project": s.root.name, "root": str(s.root), "base": s.base, "run": run_state(s), "specs": specs,
         "builder_sandbox": sandbox_recipe(s),
+        "budget": engine.budget_view(s),  # the daily budget and today's spend, None without `daily_budget_usd`
         "drafts": pending, "needs_you": needs_you(specs, pending),
         "progress": passing / total if total else 0.0, "passing": passing, "total": total,
         "merged_progress": merged_crit / total if total else 0.0,
