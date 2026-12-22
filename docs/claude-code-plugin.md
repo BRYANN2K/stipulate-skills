@@ -31,13 +31,13 @@ Requirements: Claude Code with mod support, Python 3.10+ available as `python3`,
 Type this at the prompt of a Claude Code **terminal** session:
 
 ```text
-/plugin install stipulate --marketplace BRYANN2K/stipulate-skills
+/plugin install stipulate --marketplace BRYANN2K/stip
 ```
 
 Answer `y` to add the marketplace, then pick an install scope. The marketplace file is `.claude-plugin/marketplace.json` at the repository root; it points to `packages/claude-code`.
 
 - **Desktop app.** Install the mod (see [Desktop app](#desktop-app)). Observed: after a **project**-scope install (`claude plugin install stipulate@<marketplace> --scope project`, run in the project folder), the mod loaded in the desktop app's Code tab, with the band rendered and the pane docked on the right. A **user**-scope install should also load there, per the mod API reference; this has not yet been exercised.
-- **npx launcher.** `npx github:BRYANN2K/stipulate-skills --agent claude-code` installs the skills for Claude Code, then runs `claude plugin install stipulate --marketplace BRYANN2K/stipulate-skills --scope project` in the current directory. With `--global` it uses `--scope user`, so the mod applies to every project. The launcher does not prompt. If the `claude` CLI is not on the PATH, it prints the install line above instead; type that line in a Claude Code session. `--dry-run` shows the exact command.
+- **npx launcher.** `npx github:BRYANN2K/stip --agent claude-code` installs the skills for Claude Code, then runs `claude plugin install stipulate --marketplace BRYANN2K/stip --scope project` in the current directory. With `--global` it uses `--scope user`, so the mod applies to every project. The launcher does not prompt. If the `claude` CLI is not on the PATH, it prints the install line above instead; type that line in a Claude Code session. `--dry-run` shows the exact command.
 - **Development.** Load the package from a checkout with `claude --plugin-dir packages/claude-code`. This works in the terminal only: neither `--plugin-dir` nor `CLAUDE_CODE_PLUGIN_DIRS` reaches the Claude Code process the desktop app starts.
 
 The marketplace and package validate with `claude plugin validate --strict`. The complete `/plugin install` from GitHub has not been exercised yet: it needs the marketplace to be published on the default branch.

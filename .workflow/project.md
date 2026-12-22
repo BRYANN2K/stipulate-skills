@@ -1,6 +1,6 @@
-# Stipulate Skills — project map
+# Stip — project map
 
-Repository: `BRYANN2K/stipulate-skills`. Product: **Stipulate Skills**. Short name: **Stip**. Public commands: `stip-*`. Signature: **From intent to evidence.**
+Repository: `BRYANN2K/stip` (`stipulate-skills` until 2026-12-22). Product: **Stip**, the spec-driven framework for coding agents: skills, a local engine, a cockpit, and a sandbox through sbx-burner. Public commands: `stip-*`. Signature: **From intent to evidence.**
 
 ## Intent
 

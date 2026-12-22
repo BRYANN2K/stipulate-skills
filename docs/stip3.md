@@ -9,9 +9,9 @@ It ships as two preview skills next to the seven 2.x skills, which are unchanged
 1. **Install the preview skills** in your project. Pick one of these commands:
 
    ```sh
-   npx skills add BRYANN2K/stipulate-skills --skill stip-define stip-build --agent claude-code   # preview skills only
-   npx github:BRYANN2K/stipulate-skills --agent claude-code --preview                          # 2.x skills plus the preview
-   python3 scripts/install.py --destination <skills folder> --preview                          # from a clone, no Node.js
+   npx skills add BRYANN2K/stip --skill stip-define stip-build --agent claude-code   # preview skills only
+   npx github:BRYANN2K/stip --agent claude-code --preview                          # 2.x skills plus the preview
+   python3 scripts/install.py --destination <skills folder> --preview              # from a clone, no Node.js
    ```
 
 2. **Bring an idea** in your coding client: `/stip-define I want to export my links as CSV. Challenge me.` On first use, the skill runs `stip.py init`, which:
@@ -58,7 +58,7 @@ The engine reads per-criterion results from the runner's output when tests are n
 
 ## The cockpit
 
-`stip-cockpit` is an optional terminal app for the decisions only you take. It is built like sbx-burner's TUI, on the same stack (Go, Bubble Tea, Lip Gloss, an embedded terminal on a pty), with the same look: greys on `#141414`, rounded boxes, joined columns, a key bar, and no emoji. Install it with `go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3`, then run `stip-cockpit` in the project. `--engine <path>` picks another `stip.py`; `--once` prints the home screen.
+`stip-cockpit` is an optional terminal app for the decisions only you take. It is built like sbx-burner's TUI, on the same stack (Go, Bubble Tea, Lip Gloss, an embedded terminal on a pty), with the same look: greys on `#141414`, rounded boxes, joined columns, a key bar, and no emoji. Install it with `go install github.com/BRYANN2K/stip/packages/cockpit/cmd/stip-cockpit@latest`, then run `stip-cockpit` in the project. `--engine <path>` picks another `stip.py`; `--once` prints the home screen.
 
 | Screen | For | Keys |
 |---|---|---|

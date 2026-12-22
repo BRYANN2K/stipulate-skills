@@ -64,7 +64,7 @@ On September 10, the user also confirmed operation inside Orca and supplied the 
 
 ## Automated checks and boundaries
 
-The initial native integration qualification passed **101 Python tests and 92 JavaScript tests**, TypeScript, and validation of all seven skill packages and 28 extension packages. The installer follow-up is recorded above. The [GitHub validation workflow](https://github.com/BRYANN2K/stipulate-skills/actions/workflows/validate.yml) runs the Python matrix and JavaScript/plugin checks on subsequent commits; consult that run for the current hosted result.
+The initial native integration qualification passed **101 Python tests and 92 JavaScript tests**, TypeScript, and validation of all seven skill packages and 28 extension packages. The installer follow-up is recorded above. The [GitHub validation workflow](https://github.com/BRYANN2K/stip/actions/workflows/validate.yml) runs the Python matrix and JavaScript/plugin checks on subsequent commits; consult that run for the current hosted result.
 
 The Python suite covers legacy lifecycle behavior, v2 plan semantics and migrations, evidence invalidation, native configuration projection, scoped archive behavior and bounded provenance exports. The JavaScript suite covers native-host orchestration through a controlled test host, settings/capability resolution, race and failure cases, installation preservation and npm distribution contents. TypeScript checks the pinned public plugin/TUI/RPC API. Skill and extension validators verify all seven packages and 28 domain packages; editorial extension validation is not a behavioral certification.
 

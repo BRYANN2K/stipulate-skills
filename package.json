@@ -1,12 +1,12 @@
 {
-  "name": "stipulate-skills",
+  "name": "stip",
   "version": "2.2.0",
   "private": true,
-  "description": "Install Stip skills, commands and native OpenCode orchestration",
+  "description": "The spec-driven framework for coding agents: skills, an engine that proves the work, and a cockpit for your decisions",
   "license": "Apache-2.0",
-  "repository": "github:BRYANN2K/stipulate-skills",
+  "repository": "github:BRYANN2K/stip",
   "bin": {
-    "stipulate-skills": "bin/install.mjs"
+    "stip": "bin/install.mjs"
   },
   "engines": {
     "node": ">=22.20.0"

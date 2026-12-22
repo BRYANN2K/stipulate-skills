@@ -5,7 +5,7 @@ The tech lead's view of a Stip 3 project, in the terminal. Optional: Stip works 
 Why it exists: with Stip 3, agents build while you are away, and a night produces more than you can read. Your job becomes deciding: answer a parked question, approve a contract, merge or send back a PR. The cockpit puts those decisions first and gives each one a single key, without adding logic of its own. The engine stays the only source of truth, so bots and scripts can do through the CLI exactly what you do here.
 
 ```sh
-go install github.com/BRYANN2K/stipulate-skills/packages/cockpit/cmd/stip-cockpit@stip3
+go install github.com/BRYANN2K/stip/packages/cockpit/cmd/stip-cockpit@latest
 cd your-project && stip-cockpit
 ```
 
@@ -15,11 +15,11 @@ From a clone: `cd packages/cockpit && go build -o stip-cockpit ./cmd/stip-cockpi
 
 No Go toolchain needed. Each release holds one archive per platform (`darwin` and `linux`, `amd64` and `arm64`), a `checksums.txt`, and `checksums.txt.sigstore.json`: the checksums signed keylessly by this repository's release workflow (Sigstore). You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) to verify.
 
-1. From the [releases](https://github.com/BRYANN2K/stipulate-skills/releases) page, pick a `cockpit-v<version>` release and download, into one directory, the archive for your platform, `checksums.txt` and `checksums.txt.sigstore.json`. With `gh`:
+1. From the [releases](https://github.com/BRYANN2K/stip/releases) page, pick a `cockpit-v<version>` release and download, into one directory, the archive for your platform, `checksums.txt` and `checksums.txt.sigstore.json`. With `gh`:
 
    ```sh
    VERSION=1.2.3 OS=darwin ARCH=arm64   # OS: darwin or linux, ARCH: amd64 or arm64
-   gh release download "cockpit-v$VERSION" --repo BRYANN2K/stipulate-skills \
+   gh release download "cockpit-v$VERSION" --repo BRYANN2K/stip \
      --pattern "stip-cockpit_${VERSION}_${OS}_${ARCH}.tar.gz" --pattern 'checksums.txt*'
    ```
 
@@ -28,11 +28,11 @@ No Go toolchain needed. Each release holds one archive per platform (`darwin` an
    ```sh
    cosign verify-blob checksums.txt \
      --bundle checksums.txt.sigstore.json \
-     --certificate-identity-regexp '^https://github\.com/BRYANN2K/stipulate-skills/\.github/workflows/cockpit-release\.yml@refs/tags/cockpit-v' \
+     --certificate-identity-regexp '^https://github\.com/BRYANN2K/stip/\.github/workflows/cockpit-release\.yml@refs/tags/cockpit-v' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
 
-   It must print `Verified OK`. Stop if it does not.
+   It must print `Verified OK`. Stop if it does not. The repository was `BRYANN2K/stipulate-skills` until December 2026, and no binary was released under that name.
 
 3. Check your archive against the verified checksums:
 

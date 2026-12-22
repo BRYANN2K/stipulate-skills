@@ -19,11 +19,11 @@ Small blind test, before vs after: 26/40 → 34/40.
 ## 2/ (reply, pin it)
 
 Install in your project:
-npx github:BRYANN2K/stipulate-skills
+npx github:BRYANN2K/stip
 
 Works in Claude Code, Codex and OpenCode.
 
-Source, the eval and its limits: github.com/BRYANN2K/stipulate-skills
+Source, the eval and its limits: github.com/BRYANN2K/stip
 
 What changed ↓
 

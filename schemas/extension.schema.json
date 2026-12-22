@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/extension.schema.json",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stip/main/schemas/extension.schema.json",
   "title": "Stip Domain Extension Manifest (extension.json)",
   "type": "object",
   "required": ["schema_version", "id", "description", "explore", "apply", "check", "docs"],

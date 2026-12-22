@@ -1,4 +1,4 @@
-module github.com/BRYANN2K/stipulate-skills/packages/cockpit
+module github.com/BRYANN2K/stip/packages/cockpit
 
 go 1.24.2
 

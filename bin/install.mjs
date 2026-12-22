@@ -26,7 +26,7 @@ for (let i = 0; i < args.length; i++) {
     }
     if (!count) fail('--agent requires at least one client ID');
   } else if (arg === '--help' || arg === '-h') {
-    console.log('Stip installer: [--agent opencode codex claude-code] [--global] [--yes] [--dry-run] [--no-opencode-plugin] [--preview]\nDefault: OpenCode v2, project-local. Installs seven skills (--preview adds the Stip 3 preview skills stip-define and stip-build), OpenCode commands and the native Stipulate plugin. Use --no-opencode-plugin for skills and commands only. With claude-code, also installs the Claude Code mod by running: claude plugin install stipulate --marketplace BRYANN2K/stipulate-skills --scope project (--scope user with --global). Without a claude CLI on the PATH, prints the /plugin install line to type in a Claude Code session.');
+    console.log('Stip installer: [--agent opencode codex claude-code] [--global] [--yes] [--dry-run] [--no-opencode-plugin] [--preview]\nDefault: OpenCode v2, project-local. Installs seven skills (--preview adds the Stip 3 preview skills stip-define and stip-build), OpenCode commands and the native Stipulate plugin. Use --no-opencode-plugin for skills and commands only. With claude-code, also installs the Claude Code mod by running: claude plugin install stipulate --marketplace BRYANN2K/stip --scope project (--scope user with --global). Without a claude CLI on the PATH, prints the /plugin install line to type in a Claude Code session.');
     process.exit(0);
   } else fail(`Unknown option: ${arg}`);
 }
@@ -36,11 +36,11 @@ const commandDir = global
   ? join(opencodeConfigDirectory(), 'commands')
   : join(process.cwd(), '.opencode', 'commands');
 const helper = join(root, 'scripts', 'install_opencode_commands.py');
-const claudeCodeInstall = '/plugin install stipulate --marketplace BRYANN2K/stipulate-skills';
+const claudeCodeInstall = '/plugin install stipulate --marketplace BRYANN2K/stip';
 // STIP_CLAUDE_BIN overrides the claude executable (used by tests).
 const claudeBin = process.env.STIP_CLAUDE_BIN || 'claude';
 const claudeScope = global ? 'user' : 'project';
-const claudeArgv = ['plugin', 'install', 'stipulate', '--marketplace', 'BRYANN2K/stipulate-skills', '--scope', claudeScope];
+const claudeArgv = ['plugin', 'install', 'stipulate', '--marketplace', 'BRYANN2K/stip', '--scope', claudeScope];
 const claudeCode = selected.includes('claude-code')
   ? { command: ['claude', ...claudeArgv], scope: claudeScope, fallback: claudeCodeInstall }
   : null;

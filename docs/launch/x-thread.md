@@ -16,9 +16,9 @@ Works in the terminal and the desktop app.
 ## 2/ (reply, pin it)
 
 Install in your project:
-npx github:BRYANN2K/stipulate-skills --agent claude-code
+npx github:BRYANN2K/stip --agent claude-code
 
-Source, docs and screenshots: github.com/BRYANN2K/stipulate-skills
+Source, docs and screenshots: github.com/BRYANN2K/stip
 
 How it works ↓
 

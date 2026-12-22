@@ -3,7 +3,7 @@
   "owner": {
     "name": "BRYANN2K"
   },
-  "description": "Stip spec lifecycle for coding agents: the stipulate Claude Code mod.",
+  "description": "Stip, the spec-driven framework for coding agents: its Claude Code mod, stipulate.",
   "plugins": [
     {
       "name": "stipulate",

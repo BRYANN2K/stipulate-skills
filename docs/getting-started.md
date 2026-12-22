@@ -16,16 +16,16 @@ Use Codex, Claude Code, Grok Build, or OpenCode v2, Node.js/npm for `npx`, Pytho
 
 ### 2. Install the full package
 
-For OpenCode skills **and slash commands together**, run `npx github:BRYANN2K/stipulate-skills` from the project, or append `--global` for user-wide installation. Then use `/restart` in any already open OpenCode session. Re-run this launcher for updates.
+For OpenCode skills **and slash commands together**, run `npx github:BRYANN2K/stip` from the project, or append `--global` for user-wide installation. Then use `/restart` in any already open OpenCode session. Re-run this launcher for updates.
 
-To choose clients, add `--agent` followed by one or more of `opencode`, `codex` and `claude-code`, for example `npx github:BRYANN2K/stipulate-skills --agent codex`. With `claude-code`, the launcher also installs the optional Claude Code mod. The [installer reference](installation.md#what-each-client-gets) lists what each client receives.
+To choose clients, add `--agent` followed by one or more of `opencode`, `codex` and `claude-code`, for example `npx github:BRYANN2K/stip --agent codex`. With `claude-code`, the launcher also installs the optional Claude Code mod. The [installer reference](installation.md#what-each-client-gets) lists what each client receives.
 
 The alternative below installs skills only:
 
 From your application project directory:
 
 ```sh
-npx skills add BRYANN2K/stipulate-skills --skill '*' --agent codex
+npx skills add BRYANN2K/stip --skill '*' --agent codex
 ```
 
 This installs the seven core skills together, including the complete 32-extension catalog bundled inside `stip-bootstrap`. No repository clone or separate extension installation is required. Quote `'*'` to prevent shell expansion.
@@ -39,8 +39,8 @@ For another client, replace `codex` with `claude-code` or `opencode`; Grok Build
 From a clone of this repository, the Python installer copies the same complete packages:
 
 ```sh
-git clone https://github.com/BRYANN2K/stipulate-skills.git
-cd stipulate-skills
+git clone https://github.com/BRYANN2K/stip.git
+cd stip
 python3 scripts/install.py --destination "/absolute/path/to/your-project/.agents/skills" --dry-run
 python3 scripts/install.py --destination "/absolute/path/to/your-project/.agents/skills"
 ```
@@ -198,7 +198,7 @@ These commands check or update installed skills, including their bundled resourc
 
 Re-running `$stip-bootstrap` adds missing catalog packages but preserves configured project copies, disabled entries, existing guidance, and active changes. Updating installed skills does not silently replace project extension references; reconcile those explicitly using the [extension update guide](extensions.md#manual-configuration-and-updates).
 
-For the alternative **Python-managed installation**, from a clean Stipulate Skills checkout on `main`, fetch updates and rerun the installer for the destination you originally chose:
+For the alternative **Python-managed installation**, from a clean Stip checkout on `main`, fetch updates and rerun the installer for the destination you originally chose:
 
 ```sh
 git pull --ff-only
@@ -223,7 +223,7 @@ Use your project-level destination instead if that is where you installed. Unins
 | Symptom | What to check |
 | --- | --- |
 | No `stip-*` skills appear | Verify the install destination, then refresh the client's catalog or open a new conversation. |
-| `scripts/install.py` is missing | Confirm you are using the current `main` branch and are running commands from the Stipulate Skills checkout. |
+| `scripts/install.py` is missing | Confirm you are using the current `main` branch and are running commands from the Stip checkout. |
 | `Changed or foreign installation` | Preserve the local files and compare them with the package. The installer deliberately refuses an unsafe overwrite. |
 | `Use a physical destination path` | Use an absolute path with no symlink components. |
 | An extension is unavailable | Run the current `$stip-bootstrap`, then inspect configuration for a disabled entry or invalid local path. |

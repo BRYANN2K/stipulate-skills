@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/scorer.schema.json",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stip/main/schemas/scorer.schema.json",
   "title": "Stip Project Scorer Frontmatter (.workflow/org/scorers/<slug>.md)",
   "type": "object",
   "required": ["name", "stage", "labels", "passing_score"],

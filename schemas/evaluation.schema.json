@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/BRYANN2K/stipulate-skills/main/schemas/evaluation.schema.json",
+  "$id": "https://raw.githubusercontent.com/BRYANN2K/stip/main/schemas/evaluation.schema.json",
   "title": "Stip Domain Extension Evaluation Cases (evaluation.json)",
   "type": "object",
   "required": ["schema_version", "extension", "cases"],

@@ -4,7 +4,7 @@ Fields for the "Submit a Mod" form.
 
 ## GitHub Repository URL
 
-https://github.com/BRYANN2K/stipulate-skills
+https://github.com/BRYANN2K/stip
 
 ## Mod Name
 
