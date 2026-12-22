@@ -349,7 +349,7 @@ Promoting to staging is the moment for the costly QA: personas walking the journ
                "command": "npm run dev -- --port 3000", "port": 3000, "health": "/", "pages": ["/", "/stats"]}
 ```
 
-`recipes` are burner recipe ids, by the rule of a spec's `qa` (`<category>/<name>`, in lowercase letters, digits and dashes); a recipe listed twice runs once. `command` starts the app in the foreground on `port`. `health` is optional: the HTTP path burner probes to know the app is up. `pages` is optional too: the pages the `qa/` recipes look at, a list of paths starting with `/`, by the rule of a spec's `try.pages`. The personas are the `### Persona: <name>` entries under `## Users` of `PRODUCT.md` (the template of `stip-define` has one to copy).
+`recipes` are burner recipe ids, by the rule of a spec's `qa` (`<category>/<name>`, in lowercase letters, digits and dashes); a recipe listed twice runs once. `command` starts the app in the foreground on `port`. `health` is optional: the HTTP path burner probes to know the app is up. `pages` is optional too: the pages handed to the `qa/` recipes, a list of paths starting with `/`, by the rule of a spec's `try.pages`. The personas are the `### Persona: <name>` entries under `## Users` of `PRODUCT.md` (the template of `stip-define` has one to copy).
 
 **Running it.**
 
@@ -470,7 +470,7 @@ A spec's `try` in `spec.json` holds:
 | `try.scenarios` | What to check by hand, one of them a failure case. |
 | `try.port` | For a web app: the port the app listens on. A try without a port is not a web app and always runs on your machine. |
 | `try.health` | Optional, for a web app: the HTTP path that answers when the app is up. burner checks `/` when it is absent. |
-| `try.pages` | Optional, for a web app: the pages a QA recipe that looks at pages, such as `qa/a11y`, opens. A list of paths starting with `/`, such as `["/", "/stats"]`. See [QA in burner](#qa-in-burner). |
+| `try.pages` | Optional, for a web app: the pages handed to a QA recipe that looks at pages, such as `qa/a11y`. A list of paths starting with `/`, such as `["/", "/stats"]`. See [QA in burner](#qa-in-burner). |
 
 **The sandboxed try.** A PR is code written by a bot overnight, and a try on your machine runs it with your rights. So when `burner` (from sbx-burner) is on `PATH` and the try has a `command` and a `port`, `try <id> --run` does not run the command on your machine. It runs:
 
@@ -535,7 +535,7 @@ Most try scenarios of a web app are mechanical. sbx-burner has a recipe, `qa/sce
 
 A recipe id is `<category>/<name>`, in lowercase letters, digits and dashes. `"qa"` absent or empty means no QA, and the spec behaves as before. `approve` exits 1, with the reason, when `qa` is not such a list, or when it is not empty and the try has no `command` or no `port`: QA needs a web app to start.
 
-`"pages"` in the try is optional. It lists the pages a recipe that looks at pages opens, `qa/a11y` for instance: each one is a path starting with `/`, and a page listed twice is given once. Without it, or with an empty list, the recipes get `["/"]`: set it when the spec adds or changes a page other than `/`, or that page is never looked at. For a spec with `qa`, `approve` exits 1 and names `try.pages` when it is anything else than a list of paths starting with `/` (`"/"`, `["stats"]`).
+`"pages"` in the try is optional. It is the list of pages handed to a recipe that looks at pages, `qa/a11y` for instance: each one is a path starting with `/`, and a page listed twice is given once. Without it, or with an empty list, the recipes are handed `["/"]`: set it when the spec adds or changes a page other than `/`, so that the recipe is told to open it. For a spec with `qa`, `approve` exits 1 and names `try.pages` when it is anything else than a list of paths starting with `/` (`"/"`, `["stats"]`).
 
 **What the engine runs.** When a build is proven (green, reviewed, and green again on its final commit), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try block to `.stip/state/<id>/qa/try.json`, `{"command": <try.command>, "scenarios": [...], "pages": [...]}`, then runs:
 
