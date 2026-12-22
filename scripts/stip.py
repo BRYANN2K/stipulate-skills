@@ -2105,17 +2105,18 @@ def paused_event(budget: float) -> str:
 
 
 def pause(s: Stip, sid: str, st: dict, stage: str, **keep) -> bool:
-    """Called before an agent step or a QA recipe of a build. True when the daily budget is
-    spent: the spec stops here with its worktree, its branch and its attempts, and waits as
-    `resume`. `stage` and `keep` say where the next run with budget left continues it."""
-    hit = budget_spent(s)
-    if not hit:
+    """Called before an agent step or a QA recipe of a build. True when the daily budget is spent, or
+    when someone checked out another branch in the worktree: the spec stops here with its worktree,
+    its branch and its attempts, and waits as `resume`. `stage` and `keep` say where a later run continues it."""
+    hit, elsewhere = budget_spent(s), other_branch(st)
+    if not hit and not elsewhere:
         return False
-    s.budget_hit = hit
+    s.budget_hit = hit or s.budget_hit
     st["status"] = "resume"
-    st["paused"] = {"at": now(), "stage": stage, **keep}
-    s.save(sid, st, paused_event(hit[1]))
-    say(f"{sid}: paused before its {PAUSE_STAGES[stage]}: the daily budget (${usd(hit[1])}) is spent")
+    st["paused"] = {"at": now(), "stage": stage, **({} if hit else {"in_use": True}), **keep}
+    event = paused_event(hit[1]) if hit else f"paused: someone works in its worktree: {elsewhere}"
+    s.save(sid, st, event)
+    say(f"{sid}: paused before its {PAUSE_STAGES[stage]}{event.removeprefix('paused')}")
     return True
 
 
@@ -2405,12 +2406,16 @@ def free_name(taken, name) -> tuple[int, str]:
     return n, name(n)
 
 
+def untracked_repos(wt: Path) -> list[str]:
+    """The git repositories inside the worktree that no commit names: git lists them with a final slash."""
+    return [p for p in git(wt, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p.endswith("/")]
+
+
 def nested_repos(wt: Path) -> list[str]:
     """The git repositories inside the worktree that a commit keeps only as a link, without their files:
     untracked ones, and those committed as a link. A submodule's checkout has a .git file, not a folder."""
-    untracked = [p for p in git(wt, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p.endswith("/")]
     links = [x.split("\t", 1)[1] for x in git(wt, "ls-files", "--stage", "-z").split("\0") if x.startswith("160000 ")]
-    return untracked + [p for p in links if (wt / p / ".git").is_dir()]
+    return untracked_repos(wt) + [p for p in links if (wt / p / ".git").is_dir()]
 
 
 def put_away(sid: str, wt: Path, live: bool) -> None:
@@ -2666,8 +2671,13 @@ def restore_inputs(s: Stip, sid: str, st: dict) -> bool:
 
 
 def commit_leftovers(wt: Path, sid: str, label: str, *flags: str) -> None:
+    """Commit what nobody committed in the worktree, except a git repository in there: a commit would
+    hold a link to it and none of its files."""
     if git(wt, "status", "--porcelain"):
-        git(wt, "add", "-A")
+        nested = untracked_repos(wt)
+        if nested:
+            say(f"{sid}: a git repository in its worktree is in no commit: {', '.join(nested)}")
+        git(wt, "add", "-A", "--", ".", *(f":(exclude,literal){x}" for x in nested))
         if git(wt, "diff", "--cached", "--name-only"):  # what changed inside a submodule cannot be added here
             git(wt, "commit", "-q", *flags, "-m", f"chore({sid}): uncommitted work from {label}")
 
@@ -2676,12 +2686,14 @@ def swept_ref(sid: str) -> str:
     return f"refs/stip/swept/{sid}"
 
 
-def keep_swept(s: Stip, sid: str, wt: Path, when: str) -> None:
+def keep_swept(s: Stip, sid: str, wt: Path, when: str, tip: str = "") -> None:
     """Commit the worktree as it is, uncommitted changes included, on refs/stip/swept/<id>: a private
-    ref that is never pushed. Its first parent is the commit checked out, its second what was swept before."""
-    run(["git", "add", "-A", "--ignore-errors"], wt)  # a repository in the worktree, or a file nobody may read, stops nothing
+    ref that is never pushed. Its first parent is the commit checked out, its second what was swept before.
+    With `tip`, that commit is kept instead of what is checked out."""
+    if not tip:
+        run(["git", "add", "-A", "--ignore-errors"], wt)  # a repository in there, or a file nobody may read, stops nothing
     last = ref_tip(s, swept_ref(sid))
-    kept = git(wt, "commit-tree", git(wt, "write-tree"), "-p", "HEAD", *(["-p", last] if last else []),
+    kept = git(wt, "commit-tree", f"{tip}^{{tree}}" if tip else git(wt, "write-tree"), "-p", tip or "HEAD", *(["-p", last] if last else []),
                "-m", f"stip({sid}): the worktree as it was swept {when}")
     git(wt, "update-ref", swept_ref(sid), kept)
 
@@ -2689,7 +2701,16 @@ def keep_swept(s: Stip, sid: str, wt: Path, when: str) -> None:
 def sweep(s: Stip, sid: str, wt: Path, when: str, to: str = "HEAD") -> int:
     """Bring a worktree to the commit `to`, clean: after a step that must not change files (the checks,
     a review), or to undo a fix. Someone may have typed or committed there meanwhile, so nothing is
-    destroyed: see keep_swept. Returns how many uncommitted changes left the worktree."""
+    destroyed: see keep_swept. With another branch checked out there, the worktree is theirs: nothing in it
+    moves, and only bot/<id> goes back to `to`. Returns how many uncommitted changes left the worktree."""
+    branch = f"bot/{sid}"
+    if git(wt, "rev-parse", "--abbrev-ref", "HEAD") != branch:
+        tip = ref_tip(s, f"refs/heads/{branch}")
+        if to != "HEAD" and tip and tip != to:
+            keep_swept(s, sid, wt, when, tip)
+            git(wt, "update-ref", f"refs/heads/{branch}", to, tip)
+            say(f"{sid}: {branch} is back on {to[:10]} {when}, what it had is kept on {swept_ref(sid)}")
+        return 0
     changed = git(wt, "status", "--porcelain").splitlines()
     if not changed and git(wt, "rev-parse", "HEAD") == git(wt, "rev-parse", to):
         return 0
@@ -2939,7 +2960,8 @@ def settle(s: Stip, sid: str, st: dict, ok: bool, ev: dict | None) -> tuple[bool
             if not ok:
                 st["unproven_reason"] = "the final commit failed the checks"
     if ok and ref_tip(s, f"refs/heads/{st['branch']}") != ev["head"]:
-        ok, st["unproven_reason"] = False, f"the checks did not run on the last commit of {st['branch']}: {elsewhere}"
+        ok, st["unproven_reason"] = False, (f"the checks did not run on the last commit of {st['branch']}: "
+                                             f"{elsewhere or 'it moved while they ran'}")
     return ok, ev
 
 
@@ -2982,6 +3004,8 @@ def build_to_pr(s: Stip, sid: str, st: dict) -> None:
     if ok and not qa_spec(s, sid, st, resumed=stage == "qa" and not moved):  # a recipe played on other code is played again
         return  # paused before a QA recipe
     ok, ev = settle(s, sid, st, ok, ev)
+    if other_branch(st) and pause(s, sid, st, "qa", proven=ok):
+        return  # the pull request is written from the spec's files, which are in the worktree
     open_pr(s, sid, st, ev, proven=ok)
     if str(st.get("pr", "")).startswith("http"):
         follow_ci_safely(s, sid, st)
@@ -3041,6 +3065,10 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
         say(f"{sid}: attempt {n}/{st['max_attempts']}")
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"build-{n}")
         verdict = record_agent(s, sid, st, res, f"attempt {n}")
+        if other_branch(st) and pause(s, sid, st, "build", situation=(  # what is in the worktree is someone's own now
+                f"This is attempt {n + 1} of {st['max_attempts']}. Someone checked out another branch in the worktree "
+                "during the last attempt, so nobody checked what it did.")):
+            return None, None
         tampered = restore_contract(s, sid, st)
         tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, f"attempt {n}")
@@ -3141,6 +3169,9 @@ def fix_round(s: Stip, sid: str, st: dict, proven: bool) -> bool:
         say(f"{sid}: fixing {len(real)} review finding(s)")
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, "fix")
         record_agent(s, sid, st, res, "review fix")
+        if other_branch(st):  # what is in the worktree is someone's own now, not the fix: the round is made again later
+            sweep(s, sid, wt, "after its review fix", before)
+            return not pause(s, sid, st, "fix", proven=proven)
         tampered = restore_contract(s, sid, st)
         tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, "the review fix")
@@ -3591,7 +3622,8 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
                     s.write(sid, st)
             return
         names = ", ".join(ci["no_machine"] if idle else ci_failed(ci))
-        head = git(wt, "rev-parse", "HEAD")
+        # the commit the CI tested: a later one, committed by hand, may wait on the branch for its push
+        head = ref_tip(s, f"refs/remotes/origin/{st['branch']}") or git(wt, "rev-parse", "HEAD")
         held = held_fix(s, sid, st)  # a fix the daily budget stopped before its review: only that is left
         if ci_stale(s, ci, head):  # the previous commit's red result: neither a rerun nor a fix answers it
             stale_since = stale_since or time.time()
@@ -3719,21 +3751,21 @@ def drop_outside(s: Stip, sid: str, st: dict, before: str) -> list[str]:
             git(wt, "checkout", "-q", before, "--", rel)
         else:
             git(wt, "rm", "-q", "-f", "--cached", "--", rel)
-            (wt / rel).unlink(missing_ok=True)
+            if (wt / rel).is_symlink() or not (wt / rel).is_dir():  # a folder is a git repository: it stays, in no commit
+                (wt / rel).unlink(missing_ok=True)
     if git(wt, "diff", "--cached", "--name-only"):
         git(wt, "commit", "-q", "-m", f"fix({sid}): CI fix, kept to the spec's files\n\n{subjects}")
     return outside
 
 
-def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
-    """A fresh reviewer reads the diff of the CI fix alone."""
+def review_fix(s: Stip, sid: str, st: dict, before: str, head: str, names: str) -> dict:
+    """A fresh reviewer reads the diff of the CI fix alone, up to the commit that was checked."""
     wt = Path(st["worktree"])
-    diff = git(wt, "diff", before, "HEAD")
-    stat = git(wt, "diff", "--numstat", before, "HEAD").splitlines()
+    diff = git(wt, "diff", before, head)
+    stat = git(wt, "diff", "--numstat", before, head).splitlines()
     lines = sum(int(x) for row in stat for x in row.split("\t")[:2] if x.isdigit())
     prompt = CI_REVIEW_PROMPT.format(sid=sid, title=st.get("title", sid), wt=wt, checks=names, lines=lines,
-                                     contract=(wt / ".stip" / "specs" / sid / "contract.md").read_text(),
-                                     diff=tail(diff, DIFF_LIMIT))
+                                     contract=s.contract_text(sid, st), diff=tail(diff, DIFF_LIMIT))
     say(f"{sid}: fresh review of the CI fix ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "ci-review")
     charge(st, res)
@@ -3868,9 +3900,11 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
             checks="\n".join(f"- {c['name']}" + (f" ({c['link']})" if c["link"] else "") for c in red))
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"ci-fix-{n}")
         verdict = record_agent(s, sid, st, res, f"ci fix, attempt {n}")
-        tampered = restore_contract(s, sid, st)
-        tampered = restore_inputs(s, sid, st) or tampered
-        commit_leftovers(wt, sid, f"the CI fix, attempt {n}")
+        taken, tampered = other_branch(st), False
+        if not taken:
+            tampered = restore_contract(s, sid, st)
+            tampered = restore_inputs(s, sid, st) or tampered
+            commit_leftovers(wt, sid, f"the CI fix, attempt {n}")
 
     def back(status: str, event: str) -> None:
         sweep(s, sid, wt, f"after its CI fix, attempt {n}", before)
@@ -3904,6 +3938,8 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
             return undo("it changed the locked contract, acceptance tests or project inputs")
         if res.get("sandbox_error"):
             return undo(res["sandbox_error"])
+        if taken:  # what is in the worktree now is someone's own, not the fix
+            return undo(f"someone works in its worktree: {taken}")
         outside = drop_outside(s, sid, st, before)
         if outside:
             say(f"{sid}: CI fix: undid changes outside the spec's files: {', '.join(outside)}")
@@ -3933,18 +3969,13 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
         back("pr", paused_event(hit[1]))
         say(f"{sid}: the review of the CI fix waits: the daily budget (${usd(hit[1])}) is spent")
         return "stop", ""
-    review = review or review_fix(s, sid, st, before, names)
+    review = review or review_fix(s, sid, st, before, ev["head"], names)
     real = [f for f in review["findings"] if str(f.get("severity", "")).lower() in {"high", "medium"}]
     if real:
         listing = "\n".join(f"- [{f.get('severity', '?')}] {f.get('where', '?')}: {f.get('problem', '')}" for f in real)
         return undo(f"a fresh reviewer found {finding_counts(real)} in it:\n{listing}")
-    if git(wt, "rev-parse", "HEAD") != ev["head"]:  # someone committed since the checks: the push takes that too
-        restore_contract(s, sid, st)
-        restore_inputs(s, sid, st)
-        ok, ev = evaluate(s, sid, st)
-        if not ok:
-            return undo(f"someone committed on the branch meanwhile, and the checks failed after that:\n```\n{failure_text(ev)}\n```")
-    p = run(["git", "push", "-q", "origin", st["branch"]], wt)
+    # the commit that was checked and reviewed, and no other: one made by hand meanwhile stays on the local branch
+    p = run(["git", "push", "-q", "origin", f"{ev['head']}:refs/heads/{st['branch']}"], wt)
     if p.code != 0:
         ci["error"] = "the CI fix was not pushed: " + tail(p.err.strip(), 400)
         if held:
@@ -4677,11 +4708,22 @@ def merge_message(s: Stip, sid: str, st: dict) -> tuple[str, str]:
     return title, contract_section(s.contract_text(sid, st), "Why")
 
 
+def unpushed(s: Stip, st: dict) -> int:
+    """How many commits of bot/<id> its pull request does not have: a merge on GitHub goes without them,
+    and deletes the branch. The remote branch is gone when someone merged the pull request by hand."""
+    tip = ref_tip(s, f"refs/heads/{st['branch']}")
+    pushed = (remote_tip(s, st["branch"]) or ref_tip(s, f"refs/remotes/origin/{st['branch']}")) if tip and has_origin(s) else ""
+    return int(git(s.root, "rev-list", "--count", tip, f"^{pushed}")) if pushed else 0
+
+
 def remove_worktree(s: Stip, sid: str, st: dict) -> None:
     """Remove the worktree of a spec that is being merged. What nobody committed there is not in the merge:
-    it is kept, and told. When it cannot be kept, the worktree stays."""
+    it is kept, and told. When it cannot be kept, or another branch is checked out there, the worktree stays."""
     wt = Path(st["worktree"])
     try:
+        elsewhere = other_branch(st) if (wt / ".git").exists() else ""
+        if elsewhere:
+            raise StipError(f"{elsewhere}. Once you are done there: git worktree remove {wt}")
         if (wt / ".git").exists() and sweep(s, sid, wt, "before its merge"):
             print(f"Warning: the merge goes without them. See them with: git diff {swept_ref(sid)}^ {swept_ref(sid)}", file=sys.stderr)
     except (StipError, OSError) as e:
@@ -4737,6 +4779,14 @@ def cmd_accept(s: Stip, a) -> None:
     pr = st.get("pr", "")
     title, why = merge_message(s, a.id, st)
     if pr.startswith("http"):
+        ahead = unpushed(s, st)
+        if ahead:
+            here = Path(st["worktree"]).is_dir() and not other_branch(st)
+            raise StipError(
+                f"{a.id} is not merged: {st['branch']} has {ahead} commit(s) that its pull request does not have, "
+                "and the merge would lose them.\n"
+                f"Put them in the pull request: git push origin {st['branch']}\nOr drop them: "
+                + (f"git -C {st['worktree']} reset --hard" if here else f"git branch -f {st['branch']}") + f" origin/{st['branch']}")
         # the branch must not be checked out in a worktree when gh deletes it
         remove_worktree(s, a.id, st)
         method, n = merge_method(s), pr_number(pr)
@@ -4856,9 +4906,10 @@ def input_warning(s: Stip, st: dict) -> str:
 
 def resume_detail(st: dict) -> str:
     """Why a spec waits as `resume`, for the text `status`."""
-    stage = (st.get("paused") or {}).get("stage")
-    if stage in PAUSE_STAGES:
-        return f"paused before its {PAUSE_STAGES[stage]}: the next run with daily budget left continues it"
+    paused = st.get("paused") or {}
+    if paused.get("stage") in PAUSE_STAGES:
+        run = "the next run" if paused.get("in_use") else "the next run with daily budget left"
+        return f"paused before its {PAUSE_STAGES[paused['stage']]}: {run} continues it"
     return "answered: the next run resumes it"
 
 

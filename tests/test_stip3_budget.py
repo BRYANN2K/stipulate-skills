@@ -82,6 +82,25 @@ def reviewer_that_also(lab: Lab, tmp: Path, does: str) -> None:
     path.write_text(json.dumps(config))
 
 
+def during_step(lab: Lab, tmp: Path, role: str, call: int, does: str) -> None:
+    """Someone runs the Python lines `does` in the worktree as the fake agent of that role ends its call number `call`."""
+    path, also, calls = lab.root / ".stip/config.json", tmp / f"{role}.py", tmp / f"{role}.calls"
+    config, lines = json.loads(path.read_text()), "\n    ".join(does.splitlines())
+    also.write_text(f"""import pathlib, subprocess, sys
+code, calls = subprocess.run({config['agents'][role]!r}).returncode, pathlib.Path({str(calls)!r})
+calls.write_text((calls.read_text() if calls.exists() else '') + 'x')
+if calls.read_text() == {'x' * call!r}:
+    {lines}
+sys.exit(code)
+""")
+    config["agents"][role] = [sys.executable, str(also)]
+    path.write_text(json.dumps(config))
+
+
+SWITCH = ("subprocess.run(['git', 'switch', '-q', '-c', 'mine', 'dev'], check=True)\n"  # dev does not have the spec's files
+          "pathlib.Path('mine.txt').write_text('notes')")
+
+
 class BudgetPureTest(unittest.TestCase):
     def test_dollars_are_written_without_trailing_zeros_or_exponents(self):
         for amount, text in ((0.5, "0.5"), (0.015, "0.015"), (0.001, "0.001"), (10, "10"), (10.0, "10"), (0, "0"),
@@ -181,6 +200,34 @@ class BudgetPureTest(unittest.TestCase):
             proven = {"head": git("rev-parse", "bot/alpha")}
             self.assertEqual(stip.settle(s, "alpha", st, True, proven), (True, proven), "its branch did not move")
             self.assertEqual((git("rev-parse", "mine"), (wt / "mine.txt").exists()), (head, True), "the engine touched another branch")
+            git("switch", "-q", "bot/alpha")
+
+            def moves(s, sid, st):  # and it moves again while the checks run once more
+                head = git("rev-parse", "HEAD")
+                git("commit", "-q", "--allow-empty", "-m", "by hand")
+                return True, {"head": head}
+
+            git("commit", "-q", "--allow-empty", "-m", "by hand")
+            with unittest.mock.patch.object(stip, "check_tip", moves), contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(stip.settle(s, "alpha", st, True, proven)[0])
+            self.assertIn("last commit of bot/alpha: it moved while they ran", st["unproven_reason"])
+
+    def test_another_branch_in_the_worktree_is_left_alone_and_the_spec_s_goes_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wt = Path(tmp)
+            s, st, git = self.repo(wt, ["commit", "-q", "--allow-empty", "-m", "fix"], ["switch", "-q", "-c", "mine"],
+                                   ["commit", "-q", "--allow-empty", "-m", "elsewhere"])
+            (wt / "mine.txt").write_text("notes\n")
+            build, fix, mine = git("rev-parse", "bot/alpha~1"), git("rev-parse", "bot/alpha"), git("rev-parse", "mine")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                stip.sweep(s, "alpha", wt, "after its review")
+                self.assertEqual((git("for-each-ref", "refs/stip"), out.getvalue()), ("", ""), "there was nothing to undo")
+                stip.sweep(s, "alpha", wt, "after its CI fix, attempt 2", build)
+            self.assertIn(f"alpha: bot/alpha is back on {build[:10]} after its CI fix, attempt 2, what it had is kept on refs/stip/swept/alpha", out.getvalue())
+            self.assertEqual((git("rev-parse", "bot/alpha"), git("rev-parse", "refs/stip/swept/alpha^")), (build, fix))
+            self.assertEqual((git("rev-parse", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD"), (wt / "mine.txt").read_text()),
+                             (mine, "mine", "notes\n"), "the engine touched another branch")
 
     def test_what_changed_inside_a_submodule_is_nobodys_work_and_no_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -213,6 +260,13 @@ class BudgetPureTest(unittest.TestCase):
                 stip.remove_worktree(s, "alpha", st)
             self.assertIn("is not removed: no space left", err.getvalue())
             self.assertEqual((wt.exists(), git("show", "refs/stip/swept/alpha:mine.txt")), (False, "notes"))
+            git("worktree", "add", "-q", "-b", "mine", str(wt), "bot/alpha")  # someone's own branch: the worktree is theirs
+            (wt / "mine.txt").write_text("more notes\n")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                stip.remove_worktree(s, "alpha", st)
+            self.assertIn(f"is not removed: mine is checked out there. Once you are done there: git worktree remove {wt}", err.getvalue())
+            self.assertEqual((wt / "mine.txt").read_text(), "more notes\n")
 
     def test_what_git_cannot_add_stops_no_sweep(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -224,6 +278,13 @@ class BudgetPureTest(unittest.TestCase):
                 stip.sweep(s, "alpha", wt, "after the checks")
             self.assertEqual(git("show", "refs/stip/swept/alpha:typed.txt"), "notes")
             self.assertEqual(((wt / "typed.txt").exists(), (wt / "nested/.git").exists()), (False, True))
+            (wt / "typed.txt").write_text("a builder's\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                stip.commit_leftovers(wt, "alpha", "attempt 1")
+            self.assertEqual(git("show", "--name-only", "--format=%s", "HEAD").split("\n\n"),
+                             ["chore(alpha): uncommitted work from attempt 1", "typed.txt"])
+            self.assertIn("alpha: a git repository in its worktree is in no commit: nested/", out.getvalue())
 
 
 class BudgetTest(unittest.TestCase):
@@ -643,6 +704,49 @@ subprocess.run(['git', 'commit', '-q', '-m', 'by hand, during the QA'], cwd=app,
         self.assertEqual((st["status"], st["proven"], len(st["evidence"])), ("pr", False, 2), st["history"])
         self.assertEqual(self.burner_calls(), [], "a QA was paid for on code whose checks are red")
 
+    def test_a_branch_someone_checks_out_during_a_step_is_left_alone_and_the_spec_waits(self):
+        for step, role, call, verdict, stage in (("an attempt", "builder", 1, "ok", "next attempt"), ("a review", "reviewer", 1, "ok", "QA"),
+                                                 ("a review that finds", "reviewer", 1, "changes", "review fix"),
+                                                 ("a review fix", "builder", 2, "changes", "review fix")):
+            with self.subTest(step), tempfile.TemporaryDirectory(dir=self.tmp) as tmp:
+                lab = Lab(Path(tmp))
+                lab.spec("alpha")
+                lab.plan(alpha=["right"], **{"review:alpha": verdict})
+                during_step(lab, Path(tmp), role, call, SWITCH)
+                self.assertIn(f"alpha: paused before its {stage}: someone works in its worktree: mine is checked out there", lab.stip("run").stdout)
+                calls = len(lab.calls())
+                self.assertIn("someone works in its worktree: mine is checked out there", lab.stip("run").stdout)
+                st = lab.state("alpha")
+                self.assertEqual((st["status"], len(lab.calls())), ("resume", calls), "a step started on another branch")
+                if st.get("evidence"):
+                    self.assertEqual(lab.git("rev-parse", "bot/alpha"), st["evidence"][-1]["head"], "a fix nobody checked stayed on the branch")
+                wt = Path(st["worktree"])
+                self.assertEqual((lab.git("rev-parse", "mine"), (wt / "mine.txt").read_text()), (lab.git("rev-parse", "dev"), "notes"))
+                (wt / "mine.txt").unlink()
+                lab.git("-C", str(wt), "switch", "-q", "bot/alpha")
+                self.assertIn(f"paused before its {stage}: the next run continues it", lab.stip("status").stdout)
+                lab.stip("run")
+                st = lab.state("alpha")
+                self.assertEqual((st["status"], st["proven"], st["evidence"][-1]["head"] == lab.git("rev-parse", "bot/alpha"), st["review"]["fixed"]),
+                                 ("pr", True, True, verdict == "changes"), st["history"])
+
+    def test_no_qa_is_played_on_a_branch_someone_checked_out(self):
+        lab = Lab(self.tmp)
+        self.with_burner(lab)
+        self.qa_spec(lab, qa=("qa/one", "qa/two"))
+        burner = self.tmp / "bin/burner"
+        burner.write_text(burner.read_text() + f"""
+if calls == 0:
+    import subprocess
+    subprocess.run(['git', 'switch', '-q', '-c', 'mine', 'dev'], cwd=args[args.index('--target-app') + 1], check=True)
+""")
+        self.assertIn("alpha: paused before its QA: someone works in its worktree: mine is checked out there", lab.stip("run").stdout)
+        self.assertEqual(len(self.burner_calls()), 1)
+        lab.git("-C", lab.state("alpha")["worktree"], "switch", "-q", "bot/alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], [q["state"] for q in st["qa"]], len(self.burner_calls())), ("pr", ["passed", "passed"], 2), st["history"])
+
     def test_a_merge_keeps_what_nobody_committed_in_the_worktree(self):
         lab = Lab(self.tmp)
         lab.spec("alpha")
@@ -808,6 +912,14 @@ class BudgetCiTest(unittest.TestCase):
         lab.plan(alpha=["right", "cifix"])
         return lab
 
+    def gh_that_merges(self) -> None:
+        gh = self.gh_dir / "bin" / "gh"
+        gh.write_text(gh.read_text().replace('elif a[:2] == ["pr", "create"]:', '''elif a[:2] in (["pr", "view"], ["pr", "list"]):
+    print("{}" if a[1] == "view" else "[]")
+elif a[:2] in (["pr", "ready"], ["pr", "merge"], ["pr", "edit"]):
+    pass
+elif a[:2] == ["pr", "create"]:'''))
+
     def configure(self, lab: Lab, **cfg) -> None:
         path = lab.root / ".stip/config.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **cfg}, indent=2))
@@ -943,32 +1055,95 @@ class BudgetCiTest(unittest.TestCase):
         self.assertEqual(lab.git("show", "refs/stip/swept/alpha:mine.txt"), "notes")
         self.assertNotIn("mine.txt", lab.git("ls-tree", "-r", "--name-only", "origin/bot/alpha"))
 
-    def committed_during_the_ci_review(self, answer: int) -> tuple[Lab, str]:
-        """A run whose first CI fix is under review when someone commits code that answers `answer`."""
-        lab, seen = self.lab(1), self.tmp / "reviews"
-        code = f"def answer():\n    return {answer}  # by hand\n# ci ok\n"
-        reviewer_that_also(lab, self.tmp, f"""
-seen = pathlib.Path({str(seen)!r})
-seen.write_text((seen.read_text() if seen.exists() else '') + 'x')
-if seen.read_text() == 'xx':  # the first review was the build's
-    pathlib.Path('src/alpha.py').write_text({code!r})
-    subprocess.run(['git', 'commit', '-qam', 'by hand, during the review'], check=True)""")
+    def during_the_ci_review(self, does: str, **plan) -> tuple[Lab, str]:
+        """A run whose first CI fix is under review when someone runs the Python lines `does` in the worktree."""
+        lab = self.lab(1)
+        self.gh_that_merges()
+        lab.plan(alpha=["right", "cifix"], **plan)
+        during_step(lab, self.tmp, "reviewer", 2, does)  # the first review is the build's
+        return lab, lab.stip("run").stdout
+
+    BY_HAND = ("pathlib.Path('src/alpha.py').write_text('def answer(): return 0  # by hand')\n"
+               "subprocess.run(['git', 'commit', '-qam', 'by hand, during the review'], check=True)")
+
+    def test_a_commit_made_during_the_review_of_a_ci_fix_waits_for_its_push_and_no_merge_loses_it(self):
+        lab, out = self.during_the_ci_review(self.BY_HAND)
+        st = lab.state("alpha")
+        self.assertEqual((st["ci"]["state"], st["proven"], self.fixes(lab)), ("pass", True, 1), st["history"])
+        pushed = lab.git("rev-parse", "origin/bot/alpha")
+        self.assertEqual((st["evidence"][-1]["head"], st["ci"]["last_fix"]["head"]), (pushed, pushed))
+        self.assertEqual((lab.git("rev-parse", "bot/alpha~1"), "by hand" in self.on_origin(), "swept" in out), (pushed, False, False))
+        p = lab.stip("accept", "alpha", check=False)
+        self.assertIn("alpha is not merged: bot/alpha has 1 commit(s) that its pull request does not have", p.stderr)
+        self.assertEqual((lab.state("alpha")["status"], Path(st["worktree"]).is_dir()), ("pr", True))
+        for command in ("git push origin bot/alpha", f"git -C {st['worktree']} reset --hard origin/bot/alpha"):
+            self.assertIn(command, p.stderr)
+        subprocess.run(shlex.split("git push -q origin bot/alpha"), cwd=lab.root, env=lab.env, check=True)
+        lab.stip("accept", "alpha")
+        self.assertEqual((lab.state("alpha")["status"], "by hand" in self.on_origin()), ("merged", True))
+
+    def test_a_commit_made_during_the_review_that_refuses_a_ci_fix_is_swept_with_it(self):
+        lab, out = self.during_the_ci_review(self.BY_HAND, **{"ci-review:alpha": "changes"})
+        self.assertIn("alpha: 2 commit(s) swept out of its worktree after its CI fix, attempt 2, kept on refs/stip/swept/alpha", out)
+        self.assertIn("by hand", lab.git("log", "--format=%s", "refs/stip/swept/alpha"))
+        self.assertNotIn("by hand", self.on_origin())
+        self.assertEqual(lab.git("rev-parse", "bot/alpha"), lab.git("rev-parse", "origin/bot/alpha"))
+
+    def test_another_branch_checked_out_during_the_review_of_a_ci_fix_is_left_alone(self):
+        for verdict, state in (("ok", "pass"), ("changes", "fail")):
+            with self.subTest(verdict):
+                self.tearDown()
+                self.setUp()
+                lab, out = self.during_the_ci_review(SWITCH, **{"ci-review:alpha": verdict})
+                st = lab.state("alpha")
+                self.assertEqual((st["ci"]["state"], self.fixes(lab), "# ci ok" in self.on_origin()), (state, 1, state == "pass"), st["history"])
+                wt = Path(st["worktree"])
+                self.assertEqual((lab.git("-C", str(wt), "rev-parse", "HEAD"), (wt / "mine.txt").read_text()), (lab.git("rev-parse", "dev"), "notes"))
+                self.assertEqual(lab.git("rev-parse", "bot/alpha"), lab.git("rev-parse", "origin/bot/alpha"))
+                self.assertEqual("bot/alpha is back on" in out, state == "fail")
+                self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "origin/bot/alpha"))
+
+    def test_a_ci_fix_whose_worktree_someone_took_is_undone_and_their_branch_left_alone(self):
+        lab = self.lab(1)
+        during_step(lab, self.tmp, "builder", 2, SWITCH)  # the first builder makes the build
         out = lab.stip("run").stdout
         st = lab.state("alpha")
-        self.assertEqual((st["ci"]["state"], st["proven"]), ("pass", True), st["history"])
-        self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "origin/bot/alpha"))
-        return lab, out
+        self.assertIn("alpha: CI fix undone: someone works in its worktree: mine is checked out there", out)
+        self.assertEqual((st["status"], st["ci"]["state"], self.fixes(lab), self.reviews(lab)), ("pr", "fail", 1, 1), st["history"])
+        self.assertIn("mine is checked out there", st["ci"]["waits"])
+        self.assertEqual(lab.git("rev-parse", "mine"), lab.git("rev-parse", "dev"))
+        self.assertEqual(lab.git("rev-parse", "bot/alpha"), lab.git("rev-parse", "origin/bot/alpha"))
+        self.assertNotIn("# ci ok", self.on_origin())
 
-    def test_a_red_commit_made_during_the_review_of_a_ci_fix_is_not_pushed(self):
-        lab, out = self.committed_during_the_ci_review(0)
-        self.assertEqual((self.fixes(lab), "by hand" in self.on_origin()), (2, False))
-        self.assertIn("alpha: 2 commit(s) swept out of its worktree after its CI fix, attempt 2, kept on refs/stip/swept/alpha", out)
-        self.assertIn("ci fix undone: someone committed on the branch meanwhile, and the checks failed after that:", self.events(lab))
+    def test_a_git_repository_in_the_worktree_costs_no_ci_fix(self):
+        # git add -A, the fake builder's own too, refuses a repository with no commit and links to one that has some
+        for commit, told in (([], "a git repository in its worktree is in no commit: tool/"),
+                             (["commit", "-q", "--allow-empty", "-m", "x"], "CI fix: undid changes outside the spec's files: tool")):
+            with self.subTest(told):
+                self.tearDown()
+                self.setUp()
+                lab = self.lab(0.015)
+                lab.stip("run")
+                wt = Path(lab.state("alpha")["worktree"])
+                lab.git("init", "-q", str(wt / "tool"))
+                if commit:
+                    lab.git("-C", str(wt / "tool"), *commit)
+                (wt / "tool/kept.txt").write_text("theirs")
+                self.set_budget(lab, 1)
+                out = lab.stip("run").stdout
+                st = lab.state("alpha")
+                self.assertEqual((st["ci"]["state"], st["ci"]["fixes"], st["attempts"]), ("pass", 1, 2), st["ci"].get("error"))
+                self.assertIn(f"alpha: {told}", out)
+                self.assertNotIn("tool", lab.git("ls-tree", "-r", "--name-only", "origin/bot/alpha"))
+                self.assertEqual((wt / "tool/kept.txt").read_text(), "theirs")
 
-    def test_a_green_commit_made_during_the_review_of_a_ci_fix_goes_with_it(self):
-        lab, _ = self.committed_during_the_ci_review(42)
-        self.assertEqual((self.fixes(lab), "by hand" in self.on_origin()), (1, True))
-        self.assertEqual(lab.state("alpha")["ci"]["last_fix"]["head"], lab.git("rev-parse", "bot/alpha"))
+    def test_a_commit_nobody_pushed_gives_the_red_ci_no_second_rerun(self):
+        lab = self.lab(1, max_attempts=1)
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["ci"]["state"], self.reruns()), ("fail", 1))
+        lab.git("-C", lab.state("alpha")["worktree"], "commit", "-q", "--allow-empty", "-m", "by hand")
+        lab.stip("run")
+        self.assertEqual(self.reruns(), 1, "GitHub was asked again for a commit it does not have")
 
     def test_a_spec_waits_while_another_branch_is_checked_out_in_its_worktree(self):
         lab = self.lab(0.005)
@@ -1106,12 +1281,7 @@ if seen.read_text() == 'xx':  # the first review was the build's
     def test_a_held_ci_fix_is_not_in_the_merge_and_accept_says_so(self):
         lab = self.lab(0.025)
         lab.stip("run")
-        gh = self.gh_dir / "bin" / "gh"  # this gh also merges
-        gh.write_text(gh.read_text().replace('elif a[:2] == ["pr", "create"]:', '''elif a[:2] in (["pr", "view"], ["pr", "list"]):
-    print("{}" if a[1] == "view" else "[]")
-elif a[:2] in (["pr", "ready"], ["pr", "merge"], ["pr", "edit"]):
-    pass
-elif a[:2] == ["pr", "create"]:'''))
+        self.gh_that_merges()
         self.assertEqual(self.held_refs(lab), "refs/stip/held/alpha")
         p = lab.stip("accept", "alpha")
         self.assertIn("Warning: a CI fix of alpha still waits for its review: the merge goes without it.", p.stderr)
