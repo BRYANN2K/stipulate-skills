@@ -2,11 +2,13 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_stip3_engine import Lab
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stip3_engine import Lab  # noqa: E402
 
 # Logs its calls. FAKE_CLOSE_FAILS makes `pr close` fail, as an outage in the middle would.
 FAKE_GH = r"""#!/usr/bin/env python3
