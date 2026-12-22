@@ -3,7 +3,7 @@ doc_type: index
 id: DOCS-INDEX
 status: accepted
 owner: stip-core
-updated: 2026-12-12
+updated: 2026-12-22
 ---
 
 # Stip Documentation Index
@@ -13,6 +13,8 @@ updated: 2026-12-12
 | Scope (Code Path / Area) | Document | Type | Status |
 |---|---|---|---|
 | Getting started & install | [getting-started.md](getting-started.md) · [installation.md](installation.md) · [clients.md](clients.md) | guide | accepted |
+| `scripts/stip.py`, `.stip/` | [stip3.md](stip3.md) · [migration-stip3.md](migration-stip3.md) | guide | preview |
+| `packages/cockpit/` | [../packages/cockpit/README.md](../packages/cockpit/README.md) | guide | preview |
 | `scripts/workflow.py` | [workflow.md](workflow.md) | reference | accepted |
 | `.workflow/org/` & OFS | [org.md](org.md) · [../schemas/](../schemas/) | reference | accepted |
 | `extensions/` | [extensions.md](extensions.md) · [writing-for-agents.md](writing-for-agents.md) | reference | accepted |
