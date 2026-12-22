@@ -1,1 +1,0 @@
-/Users/user/Documents/Projects/stipulate-skills/packages/cockpit/cmd/stip-cockpit
