@@ -1,0 +1,161 @@
+"""Unit tests for an agent that could not start: the edges the acceptance tests leave out."""
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stip3_engine import ENGINE, FAKE, Lab  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("stip_engine_for_cannot_start", ENGINE)
+stip = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(stip)
+
+RESULT = {"type": "result", "is_error": True, "total_cost_usd": 0, "usage": {"input_tokens": 0, "output_tokens": 0},
+          "result": "Failed to authenticate: sign in\nmore"}
+
+# `gate.py <role>`, in front of the fake agent: signed out while the file out-<role> exists and its text is in the prompt.
+GATE = f"""import os, subprocess, sys
+from pathlib import Path
+role, prompt, here = sys.argv[1], sys.stdin.read(), Path(__file__).parent
+mark = here / f"out-{{role}}"
+if mark.exists() and mark.read_text() in prompt:
+    with (here / "blocked.log").open("a") as f:
+        f.write(role + " " + os.environ["STIP_SPEC"] + "\\n")
+    print({json.dumps(RESULT)!r})
+    sys.exit(1)
+sys.exit(subprocess.run([sys.executable, {str(FAKE)!r}, role], input=prompt, text=True).returncode)
+"""
+
+
+class CouldNotStartTest(unittest.TestCase):
+    def why(self, *results: dict) -> str:
+        return stip.could_not_start("\n".join(["$ claude -p", '{"type": "system"}', *map(json.dumps, results), "", "--- stderr ---"]))
+
+    def test_an_error_without_cost_nor_output_never_started(self):
+        said = "Failed to authenticate: sign in"
+        self.assertEqual(self.why(RESULT), said)
+        self.assertEqual(self.why({"is_error": True, "result": "x"}), "x")  # no cost and no usage are reported at all
+        self.assertEqual(stip.could_not_start(json.dumps(RESULT, indent=2)), said)
+        self.assertEqual(stip.could_not_start(json.dumps([{"type": "system"}, RESULT])), said)
+        self.assertEqual(self.why({"type": "result", "is_error": True}), "(it gave no message)")
+
+    def test_anything_else_is_an_attempt(self):
+        for other in ({"total_cost_usd": 0.02}, {"usage": {"output_tokens": 3}}, {"is_error": False}, {"is_error": "true"}):
+            self.assertEqual(self.why({**RESULT, **other}), "", other)
+        self.assertEqual(self.why({**RESULT, "is_error": False}, RESULT), "Failed to authenticate: sign in")  # the last one counts
+        self.assertEqual(self.why(RESULT, {**RESULT, "is_error": False}), "")
+        for text in ("", "Killed", '{"type": "assistant", "result": "x", "is_error": true}', '"result"', "[" * 100000 + '"result"'):
+            self.assertEqual(stip.could_not_start(text), "", text[:60])
+
+    def test_a_long_message_is_cut_and_keeps_no_control_character(self):
+        said = self.why({**RESULT, "result": "\n \x1b[31mred\t" + "x" * 1000})
+        self.assertEqual((len(said), said[:9], said[-1]), (stip.BLOCKED_MESSAGE, "[31mred x", "…"))
+
+    def test_the_log_of_a_sandbox_is_read_only_when_it_is_a_file_of_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir, elsewhere = Path(tmp) / "run", Path(tmp) / "elsewhere"
+            (run_dir / "logs").mkdir(parents=True)
+            elsewhere.write_text("private")
+            read = lambda: stip.sandbox_file(run_dir, stip.SANDBOX_AGENT_LOG, stip.SANDBOX_LOGS)
+            self.assertEqual(read(), (None, False))
+            (run_dir / "logs/agent.log").symlink_to(elsewhere)
+            self.assertEqual(read(), (None, True))
+            (run_dir / "logs/agent.log").unlink()
+            (run_dir / "logs/agent.log").write_text("ours")
+            self.assertEqual(read(), (b"ours", False))
+
+
+class BlockedRunTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        gate = self.tmp / "gate.py"
+        gate.write_text(GATE)
+        self.lab = Lab(self.tmp, agents={r: [sys.executable, str(gate), r] for r in ("builder", "reviewer")})
+
+    def sign_out(self, role: str, when: str = "") -> None:
+        (self.tmp / f"out-{role}").write_text(when)
+
+    def sign_in(self, role: str) -> None:
+        (self.tmp / f"out-{role}").unlink()
+
+    def blocked(self) -> list[str]:
+        return (self.tmp / "blocked.log").read_text().splitlines()
+
+    def needs(self) -> list[tuple]:
+        return [(i["id"], i["kind"]) for i in json.loads(self.lab.stip("status", "--json").stdout)["needs_you"]]
+
+    def test_the_fix_round_of_a_review_is_not_spent(self):
+        self.lab.spec("alpha")
+        self.lab.plan(alpha=["right"], **{"review:alpha": "changes"})
+        self.sign_out("builder", "A fresh reviewer read the diff")
+        self.lab.stip("run")
+        st = self.lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["paused"]["stage"]), ("resume", 1, "fix"), st["history"])
+        self.assertIn("paused before its review fix: the builder could not start: Failed to authenticate: sign in",
+                      self.lab.stip("status").stdout)
+        self.assertEqual(self.needs(), [("alpha", "error")])
+        self.sign_in("builder")
+        self.lab.stip("run")
+        st = self.lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["review"]["fixed"]), ("pr", 1, True), st["history"])
+        self.assertEqual([c["role"] for c in self.lab.calls()], ["builder", "reviewer", "builder"], "reviewed again")
+        self.assertEqual(self.needs(), [("alpha", "review")])
+
+    def test_the_other_specs_go_on_and_a_later_attempt_keeps_its_prompt(self):
+        self.lab.spec("alpha")
+        self.lab.spec("beta")
+        self.lab.plan(alpha=["wrong", "right"], beta=["right"])
+        self.sign_out("builder", "After your last attempt")  # only alpha gets a second attempt
+        self.lab.stip("run")
+        alpha, beta = self.lab.state("alpha"), self.lab.state("beta")
+        self.assertEqual((alpha["status"], alpha["attempts"], beta["status"]), ("resume", 1, "pr"), alpha["history"])
+        self.assertEqual(self.blocked(), ["builder alpha"])
+        self.lab.stip("run")  # still signed out: started once more, and nothing is spent
+        self.assertEqual((self.blocked(), self.lab.state("alpha")["attempts"]), (["builder alpha"] * 2, 1))
+        self.sign_in("builder")
+        self.lab.stip("run")
+        alpha = self.lab.state("alpha")
+        self.assertEqual((alpha["status"], alpha["attempts"], alpha["proven"]), ("pr", 2, True), alpha["history"])
+        prompts = [p.read_text() for p in sorted((self.lab.root / ".stip/state/alpha/steps").glob("*-build-2/prompt.md"))]
+        self.assertEqual((len(prompts), len(set(prompts))), (3, 1), "the attempt lost what it was told")
+
+
+class CiFixTest(unittest.TestCase):
+    """`ci_fix` alone, with a builder that could not start."""
+
+    def test_what_the_next_fix_had_to_be_told_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lab = Lab(Path(tmp))
+            s = stip.Stip(lab.root)
+            wt = lab.root / ".stip/worktrees/alpha"
+            lab.git("worktree", "add", "-q", "-b", "bot/alpha", str(wt), "dev")
+            (wt / ".stip/specs/alpha").mkdir(parents=True)
+            (wt / ".stip/specs/alpha/spec.json").write_text('{"files": ["src/alpha.py"]}')
+            (wt / ".stip/specs/alpha/contract.md").write_text("# alpha\n")
+            lab.git("-C", str(wt), "add", "-A")
+            lab.git("-C", str(wt), "commit", "-q", "-m", "spec")
+            head = lab.git("-C", str(wt), "rev-parse", "HEAD")
+            st = {"id": "alpha", "status": "pr", "pr": "https://github.com/o/r/pull/1", "branch": "bot/alpha", "worktree": str(wt),
+                  "base": "dev", "base_commit": lab.git("rev-parse", "dev"), "spec_commit": head, "attempts": 1, "max_attempts": 2,
+                  "max_cost_usd": 10, "proven": True, "hash": s.digest(s.contract_files("alpha", wt)),
+                  "ci": {"state": "fail", "unchecked": "burner fell", "counted": "all",
+                         "checks": [{"name": "test", "bucket": "fail", "link": ""}]}}
+            prompts = []
+            s.agent = lambda role, prompt, *a: prompts.append(prompt) or {
+                "text": "", "code": 1, "timed_out": False, "cost": 0.0, "tokens": {}, "blocked": "sign in"}
+            self.assertEqual(stip.ci_fix(s, "alpha", st, "it broke the tests"), ("stop", ""))
+            self.assertIn("burner fell", prompts[0])
+            self.assertEqual((st["status"], st["attempts"], st["ci"]["unchecked"]), ("pr", 1, "burner fell"))
+            self.assertEqual(st["ci"]["blocked"], {"role": "builder", "text": "sign in", "note": "it broke the tests"})
+            self.assertEqual(st["history"][-1]["event"], "paused: the builder could not start: sign in")
+            self.assertIn("(its fix waits: the builder could not start)", stip.ci_label(st))
+            self.assertEqual(lab.git("-C", str(wt), "rev-parse", "HEAD"), head)
+
+
+if __name__ == "__main__":
+    unittest.main()
