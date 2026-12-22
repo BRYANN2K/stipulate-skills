@@ -596,6 +596,11 @@ def changed_note(stale: list[str], base: str) -> str:
 
 # ---------- project ----------------------------------------------------------
 
+class TakenOver(Exception):
+    """The tech lead rejected, approved or accepted a spec while a run worked on it. The run
+    lets it go: their decision stays, and its worker writes nothing more."""
+
+
 class Stip:
     def __init__(self, root: Path | None = None, state: bool = True) -> None:
         """`root` is the main checkout unless given. `state=False` leaves
@@ -615,6 +620,7 @@ class Stip:
             self.state_dir.mkdir(parents=True, exist_ok=True)
         self.events_path = self.state_dir / "events.ndjson"
         self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
+        self.held = threading.local()  # the spec this thread works on, and its state as last read or written: see hold
 
     def draft(self, sid: str) -> Path:
         return self.dir / "drafts" / sid
@@ -633,10 +639,50 @@ class Stip:
             return {}
         return json.loads(p.read_text())
 
+    @contextlib.contextmanager
+    def hold(self, sid: str, status: str):
+        """A worker of a run works on the spec for minutes or hours, with its state in memory, while the
+        tech lead's commands write the same file. Inside this block, in this thread, every write of the
+        spec first takes what they wrote: see catch_up. `status` is the one the run left it with."""
+        self.held.sid, self.held.state = sid, {"status": status}
+        try:
+            st = self.load(sid)
+            if st.get("status") != status:
+                raise TakenOver(st.get("status"))
+            self.held.state = st
+            yield
+        finally:
+            self.held.sid = self.held.state = None
+
+    def catch_up(self, sid: str, st: dict) -> None:
+        """Take into `st` what the tech lead's commands wrote since this worker's last write: a ticked
+        scenario, a try, an answer, a QA run again. Raises TakenOver when they changed the status."""
+        if getattr(self.held, "sid", None) != sid:
+            return
+        last, disk = self.held.state, self.load(sid)
+        if disk.get("status") != last.get("status"):
+            raise TakenOver(disk.get("status"))
+        for key in [k for k in {**last, **disk} if disk.get(k) != last.get(k)]:
+            theirs, before, ours = disk.get(key), last.get(key), st.get(key)
+            if ours == before:
+                st.pop(key, None) if key not in disk else st.update({key: theirs})
+            elif key == "history":  # an entry of ours not written yet comes after theirs
+                st[key] = theirs + ours[len(before or []):]
+            elif key == "cost_usd":  # an agent step here, a QA run there: both were paid
+                st[key] = round((ours or 0) + (theirs or 0) - (before or 0), 4)
+        self.held.state = disk
+
+    def write(self, sid: str, st: dict) -> None:
+        """Write the state without a history entry."""
+        self.catch_up(sid, st)
+        write_json(self.state_path(sid), st)
+        if getattr(self.held, "sid", None) == sid:
+            self.held.state = json.loads(json.dumps(st))
+
     def save(self, sid: str, st: dict, event: str, said: str | None = None) -> None:
         """Add one history entry and write the state. `said` keeps the human's own words behind a decision."""
         st.setdefault("history", []).append({"at": now(), "event": event, **({"said": said} if said else {})})
-        write_json(self.state_path(sid), st)
+        self.write(sid, st)
         self.emit("spec", id=sid, event=event, status=st.get("status"))
 
     def emit(self, kind: str, **fields) -> None:
@@ -1893,9 +1939,8 @@ def schedule(s: Stip, running: set[str] | None = None,
         if sid in refused:
             waiting[sid] = "could not start: see the run's output"
             continue
-        if sid in running:  # rejected and approved under its own worker, which still writes the state and the worktree
-            waiting[sid] = ("its rejected build is still running and will overwrite this approval: "
-                            "once it has ended, reject and approve it again")
+        if sid in running:  # rejected and approved under its own worker, which is still in the worktree
+            waiting[sid] = "its rejected build is still running: it is built again once that step has ended"
             continue
         if st["status"] == "approved":
             stale = s.stale_inputs(st)
@@ -2647,6 +2692,7 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
     below = st["base"][len("bot/"):] if st["base"].startswith("bot/") else ""
     if below and s.load(below, must=False).get("status") == "merged":
         st["base"] = s.base  # the spec below was merged while this one built: its branch is gone
+    s.catch_up(sid, st)  # a rejected build is not pushed
     wt = Path(st["worktree"])
     commit_leftovers(wt, sid, "the end of the build")
     st["pr_title"] = title = pr_title(s.spec_json(sid, wt), sid, st.get("title", ""))
@@ -2826,7 +2872,7 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
         if json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True) != before:
             s.save(sid, st, ci_label(st) if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
         else:
-            write_json(s.state_path(sid), st)  # only the time of the reading moved: no event
+            s.write(sid, st)  # only the time of the reading moved: no event
         if answered and ci["state"] != "pending":
             return ci["state"]
         if waited >= limit or (not answered and waited >= grace):
@@ -2836,7 +2882,7 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
         time.sleep(min(poll, max(0.05, limit - waited)))
 
 
-def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+def follow_ci(s: Stip, sid: str, st: dict) -> None:
     """Follow the CI of the spec's PR: wait, rerun a red check once per pushed
     commit, then fix it with a builder while the spec has budget left."""
     ci = st.setdefault("ci", {})
@@ -2845,7 +2891,10 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
     wt, poll, note = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"])), ""
     stale_since = None
     while True:
-        if wait_ci(s, sid, st) != "fail":
+        state = wait_ci(s, sid, st)
+        if state != "fail":
+            if state in {"pass", "none"} and ci.pop("answered", None):
+                s.write(sid, st)
             return
         names = ", ".join(ci_failed(ci))
         head = git(wt, "rev-parse", "HEAD")
@@ -2879,7 +2928,7 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
             s.save(sid, st, f"ci red, left to the tech lead: {why}")
             say(f"{sid}: CI red ({names}) and {why}")
             return
-        outcome, note = ci_fix(s, sid, st, note, answers)
+        outcome, note = ci_fix(s, sid, st, note)
         if outcome in {"parked", "stop"}:
             return
         if outcome == "pushed":
@@ -2969,7 +3018,7 @@ def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
     return review
 
 
-def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) -> tuple[str, str]:
+def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
     """One builder attempt at the red CI. Returns (outcome, why): `pushed`,
     `undone` (with the reason, for the next attempt), `parked`, or `stop`
     when the fix could not be pushed."""
@@ -2983,6 +3032,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
     s.save(sid, st, f"ci fix, attempt {n}: {names}")
     say(f"{sid}: CI red ({names}): fix, attempt {n}/{st['max_attempts']}")
     extra = ""
+    answers = [x["text"] for x in st.get("answers", [])] if ci.get("answered") else []
     if answers:
         extra += "\nThe tech lead answered the question parked earlier:\n- " + "\n- ".join(answers) + "\n"
     if note:
@@ -3060,10 +3110,12 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
     return "pushed", ""
 
 
-def follow_ci_safely(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+def follow_ci_safely(s: Stip, sid: str, st: dict) -> None:
     """The PR exists: a failure while following its CI leaves the spec `pr`, with the reason under `ci`."""
     try:
-        follow_ci(s, sid, st, answers)
+        follow_ci(s, sid, st)
+    except TakenOver:
+        raise
     except Exception as e:  # noqa: BLE001 - a failed CI follow must not stop the night
         ci = st.setdefault("ci", {})
         before = ci.pop("fix_from", None)
@@ -3083,29 +3135,44 @@ def resume_ci(s: Stip, sid: str, st: dict) -> None:
     if before:
         git(wt, "reset", "-q", "--hard", before)
         git(wt, "clean", "-q", "-fd")
-    answers = [x["text"] for x in st.get("answers", [])] if ci.pop("parked", False) else None
+    if ci.pop("parked", False):
+        ci["answered"] = True  # for every fix until the CI passes, in this run or a later one: nothing may read it before
     st["status"] = "pr"
     s.save(sid, st, "ci followed again")
-    follow_ci_safely(s, sid, st, answers)
+    follow_ci_safely(s, sid, st)
+
+
+def let_go(sid: str, status: object) -> None:
+    say(f"{sid}: {status} by the tech lead: this run lets it go")
 
 
 def safe_ci(s: Stip, sid: str) -> None:
     """The CI of a PR an earlier run opened. Runs in a worker thread."""
     try:
-        follow_ci_safely(s, sid, s.load(sid))
+        with s.hold(sid, "pr"):
+            follow_ci_safely(s, sid, s.load(sid))
+    except TakenOver as e:
+        let_go(sid, e)
     except Exception as e:  # noqa: BLE001
         say(f"{sid}: CI not followed: {e}")
 
 
 def safe_build(s: Stip, sid: str) -> None:
     try:
-        build_spec(s, sid)
-    except Exception as e:  # noqa: BLE001 - a failed spec must not stop the night
-        st = s.load(sid, must=False)
-        if st:
-            st["status"] = "error"
-            st["error"] = f"{type(e).__name__}: {e}"
-            s.save(sid, st, "error")
+        with s.hold(sid, "building"):
+            try:
+                build_spec(s, sid)
+            except TakenOver:
+                raise
+            except Exception as e:  # noqa: BLE001 - a failed spec must not stop the night
+                st = s.load(sid)
+                st["status"] = "error"
+                st["error"] = f"{type(e).__name__}: {e}"
+                s.save(sid, st, "error")
+                say(f"{sid}: error: {e}")
+    except TakenOver as e:
+        let_go(sid, e)
+    except Exception as e:  # noqa: BLE001 - nor one whose state cannot be read or written
         say(f"{sid}: error: {e}")
 
 
@@ -3977,7 +4044,7 @@ NO_TRY = "no try record"
 
 
 def try_record(s: Stip, sid: str) -> str:
-    """What .stip/state says about the human's try of a spec: the latest of the two events."""
+    """What .stip/state says about the human's try of the build that was merged: the latest event."""
     try:
         history = s.load(sid, must=False).get("history") or []
     except (OSError, ValueError):
@@ -3986,6 +4053,8 @@ def try_record(s: Stip, sid: str) -> str:
         event = str(entry.get("event", "")) if isinstance(entry, dict) else ""
         if event == TRIED or event.startswith((UNTRIED, NO_KIT)) or NOT_OK.match(event):
             return event
+        if event.startswith("started on "):  # what comes before is the try of a build rejected since
+            return NO_TRY
     return NO_TRY
 
 

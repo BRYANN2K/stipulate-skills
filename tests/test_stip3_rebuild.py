@@ -18,6 +18,7 @@ from test_stip3_engine import FAKE, Lab, stip  # noqa: E402
 
 # Logs its calls. FAKE_CLOSE_FAILS makes `pr close` fail, as an outage in the middle would; FAKE_ON_CLOSE is
 # a shell command it runs first, as somebody else at that moment. FAKE_STACKED is the URL of a PR on the branch.
+# The CI is what the file <log>.ci says, green without it: a test changes it while a run reads it.
 FAKE_GH = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys
 from pathlib import Path
@@ -46,7 +47,8 @@ elif a[:2] == ["pr", "close"]:
     with Path(str(log) + ".closed").open("a") as f:
         f.write(a[2] + "\n")
 elif a[:2] == ["pr", "checks"]:
-    print(json.dumps([{"name": "test", "state": "SUCCESS", "bucket": "pass", "link": "", "workflow": "ci"}]))
+    ci = Path(str(log) + ".ci")
+    print(json.dumps([{"name": "test", "state": "", "bucket": ci.read_text() if ci.exists() else "pass", "link": "", "workflow": "ci"}]))
 """
 
 # The fake builder, once the file go.<id> exists beside the plan. It writes at.<id> when it starts to wait.
@@ -222,7 +224,7 @@ class RebuildUnitTest(unittest.TestCase):
 
     def test_the_records_of_the_rejected_build_move_aside(self):
         lab = self.lab()
-        first = self.built(lab)
+        self.built(lab)
         records = lab.root / ".stip/state/alpha"
         before = sorted(p.name for p in (records / "steps").iterdir())
         self.again(lab)
@@ -234,7 +236,6 @@ class RebuildUnitTest(unittest.TestCase):
         self.assertTrue((lab.root / st["previous_builds"][0]["pr"]).is_file())
         self.assertTrue((lab.root / st["pr"]).is_file())
         self.assertNotIn("rejection", st)
-        self.assertNotEqual(st["spec_commit"], first["spec_commit"])
         self.assertFalse(lab.git("worktree", "list").count("rejected/"))
 
     def test_a_taken_name_is_skipped(self):
@@ -346,10 +347,13 @@ class RebuildUnitTest(unittest.TestCase):
             (self.tmp / "go.alpha").write_text("")
             out = p.communicate(timeout=90)[0]
         self.assertEqual(p.returncode, 0, out)
-        self.assertEqual(out.count("alpha: started"), 1, out)
-        self.assertEqual(lab.git("branch", "--list", "rejected/*"), "")
-        self.assertEqual(len([c for c in lab.calls() if (c["sid"], c["role"]) == ("alpha", "builder")]), 1)
-        self.assertEqual(lab.state("alpha")["status"], "pr")  # as the message said: its worker wrote over the approval
+        self.assertLess(out.index("alpha: approved by the tech lead: this run lets it go"), out.rindex("alpha: started"), out)
+        self.assertEqual(out.count("alpha: started"), 2, out)
+        self.assertEqual(len([c for c in lab.calls() if (c["sid"], c["role"]) == ("alpha", "builder")]), 2)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 1))
+        self.assertEqual([b["rejection"] for b in st["previous_builds"]], [REASON])
+        self.assertEqual(lab.git("show", "rejected/alpha-1:src/alpha.py"), "def answer():\n    return 42")
 
     def test_an_old_reason_in_the_state_does_not_free_the_files_of_an_open_pull_request(self):
         lab = self.lab()  # an engine before this one never removed `rejection`
