@@ -125,6 +125,31 @@ class BlockedRunTest(unittest.TestCase):
         self.assertEqual((len(prompts), len(set(prompts))), (3, 1), "the attempt lost what it was told")
 
 
+class WordsTest(unittest.TestCase):
+    """What the tech lead reads."""
+
+    def test_a_builder_in_the_sandbox_is_not_signed_in_on_this_machine(self):
+        why = "Failed to authenticate. Run `claude auth login`"
+        for recipe, role, there in (("dev/agent-dev", "builder", True), ("dev/agent-dev", "reviewer", False), (None, "builder", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                s = stip.Stip(Lab(Path(tmp), **({"builder_sandbox": recipe} if recipe else {})).root)
+                st = {"id": "alpha", "status": "building", "history": []}
+                stip.pause_blocked(s, "alpha", st, "build", role, why)
+                self.assertEqual("sbx run claude" in stip.blocked_agent(st), there, (recipe, role))
+                self.assertIn(stip.blocked_agent(st), stip.resume_detail(st))
+                self.assertEqual(st["history"][-1]["event"], f"paused: the {role} could not start: {why}")
+
+    def test_the_line_of_a_red_pr_says_who_could_not_start(self):
+        ci = {"state": "fail", "counted": "all", "checks": [{"name": "test", "bucket": "fail", "link": ""}]}
+        builder, reviewer = ({"blocked": {"role": role, "text": "sign in"}} for role in ("builder", "reviewer"))
+        for more, said in (({}, ""), (builder, " (its fix waits: the builder could not start)"),
+                           ({"paused_fix": {}}, ""), ({"paused_fix": {"head": "x"}}, " (a tested fix waits for its review)"),
+                           ({"paused_fix": {"head": "x"}, **reviewer}, " (a tested fix waits for its review: the reviewer could not start)"),
+                           ({"paused_fix": {"review": {"findings": []}}}, " (a reviewed fix waits for its push)"),
+                           ({"waits": "someone works there"}, " (its fix waits: someone works there)")):
+            self.assertEqual(stip.ci_label({"ci": {**ci, **more}}), "CI fail: test" + said, more)
+
+
 class CiFixTest(unittest.TestCase):
     """`ci_fix` alone, with a builder that could not start."""
 
@@ -151,7 +176,7 @@ class CiFixTest(unittest.TestCase):
             self.assertEqual(stip.ci_fix(s, "alpha", st, "it broke the tests"), ("stop", ""))
             self.assertIn("burner fell", prompts[0])
             self.assertEqual((st["status"], st["attempts"], st["ci"]["unchecked"]), ("pr", 1, "burner fell"))
-            self.assertEqual(st["ci"]["blocked"], {"role": "builder", "text": "sign in", "note": "it broke the tests"})
+            self.assertEqual((st["ci"]["blocked"], st["ci"]["note"]), ({"role": "builder", "text": "sign in"}, "it broke the tests"))
             self.assertEqual(st["history"][-1]["event"], "paused: the builder could not start: sign in")
             self.assertIn("(its fix waits: the builder could not start)", stip.ci_label(st))
             self.assertEqual(lab.git("-C", str(wt), "rev-parse", "HEAD"), head)

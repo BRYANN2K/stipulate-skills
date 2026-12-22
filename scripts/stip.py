@@ -2159,15 +2159,25 @@ def pause(s: Stip, sid: str, st: dict, stage: str, **keep) -> bool:
 # budget, and no attempt is spent. A run starts that step once per spec; the next run starts it again.
 # `paused.blocked`, or `ci.blocked` for an open PR, says which agent, and what it answered.
 
+# The message comes from the agent: in the sandbox it names the command that signs in on this machine.
+SANDBOX_SIGN_IN = " (it runs in the sandbox: to sign in there, `sbx run claude`, then /login)"
+
+
 def blocked_text(role: str, why: str) -> str:
     return f"the {role} could not start: {why}"
 
 
+def blocked_by(s: Stip, role: str, why: str) -> dict:
+    """What the state keeps of an agent that could not start. Only a builder runs in the sandbox."""
+    return {"role": role, "text": why, **({"sandbox": True} if role == "builder" and s.builder_sandbox() else {})}
+
+
 def blocked_agent(st: dict) -> str:
-    """What stopped a spec that waits for an agent that could not start, or ''."""
+    """What stopped a spec that waits for an agent that could not start, and where to sign in when its
+    message does not say it; or ''."""
     kept = st.get({"resume": "paused", "pr": "ci"}.get(st.get("status"), "")) or {}
     blocked = kept.get("blocked") or {}
-    return blocked_text(blocked["role"], blocked["text"]) if blocked else ""
+    return blocked_text(blocked["role"], blocked["text"]) + (SANDBOX_SIGN_IN if blocked.get("sandbox") else "") if blocked else ""
 
 
 def pause_blocked(s: Stip, sid: str, st: dict, stage: str, role: str, why: str, **keep) -> None:
@@ -2175,9 +2185,9 @@ def pause_blocked(s: Stip, sid: str, st: dict, stage: str, role: str, why: str, 
     `stage` and `keep` say where the next run continues it, as in `pause`."""
     s.blocked.add(sid)
     st["status"] = "resume"
-    st["paused"] = {"at": now(), "stage": stage, "blocked": {"role": role, "text": why}, **keep}
+    st["paused"] = {"at": now(), "stage": stage, "blocked": blocked_by(s, role, why), **keep}
     s.save(sid, st, f"paused: {blocked_text(role, why)}")
-    say(f"{sid}: paused before its {PAUSE_STAGES[stage]}: {blocked_text(role, why)}")
+    say(f"{sid}: paused before its {PAUSE_STAGES[stage]}: {blocked_agent(st)}")
 
 
 def budget_view(s: Stip) -> dict | None:
@@ -3514,12 +3524,20 @@ def ci_failed(ci: dict) -> list[str]:
     return [str(c.get("name")) for c in ci.get("checks") or [] if c.get("bucket") in CI_RED and ci_counts(ci, c)]
 
 
+def fix_waits(ci: dict) -> str:
+    """Why the fix of a red CI has not reached the PR, or ''."""
+    held, blocked = ci.get("paused_fix"), ci.get("blocked")
+    because = f": the {blocked['role']} could not start" if blocked else ""
+    if ci.get("waits"):
+        return f"its fix waits: {ci['waits']}"
+    if held:
+        return "a reviewed fix waits for its push" if held.get("review") else f"a tested fix waits for its review{because}"
+    return f"its fix waits{because}" if blocked else ""
+
+
 def ci_label(st: dict) -> str:
     ci = st.get("ci") or {}
-    red, held = ci_failed(ci), ci.get("paused_fix")
-    waits = (f"its fix waits: {ci['waits']}" if ci.get("waits") else
-             ("its fix waits: the builder could not start" if ci.get("blocked") else "") if not held else
-             "a reviewed fix waits for its push" if held.get("review") else "a tested fix waits for its review")
+    red, waits = ci_failed(ci), fix_waits(ci)
     return (f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
             + (f" ({waits})" if waits else ""))
 
@@ -3682,8 +3700,8 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
                          ("no_machine", [])):
         ci.setdefault(key, default)
     ci.pop("waits", None)
-    # a fix whose builder could not start is told again why the one before it was undone
-    note = (ci.pop("blocked", None) or {}).get("note", "")
+    ci.pop("blocked", None)
+    note = ci.get("note", "")  # why the last fix was undone, when the builder of the next one could not start
     wt, poll = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"]))
     stale_since = refused_since = None
     while True:
@@ -3692,7 +3710,7 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
         if state != "fail" and not idle:
             if state in {"pass", "none"}:
                 drop_held_fix(s, sid, st, "the CI passed without it")
-                if ci.pop("answered", None):
+                if [k for k in ("answered", "note") if ci.pop(k, None)]:
                     s.write(sid, st)
             return
         names = ", ".join(ci["no_machine"] if idle else ci_failed(ci))
@@ -3969,6 +3987,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
             extra += "\nThe tech lead answered the question parked earlier:\n- " + "\n- ".join(answers) + "\n"
         if note:
             extra += f"\nYour last CI fix was undone: {note}\n"
+        ci.pop("note", None)  # told now
         unchecked = ci.pop("unchecked", None)
         if unchecked:
             extra += f"\nYour CI fix before that answer was undone, because it could not be checked: {unchecked}\n"
@@ -3999,19 +4018,18 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
         say(f"{sid}: CI fix undone: {why.splitlines()[0]}")
         return "undone", why
 
-    def wait_for_agent(role: str, why: str, **keep) -> tuple[str, str]:
+    def wait_for_agent(role: str, why: str) -> tuple[str, str]:
         s.blocked.add(sid)
-        ci["blocked"] = {"role": role, "text": why, **keep}
+        ci["blocked"] = blocked_by(s, role, why)
         back("pr", f"paused: {blocked_text(role, why)}")
-        say(f"{sid}: {'the CI fix' if role == 'builder' else 'the review of the CI fix'} waits: {blocked_text(role, why)}")
+        say(f"{sid}: {'the CI fix' if role == 'builder' else 'the review of the CI fix'} waits: {blocked_agent(st)}")
         return "stop", ""
 
     if not held:
         if res["blocked"]:  # this attempt was not made: the next run makes it, with the same prompt
             st["attempts"] -= 1
-            if unchecked:
-                ci["unchecked"] = unchecked
-            return wait_for_agent("builder", res["blocked"], note=note)
+            ci.update({k: v for k, v in (("unchecked", unchecked), ("note", note)) if v})
+            return wait_for_agent("builder", res["blocked"])
         if verdict.get("status") == "park" and not tampered:
             st["question"] = str(verdict.get("question") or "(the builder parked without a question)")
             ci["parked"] = True  # the answer resumes the CI fix, not the build
