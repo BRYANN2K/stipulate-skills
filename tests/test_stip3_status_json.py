@@ -130,7 +130,8 @@ class StatusJsonTest(unittest.TestCase):
         lab.stip("run")
         views = {v["id"]: v for v in self.model()["specs"]}
         self.assertEqual(views["alpha"]["ci"], {"state": "none", "checks": [], "reruns": 0, "fixes": 0, "at": None,
-                                                "counted": "required", "failed": [], "budget_left": True, "error": ""})
+                                                "counted": "required", "failed": [], "no_machine": [], "budget_left": True,
+                                                "error": ""})
         st = lab.state("alpha")  # as a run leaves it when a required check is red and the budget is spent
         st.update(pr="https://github.com/o/lab/pull/7", attempts=st["max_attempts"])
         st["ci"] = {"state": "fail", "reruns": 1, "fixes": 0, "at": "2026-12-20T03:00:00", "counted": "required",
