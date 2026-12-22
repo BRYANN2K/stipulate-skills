@@ -88,7 +88,7 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
 
 ## For tools and bots
 
-- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)). At the top level, `builder_sandbox` is the burner recipe the builders run in, or `null` (see [Builders in a sandbox](#builders-in-a-sandbox)). A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)). At the top level, `builder_sandbox` is the burner recipe the builders run in, or `null` (see [Builders in a sandbox](#builders-in-a-sandbox)), and `budget` is the daily budget with today's spend, `{"daily_usd": 25, "spent_today_usd": 3.2}`, or `null` without `daily_budget_usd` (see [The daily budget](#the-daily-budget)). A field only changes meaning or goes away with a new `schema_version`.
 - `status --json` gives `tokens` next to `cost`, on every spec and at the top level: what the agent steps used, as three integers. The engine reads them from the `usage` of each agent's result (Claude Code's `--output-format json` or `stream-json`):
 
   | Key | Counts | From `usage` |
@@ -380,7 +380,7 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
 - **`--json`** gives `qa`, one item per recipe with the fields of a spec's `qa` (`recipe`, `state`, `passed`, `failed`, `blocked`, `runs`, `report`, `reason`) plus `effect` (`informs` or `can block`), and `qa_commit`, the full commit the QA ran on.
 - **Refused.** `--qa` without `qa_promote`, or with one that has no recipe, no `command` or no `port` (or a malformed recipe id, port or `health`), exits 1 with the reason before anything is fetched, run or opened.
 - **Nothing to promote** runs no QA. Without `--qa`, `promote` calls no burner and its body is the one described above.
-- **Cost.** Each recipe is one or two sandboxed agent runs, so the promotion QA is long. It runs only when you ask with `--qa`, never by itself or on a schedule. The pull request shows the QA of the commit it had when `--qa` last ran: after more specs land, run `promote <target> --qa` again, since a `promote` without `--qa` rewrites the body without the section.
+- **Cost.** Each recipe is one or two sandboxed agent runs, so the promotion QA is long. It runs only when you ask with `--qa`, never by itself or on a schedule. You start it, so it runs whatever the [daily budget](#the-daily-budget) says, and its cost counts in the day's spend. The pull request shows the QA of the commit it had when `--qa` last ran: after more specs land, run `promote <target> --qa` again, since a `promote` without `--qa` rewrites the body without the section.
 
 ## Your project's files
 
@@ -395,6 +395,7 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
   state/<id>/      # PR.md (the PR's description), notes.md (the engine's notes), live.json (the agent's current action), one record per step (ignored)
   state/run.beat   # the running engine's heartbeat (ignored)
   state/events.ndjson  # the event stream, one line per state change (ignored)
+  state/qa-costs.ndjson  # what each QA run in burner cost, for the daily budget (ignored)
   worktrees/<id>/  # one worktree per spec under construction (ignored)
 tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
 ```
@@ -415,7 +416,8 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
    - opens a draft PR with a conventional title and a public description, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub, and keeps its own notes in `.stip/state/<id>/notes.md` (see [The PR](#the-pr));
-   - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
+   - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr));
+   - with `daily_budget_usd` set, stops before the next agent step once the day's budget is spent, and continues from there on a later run (see [The daily budget](#the-daily-budget)).
 4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
 
 ## Revising a draft
@@ -438,7 +440,7 @@ python3 .stip/stip.py revise <id> --undo                           # put the dra
 - **Outside the draft, the agent's changes are undone.** The agent works in your checkout. After it ends, every file outside `.stip/drafts/<id>/` that git saw as clean before (unchanged, or absent) and now sees as changed or new is restored or removed, and named in the output, whether the revision succeeded or not. The engine cannot tell the agent's change from one you made in a clean file while the agent worked, so it first copies what it removes or overwrites to `.stip/state/<id>/steps/NN-revise/outside/<path>` and prints that path: take your file back from there. A file that already held your own changes before the revision is never touched; if the agent changed it too, the output names it for you to check. Two things are named or missed rather than undone: a commit the agent made (the engine does not rewrite your history), and files git ignores, such as another spec's draft.
 - **Who may run them.** `comment` and `revise` are the tech lead's, like `approve`: you type them, press them in the cockpit, or ask your own agent in the chat. An agent the engine starts cannot run them (see [What the engine guarantees](#what-the-engine-guarantees)). Both are refused, with exit 1, once the spec has started (`building`, `parked`, `resume`, `error`, `pr`, `merged`): its contract is locked. Send it back with `reject` first. `revise` also waits while a `run` is active, since the run reads the drafts.
 - **One revision of a draft at a time.** While a `revise <id>` runs, a second `revise <id>`, `revise <id> --undo` and `comment <id> --delete` exit 1 and say a revision is running. `comment <id> --line` still works: the new comment stays `open` for the next revision, and its line number is the contract's as the file is at that moment. The engine takes file locks for this (`revise.lock` and `review.lock` in the draft), which the system drops when the process ends, so a killed revision blocks nothing. On a system without `fcntl` (Windows) nothing is locked.
-- **A revision has no budget.** One command is one agent step, limited by `step_timeout_s`; its cost shows on the draft and is not counted in the spec's build budget.
+- **A revision has no budget.** One command is one agent step, limited by `step_timeout_s`; its cost shows on the draft and is not counted in the spec's build budget. You start it, so the [daily budget](#the-daily-budget) never holds it back; its cost counts in the day's spend.
 
 `status --json` shows two fields on every draft, and on every spec that has not started (`approved`, `changed`, `rejected`); on a started spec they are `[]` and `null`:
 
@@ -568,6 +570,8 @@ python3 .stip/stip.py qa <id>
 
 **A real run needs sbx-burner.** Install it so that `burner` is on `PATH`, and run `sbx login` once: without the login burner cannot start a sandbox, and the recipe ends in `error` with burner's own words. QA adds one or two burner runs to each build that lists `qa`, each within `qa_timeout_minutes`.
 
+**What it costs.** A burner run reports its cost in `report.json` (`metrics.cost_usd`; a real `qa/scenarios` run costs about $0.20). The engine adds it to the spec's `cost_usd`, for the QA of a run and for `qa <id>` alike, so QA counts in `max_cost_usd`, and to the day's spend (see [The daily budget](#the-daily-budget)). A report without a cost counts as 0. During a run, a QA recipe waits when the day's budget is spent; `qa <id>` is yours, and runs anyway.
+
 ## Builders in a sandbox
 
 By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back.
@@ -626,6 +630,53 @@ For the first four, a build attempt then goes on as a red attempt: it counts in 
 
 **What the sandbox needs.** sbx-burner installed so that `burner` is on `PATH`, `sbx login` run once (without it burner cannot start a sandbox, and every step ends in `the sandbox gave no report`), and the credentials of the agent burner runs inside the sandbox, set up as sbx-burner documents. A sandboxed step is slower than a local one: the sandbox starts and the repository is copied for each step.
 
+## The daily budget
+
+Each spec has its own ceiling (`max_cost_usd`), but nothing in it limits a whole day: a keep-alive, a scheduler or a team of agents can approve and run specs all night, and ten specs at $10 each is $100 nobody chose. `daily_budget_usd` in `.stip/config.json` is one number that caps what the agents spend in a day:
+
+```json
+{"daily_budget_usd": 25}
+```
+
+There is none by default, and nothing changes without the key. `0` starts nothing. A value that is not a number of dollars, 0 or more, is refused: `run` exits 1 and names the key before it starts anything, since a budget nobody can read would cap nothing.
+
+**What counts.** Today's spend is the cost of everything the agents did today, across all specs:
+
+| What | Its cost |
+|---|---|
+| Every agent step, sandboxed or not: a build attempt, a review, its fix round, a CI fix and its review, a draft's revision (`revise`). | `cost_usd` of the step's record, `.stip/state/<id>/steps/NN-<kind>/meta.json`. |
+| Every QA run in burner: the QA of a spec during a run, `qa <id>` and `promote <target> --qa`. | `metrics.cost_usd` of burner's `report.json`, 0 when it has none. The engine keeps it in `.stip/state/qa-costs.ndjson`, one line per run that cost something. |
+
+"Today" is the local date of the machine that runs the engine. A step or a QA run counts on the day it started, whenever it ends. The spend is read from these records each time it is needed, never kept as a running total, so every run and every command of the day sees the same number. A step whose agent reports no cost (another CLI than Claude Code, or a step stopped by its timeout) counts as 0. What burner does without an agent (`try --run`) costs nothing.
+
+A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` too.
+
+**The pause.** Before each agent step and before each QA recipe, `run` compares today's spend with the budget. While the spend is at or over it, `run` starts neither:
+
+- **A spec in progress stops before that step.** It keeps its worktree, its branch, its attempts and its evidence. Its history gets `paused: the daily budget ($25) is spent`, and it waits with the status `resume`. `status` says where it stopped, for instance `paused before its review: the next run with daily budget left continues it`.
+- **A spec that has not started stays `approved`.**
+- **An open PR whose CI is red stays `pr`.** Its CI is still read, which costs nothing, and its history gets the same `paused:` line once; the fix waits. When the budget runs out between a CI fix and the review of that fix, the fix stays in the spec's worktree, tested and unpushed: nothing reaches the PR before it is reviewed.
+- **The run ends as usual and exits 0.** After the status it prints `daily budget spent: $25.43 of $25 today`. A run started while the budget is spent prints the same line and starts no agent step. Amounts are written without trailing zeros.
+
+**The next run with budget left continues, it does not start over.** That is the next day's run, or the next run after you raise `daily_budget_usd`. Each paused spec goes on from the step it stopped before:
+
+| It stopped before | The next run |
+|---|---|
+| A build attempt | Starts that attempt, with the same prompt it was going to get: the failure of the attempt before it, or the tech lead's answer. The attempts already used stay counted. |
+| The review | Has the diff reviewed, with no build attempt before it. |
+| The fix round of the review | Gives the review's findings their fix round, without a second review. |
+| A QA recipe | Plays that recipe and the ones after it, keeps the results of the ones already played, then opens the PR. No builder runs again. |
+| A CI fix | Reads the CI again and starts the fix if it is still red. |
+| The review of a CI fix | Tests the fix again, has it reviewed, then pushes it. If the CI passed meanwhile without it, the fix is dropped: its history says `ci fix dropped: the CI passed without it`. |
+
+**What you start yourself runs anyway.** `qa <id>`, `promote <target> --qa` and `revise <id>` are started by a person: they run whatever the budget says, and their cost counts in today's spend.
+
+**Seeing it.** `run --dry-run` ends with `Daily budget: $3.2 of $25 spent today` when the key is set, and names each spec the budget holds back: `- <id>: the daily budget ($25) is spent`; the monitor shows the same reason on that spec. `status --json` has `budget` at the top level: `{"daily_usd": 25, "spent_today_usd": 3.2}`, or `null` without the key (and for a value `run` refuses).
+
+**A run can go over the budget by the steps already running.** A step's cost is known only when it ends. The steps that run when the budget is reached finish, so the day can end over the budget by at most what those steps cost: up to `max_parallel` of them. A QA recipe is one step here: when its first run fails, the second run that must reproduce the failure is not held back. Set the budget with that margin in mind.
+
+**Turning it off.** Remove `daily_budget_usd` from the config. The next run continues the paused specs.
+
 ## Project inputs
 
 The tech lead's own files tell the team what to build: `PRODUCT.md` (the users and their journeys), `DESIGN.md` (tokens, screens, voice), `ARCHITECTURE.md` (the technical decisions) and `AGENTS.md` (how the team works). `stip-define` reads them before its first round and offers the templates in `skills/stip-define/assets/` for a missing one, which it fills with you, never alone.
@@ -657,6 +708,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `check` | `bash scripts/check.sh` if present | Repository checks run with every evaluation. |
 | `max_parallel` | 3 | Specs built at the same time. |
 | `max_attempts`, `max_cost_usd` | 6, 10 | Default budgets per spec. `spec.json` can override them. |
+| `daily_budget_usd` | none | What the agents may spend in one local day, across all specs, in dollars. Once today's spend reaches it, `run` starts no agent step and no QA: the specs pause, and a later run continues them. See [The daily budget](#the-daily-budget). |
 | `max_diff_lines` | 400 | Above this, the PR says the diff is large. |
 | `merge_method` | allowed by the repository | How `accept` merges a PR on GitHub: `merge`, `squash` or `rebase`. Without it, the engine asks GitHub and takes the first one the repository allows, in that order. |
 | `step_timeout_s`, `test_timeout_s` | 1800, 600 | Time limits for one agent step and for one test run. |
@@ -697,10 +749,11 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
   - builders in a sandbox (`tests/test_stip3_builder_sandbox.py`, `tests/acceptance/builder-sandbox/`): `burner run` called through a fake `burner` for a build, a review fix and a CI fix, the patch applied, the reply and the cost, a patch that does not apply, no report, a timeout, a missing or empty patch, a park, the refusal without burner or with a malformed value, `status --json`. The files are read from the layout of a recorded real `burner run dev/agent-dev` (`tests/acceptance/sandbox-artifacts/`): the patch and the reply under `workspace/evidence/artifacts/`, a reported patch that is missing, a linked reply, patch, summary or folder. Not observed yet: a whole build through the real sbx-burner and its `dev/agent-dev` recipe with this layout;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
+  - the daily budget (`tests/test_stip3_budget.py`, `tests/acceptance/daily-budget/`): the spend read from the step records and the QA costs of the day, a run that starts nothing, a pause before an attempt, the review, its fix round, a QA recipe, a CI fix and the review of a CI fix, each continued by the next run without starting over, a held CI fix dropped when the CI passed without it, `qa <id>`, `promote --qa` and `revise` that run anyway and count, a budget that is not a number, `run --dry-run` and `status --json`. All with the scripted agent, a fake `burner` and a fake `gh`. Not observed yet: a real night stopped by the budget and continued the next day;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
-**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, the promotion QA in the cockpit, risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
+**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, the promotion QA in the cockpit, the daily budget in the cockpit, weekly or monthly budgets, risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
