@@ -734,6 +734,30 @@ class ReviseTest(unittest.TestCase):
         self.assertEqual(self.states(), [("c1", "open")])
 
 
+# `stip.py run` where the first heartbeat and the end of the run meet: each waits, a second at most, for
+# the other to be about to put its run.beat in place.
+RUN_ENDING_ON_A_BEAT = """
+import importlib.util, os, sys, threading
+spec = importlib.util.spec_from_file_location("stip_engine", sys.argv.pop(1))
+stip = importlib.util.module_from_spec(spec); spec.loader.exec_module(stip)
+replace, ending, beaten = os.replace, threading.Event(), threading.Event()
+def meet(src, dst):
+    if not str(dst).endswith("run.beat"):
+        return replace(src, dst)
+    if threading.current_thread() is threading.main_thread():
+        ending.set()
+        beaten.wait(1)
+        return replace(src, dst)
+    ending.wait(1)
+    try:
+        return replace(src, dst)
+    finally:
+        beaten.set()
+os.replace = meet
+stip.main()
+"""
+
+
 class MonitorTest(unittest.TestCase):
     """What the engine records for the monitor, and what the monitor shows."""
 
@@ -763,6 +787,14 @@ class MonitorTest(unittest.TestCase):
         self.assertIsNotNone(beat["ended"])
         self.assertEqual(st["evidence"][-1]["criteria"], {"AC-1": True})
         self.assertEqual(st["criteria"][0]["id"], "AC-1")
+
+    def test_a_run_that_ends_during_a_heartbeat_still_ends_well(self):
+        lab = Lab(self.tmp)  # nothing to build: the run ends right after its first beat
+        p = subprocess.run([sys.executable, "-c", RUN_ENDING_ON_A_BEAT, str(lab.root / ".stip/stip.py"), "run"],
+                           cwd=lab.root, env=lab.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertIsNotNone(json.loads((lab.root / ".stip/state/run.beat").read_text())["ended"])
 
     def test_the_snapshot_shows_progress_specs_and_events(self):
         lab = Lab(self.tmp)
@@ -1066,6 +1098,7 @@ class CiTest(unittest.TestCase):
         st = lab.state("alpha")
         self.assertEqual((st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), (2, "fail", 0))
         self.assertEqual(self.on_origin("alpha", "lint.cfg"), "")
+        self.assertIn("lint.cfg", lab.git("ls-tree", "-r", "--name-only", "refs/stip/swept/alpha"), "the undone fix is nowhere")
         self.assertFalse((Path(st["worktree"]) / "lint.cfg").exists())
         self.assertEqual(len([c for c in lab.calls() if c["role"] == "reviewer"]), 1, "an empty fix was reviewed")
 

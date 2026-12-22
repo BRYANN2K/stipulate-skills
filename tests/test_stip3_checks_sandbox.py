@@ -237,6 +237,20 @@ class ChecksSandboxUnitTest(SandboxLab):
         self.assertEqual(len(self.runs()), 1, "the work was there: only its checks were missing")
         self.assertEqual([e["acceptance"]["code"] for e in st["evidence"]], [0])
 
+    def test_after_the_answer_the_approved_tests_judge_the_work(self):
+        lab = self.lab("wrong,repair", execs="fail")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["checks_pending"]), ("parked", True))
+        (Path(st["worktree"]) / "tests/acceptance/alpha/alpha_test.py").write_text("print('AC-1 ok')\n")
+        lab.env["FAKE_EXEC_MODES"] = "ok"
+        lab.stip("answer", "alpha", "sbx login done")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 2), st["history"])
+        self.assertIn("attempt 1: red", [h["event"] for h in st["history"]], "wrong code was proven by changed tests")
+
     def test_after_the_answer_a_red_check_starts_the_next_attempt_with_its_output(self):
         lab = self.lab("wrong,repair", execs="fail,ok")
         lab.spec("alpha", max_attempts=4)
@@ -353,6 +367,39 @@ class ChecksSandboxUnitTest(SandboxLab):
         self.assertIn("- sbx login done", prompt)
         self.assertIn("sbx: not logged in", prompt)
         self.assertNotIn("unchecked", lab.state("alpha")["ci"])
+
+    def test_a_held_ci_fix_the_sandbox_cannot_check_waits_for_the_answer(self):
+        lab = self.lab("right,cifix", ci_poll_s=0.1, ci_wait_s=20, daily_budget_usd=0.3)
+        gh_dir = self.with_ci(lab)
+        lab.spec("alpha", max_attempts=2)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], "paused_fix" in st["ci"]), ("pr", 2, True), st["history"])
+        config = lab.root / ".stip/config.json"
+        config.write_text(json.dumps({**json.loads(config.read_text()), "daily_budget_usd": 100}))
+        lab.env["FAKE_EXEC_MODES"] = "fail"  # signed out overnight: the fix was green, and nothing says otherwise
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], "paused_fix" in st["ci"], "unchecked" in st["ci"]), ("parked", True, False))
+        self.assertIn(stip.SANDBOX_NO_CHECKS, st["question"])
+        lab.env["FAKE_EXEC_MODES"] = "ok"
+        lab.stip("answer", "alpha", "sbx login done")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pass", 1), st["history"])
+        self.assertEqual(len(self.runs()), 2, "a second builder was paid for the same fix")
+        self.assertIn("# ci ok", lab.git("--git-dir", str(gh_dir / "origin.git"), "show", "bot/alpha:src/alpha.py"))
+        self.assertEqual(lab.git("for-each-ref", "refs/stip/held"), "")
+
+    def test_a_sandboxed_ci_fix_is_not_asked_for_a_commit(self):
+        lab = self.lab("right,cifix", ci_poll_s=0.1, ci_wait_s=20)
+        self.with_ci(lab)
+        lab.spec("alpha")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["ci"]["state"], "pass")
+        prompt = (self.step(lab, "ci-fix-2") / "prompt.md").read_text()
+        self.assertNotIn("Commit your fix", prompt)
+        self.assertIn("The engine commits your fix, tests it, has it reviewed, and pushes it to the PR itself.", prompt)
 
     def test_check_runs_in_the_sandbox_and_says_when_it_cannot(self):
         lab = self.lab(execs="ok,ok,fail")

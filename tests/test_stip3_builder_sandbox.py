@@ -245,6 +245,16 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertEqual(call["agent"], "builder")
         self.assertEqual(st["decisions"][0]["decision"], "sandbox call 1")
 
+    def test_the_prompt_of_a_sandboxed_builder_asks_for_no_commit(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        prompt = (self.step(lab, "build-1") / "prompt.md").read_text()
+        for asked in ("commit everything", "small commits"):  # burner forbids it: a builder parked on the contradiction
+            self.assertNotIn(asked, prompt)
+        self.assertIn("Stip takes them as a patch and commits them on branch bot/alpha", prompt)
+        self.assertNotIn("{", prompt.split("End your reply")[0])
+
     def test_the_reviewer_stays_on_the_host(self):
         lab = self.lab()
         lab.spec("alpha")
@@ -545,6 +555,10 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertEqual(self.burner_calls(), [])
         self.assertEqual(len(self.builder_calls(lab)), 1)
         self.assertIsNone(json.loads(lab.stip("status", "--json").stdout)["builder_sandbox"])
+        prompt = (self.step(lab, "build-1") / "prompt.md").read_text()
+        self.assertIn("Work only in this worktree, on branch bot/alpha. Do not push or merge.", prompt)
+        self.assertIn("in small commits with conventional messages", prompt)
+        self.assertIn("then commit everything.", prompt)
 
     def test_a_dry_run_needs_no_burner(self):
         lab = self.lab()

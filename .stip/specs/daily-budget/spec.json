@@ -1,0 +1,34 @@
+{
+  "id": "daily-budget",
+  "title": "pause the runs when the day's agent budget is spent",
+  "type": "feat",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    "skills/stip-build/**",
+    "skills/stip-define/**",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "tests/**",
+    "docs/stip3.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 20.0,
+  "questions": [],
+  "try": {
+    "command": "python3 -m unittest discover -s tests/acceptance/daily-budget -p '*_test.py' -v",
+    "scenarios": [
+      "Set daily_budget_usd to 1 in .stip/config.json: run --dry-run prints Daily budget: $<spent> of $1 spent today.",
+      "Set it to 0.001 after a run that spent money today: run prints daily budget spent and starts nothing.",
+      "Remove the key: status --json shows budget null and runs behave as before."
+    ]
+  }
+}
