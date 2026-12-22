@@ -439,10 +439,16 @@ def activity_of(event: dict, cwd: Path) -> str | None:
     return None
 
 
-def write_json(path: Path, data: dict) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    os.replace(tmp, path)
+def write_json(path: Path, data: dict) -> str:
+    """Write the file in one step, and return its text."""
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")  # one per writer: never a mix of two
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return text
 
 
 # ---------- event stream -------------------------------------------------------
@@ -596,6 +602,42 @@ def changed_note(stale: list[str], base: str) -> str:
 
 # ---------- project ----------------------------------------------------------
 
+class TakenOver(Exception):
+    """The tech lead rejected, approved or accepted a spec while a run worked on it. The run
+    lets it go: their decision stays, and its worker writes nothing more."""
+
+
+class State(dict):
+    """A spec's state. `text` is what the disk held when this object was read or last written: at the
+    next write, what another process changed since is told from what this one did. See Stip.write."""
+
+    def __init__(self, text: str = "{}") -> None:
+        super().__init__(json.loads(text))
+        self.text = text
+
+
+NOTHING = object()  # a key that is not there
+
+
+def merged(before: object, ours: object, theirs: object) -> object:
+    """One value of a state that two processes read as `before`, one of them left as `ours` and the
+    other wrote as `theirs`. What one side did not touch comes from the other. In a list, both sides'
+    new entries are kept; in a mapping, each key is merged. On a real conflict, ours stays."""
+    if ours == before or ours == theirs:
+        return theirs
+    if theirs == before:
+        return ours
+    if isinstance(ours, dict) and isinstance(theirs, dict):
+        before = before if isinstance(before, dict) else {}
+        both = {k: merged(before.get(k, NOTHING), ours.get(k, NOTHING), theirs.get(k, NOTHING)) for k in {**theirs, **ours}}
+        return {k: v for k, v in both.items() if v is not NOTHING}
+    if isinstance(ours, list) and isinstance(theirs, list):
+        before = before if isinstance(before, list) else []
+        if ours[:len(before)] == before:
+            return theirs + ours[len(before):]
+    return ours
+
+
 class Stip:
     def __init__(self, root: Path | None = None, state: bool = True) -> None:
         """`root` is the main checkout unless given. `state=False` leaves
@@ -615,6 +657,7 @@ class Stip:
             self.state_dir.mkdir(parents=True, exist_ok=True)
         self.events_path = self.state_dir / "events.ndjson"
         self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
+        self.held = threading.local()  # the spec this thread works on, and the status it left it with: see hold
 
     def draft(self, sid: str) -> Path:
         return self.dir / "drafts" / sid
@@ -625,18 +668,79 @@ class Stip:
     def state_path(self, sid: str) -> Path:
         return self.state_dir / f"{sid}.json"
 
-    def load(self, sid: str, must: bool = True) -> dict:
+    def load(self, sid: str, must: bool = True) -> State:
         p = self.state_path(sid)
         if not p.exists():
             if must:
                 raise StipError(f"Unknown spec, or not approved yet: {sid}")
-            return {}
-        return json.loads(p.read_text())
+            return State()
+        return State(p.read_text())
+
+    @contextlib.contextmanager
+    def hold(self, sid: str, status: str):
+        """A run works on the spec for minutes or hours, with its state in memory, while the tech lead's
+        commands write the same file. Inside this block, in this thread, a write raises TakenOver when
+        they changed the status. `status` is the one the run left the spec with."""
+        self.held.sid, self.held.status = sid, status
+        try:
+            found = self.load(sid).get("status")
+            if found != status:
+                raise TakenOver(found)
+            yield
+        finally:
+            self.held.sid = self.held.status = None
+
+    def catch_up(self, sid: str, st: dict) -> None:
+        """Take into `st` what another process wrote since it was read: a ticked scenario or an answer
+        for a run, the draft PR or the cost of a step for a command. What both changed keeps the value of
+        `st`, see merged. Raises TakenOver when this thread holds the spec and its status was changed."""
+        if not isinstance(st, State) or not self.state_path(sid).exists():
+            return
+        disk = self.load(sid)
+        if getattr(self.held, "sid", None) == sid and disk.get("status") != self.held.status:
+            raise TakenOver(disk.get("status"))
+        if disk.text == st.text:
+            return
+        read = json.loads(st.text)
+        for key in {**read, **disk}:
+            before, ours, theirs = (x.get(key, NOTHING) for x in (read, st, disk))
+            if theirs == before:
+                continue
+            if key == "cost_usd" and ours not in (before, NOTHING):  # an agent step here, a QA run there: both were paid
+                value = round(ours + disk.get(key, 0) - read.get(key, 0), 4)
+            else:
+                value = merged(before, ours, theirs)
+            st.pop(key, None) if value is NOTHING else st.update({key: value})
+        st.text = disk.text
+
+    def write(self, sid: str, st: dict) -> None:
+        """Write the state without a history entry. Reading the disk again, merging and writing is one
+        step for the other threads and processes: a lock is held for that instant."""
+        fd = os.open(self.state_dir / "states.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            self.catch_up(sid, st)
+            text = write_json(self.state_path(sid), st)
+        finally:
+            os.close(fd)  # closing releases the lock
+        if isinstance(st, State):
+            st.text = text
+        if getattr(self.held, "sid", None) == sid:
+            self.held.status = st.get("status")
+
+    def leave(self, sid: str, event: str, change) -> None:
+        """The last write of a worker whose spec was taken over: `change` puts into the state what it
+        just did and nobody else knows, such as the pull request it opened. The rest stays as it is."""
+        self.held.sid = None
+        st = self.load(sid)
+        change(st)
+        self.save(sid, st, event)
 
     def save(self, sid: str, st: dict, event: str, said: str | None = None) -> None:
         """Add one history entry and write the state. `said` keeps the human's own words behind a decision."""
         st.setdefault("history", []).append({"at": now(), "event": event, **({"said": said} if said else {})})
-        write_json(self.state_path(sid), st)
+        self.write(sid, st)
         self.emit("spec", id=sid, event=event, status=st.get("status"))
 
     def emit(self, kind: str, **fields) -> None:
@@ -657,7 +761,7 @@ class Stip:
         return ""
 
     def all_states(self) -> list[dict]:
-        return [json.loads(p.read_text()) for p in sorted(self.state_dir.glob("*.json"))]
+        return [State(p.read_text()) for p in sorted(self.state_dir.glob("*.json"))]
 
     # The contract is the same set of files in the draft and in the worktree.
     def contract_files(self, sid: str, wt: Path | None = None) -> list[tuple[str, Path]]:
@@ -1858,16 +1962,31 @@ def chain_below(states: dict, sid: str) -> set[str]:
     return seen
 
 
-def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
+def held_specs(s: Stip) -> set[str]:
+    """The specs the active run's workers are on, as its heartbeat lists them. Empty without a run."""
+    try:
+        beat = json.loads((s.state_dir / "run.beat").read_text())
+        return set(beat["running"]) if not beat["ended"] and beat["pid"] == run_pid(s) else set()
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def schedule(s: Stip, running: set[str] | None = None,
+             refused: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
     its dependencies are proven and their CI is green, when it touches no file owned by another
-    unmerged branch, and when a slot is free."""
+    unmerged branch, and when a slot is free. A rejected build claims no file, whatever the status
+    of its spec since: the spec claims its files again when its new build starts. The specs this
+    run could not start (refused) are left out, so they hold neither a file nor a slot. `running`
+    is what the run's workers are on; a command outside the run reads it from the heartbeat."""
+    running = held_specs(s) if running is None else running
     states = {st["id"]: st for st in s.all_states()}
     busy = {sid for sid, st in states.items() if st["status"] == "building"} | set(running)
     slots = s.max_parallel - len(busy)
     claimed = [(sid, st.get("files", [])) for sid, st in states.items()
-               if st.get("branch") and st["status"] not in {"merged", "rejected"}]
+               if st.get("branch") and st["status"] not in {"merged", "rejected"}
+               and (sid in running or not rejected_build(st, st["branch"]))]
     resumed = [st for st in states.values() if st["status"] == "resume" and st["id"] not in running]
     approved = sorted((st for st in states.values() if st["status"] == "approved"),
                       key=lambda x: x.get("approved_at", ""))
@@ -1875,6 +1994,12 @@ def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[
     waiting: dict[str, str] = {}
     for st in resumed + approved:
         sid, deps = st["id"], st.get("depends_on", [])
+        if sid in refused:
+            waiting[sid] = "could not start: see the run's output"
+            continue
+        if sid in running:  # rejected and approved under its own worker, which is still in the worktree
+            waiting[sid] = "its rejected build is still running: it is built again once that step has ended"
+            continue
         if st["status"] == "approved":
             stale = s.stale_inputs(st)
             if stale:
@@ -1956,14 +2081,236 @@ End your reply with this JSON object, alone on the last lines:
 """
 
 
-def start_spec(s: Stip, sid: str) -> dict:
-    """Create the spec's branch and worktree with the approved contract and
-    tests committed, or reopen a resumed spec. Runs in the main thread."""
+# ---------- a rejected build is set aside ------------------------------------------
+# A spec that was built, rejected and approved again is built again from the base branch. Its old
+# build is kept first: the branch bot/<id> becomes the local branch rejected/<id>-<n>, with the
+# uncommitted work of its worktree and the commits of the remote branch; then its pull request is
+# closed and the remote branch deleted. Every check comes before the first change, and each step
+# can be done again: a run that stops in the middle loses nothing, and the next run finishes.
+
+# What a build leaves in a spec's state: the next build starts without it.
+BUILD_KEYS = ("branch", "worktree", "base", "base_commit", "spec_commit", "started_at", "finished_at",
+              "evidence", "decisions", "review", "pr", "pr_error", "pr_title", "proven", "unproven_reason",
+              "diff_lines", "question", "answers", "error", "notes_error", "last_try", "try_checks", "ci", "qa",
+              "rejection", "set_aside")
+BUILD_FILES = ("steps", "PR.md", "notes.md")  # the build's records under .stip/state/<id>/
+
+
+def rejected_build(st: dict, branch: str) -> bool:
+    """True when the state explains the branch: the spec was built on it, then rejected, even without
+    a reason. The status counts: older engines kept the `rejection` of a build long replaced."""
+    return (st.get("status") in {"rejected", "approved", "changed"} and st.get("rejection") is not None
+            and st.get("branch") == branch)
+
+
+def ref_tip(s: Stip, ref: str) -> str:
+    return git(s.root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
+
+
+def contains(s: Stip, tip: str, ancestor: str) -> bool:
+    return run(["git", "merge-base", "--is-ancestor", ancestor, tip], s.root).code == 0
+
+
+def has_origin(s: Stip) -> bool:
+    return run(["git", "remote", "get-url", "origin"], s.root).code == 0
+
+
+def remote_tip(s: Stip, branch: str) -> str:
+    """The commit of the branch on origin, fetched so it can be compared and kept; '' without one."""
+    p = run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], s.root, timeout=GH_TIMEOUT)
+    if p.code != 0:
+        raise StipError(f"git ls-remote origin {branch} failed:\n{p.err.strip()}")
+    tip = p.out.split()[0] if p.out.strip() else ""
+    if tip:
+        f = run(["git", "fetch", "-q", "--no-tags", "origin", f"refs/heads/{branch}"], s.root, timeout=GH_TIMEOUT)
+        if f.code != 0:
+            raise StipError(f"git fetch origin {branch} failed:\n{f.err.strip()}")
+    return tip
+
+
+def pr_state(s: Stip, pr: str) -> str:
+    """OPEN, CLOSED or MERGED."""
+    p = run(["gh", "pr", "view", pr, "--json", "state,mergedAt"], s.root, timeout=GH_TIMEOUT)
+    if p.code != 0:
+        raise StipError(f"gh pr view {pr} failed:\n{p.err.strip()}")
+    try:
+        data = json.loads(p.out)
+        return "MERGED" if data.get("mergedAt") else str(data["state"]).upper()
+    except (ValueError, TypeError, KeyError, AttributeError) as e:
+        raise StipError(f"gh pr view {pr} gave unreadable output: {e}") from e
+
+
+def free_name(taken, name) -> tuple[int, str]:
+    """The first n from 1 whose name is not taken."""
+    n = 1
+    while taken(name(n)):
+        n += 1
+    return n, name(n)
+
+
+def nested_repos(wt: Path) -> list[str]:
+    """The git repositories inside the worktree that a commit keeps only as a link, without their files:
+    untracked ones, and those committed as a link. A submodule's checkout has a .git file, not a folder."""
+    untracked = [p for p in git(wt, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p.endswith("/")]
+    links = [x.split("\t", 1)[1] for x in git(wt, "ls-files", "--stage", "-z").split("\0") if x.startswith("160000 ")]
+    return untracked + [p for p in links if (wt / p / ".git").is_dir()]
+
+
+def put_away(sid: str, wt: Path, live: bool) -> None:
+    """Free the worktree's path with one rename, then delete the folder: a removal that stops halfway
+    is never read as the user's work, and the next one deletes the rest. A folder that cannot be deleted
+    stays, and so does one that git no longer knows as a worktree: nobody committed what it holds."""
+    if wt.exists():
+        _, away = free_name(Path.exists, lambda n: wt.with_name(f".{'old' if live else 'left'}-{sid}-{n}"))
+        try:
+            wt.rename(away)
+            if (away / ".git").is_file():
+                (away / ".git").unlink()  # it would point at the next worktree of the spec
+        except OSError as e:
+            raise StipError(f"{sid}: not started, {wt} cannot be moved out of the way: {e}") from e
+        if not live:
+            say(f"{sid}: {wt} was not a git worktree any more, so its files are on no branch: they are left in {away}")
+    for old in sorted(wt.parent.glob(".old-*")):
+        shutil.rmtree(old, ignore_errors=True)
+        if old.exists():
+            say(f"{sid}: {old} could not be deleted: delete it by hand. The build goes on without it")
+
+
+def set_aside(s: Stip, sid: str, st: dict, base: str) -> None:
+    """Keep the rejected build of a spec that was approved again, and clear it from the state: the
+    new build starts from `base`. Raises, with nothing changed, when the build cannot be kept whole
+    or is still in use."""
+    branch, rejection = st["branch"], st["rejection"]
+    wt = Path(st.get("worktree") or s.worktree(sid))
+    stop = f"{sid}: not started, its rejected build on {branch} stays as it is: "
+    late = f"{sid}: not started, the next run finishes setting its rejected build aside: "
+    pr = str(st.get("pr") or "")
+    online, github = pr.startswith("http"), on_github(s)
+    if not github and (online or ref_tip(s, f"refs/remotes/origin/{branch}")):
+        raise StipError(stop + "it was pushed to GitHub, and gh cannot reach GitHub now.")
+    # 1. the checks: nothing is changed before the last one
+    state = ""
+    if github:
+        state = pr_state(s, pr) if online else ""
+        if state == "MERGED":
+            raise StipError(stop + f"its pull request {pr} was merged. A merged build cannot be rejected: "
+                                   "write a new spec for what is wrong.")
+        based = prs_based_on(s, branch)
+        if based:
+            raise StipError(stop + f"an open pull request is based on it: {', '.join(based)}. "
+                                   f"Rejecting its spec does not close it: close it by hand (`gh pr close {based[0]}`), "
+                                   "then run again.")
+    stacked = [x["id"] for x in s.all_states() if x.get("base") == branch and x["id"] != sid
+               and x.get("status") not in {"merged", "rejected"} and not rejected_build(x, x.get("branch", ""))]
+    if stacked:
+        raise StipError(stop + f"{', '.join(stacked)} is built on it. Reject it first.")
+    remote = remote_tip(s, branch) if github and has_origin(s) else ""
+    kept = str((st.get("set_aside") or {}).get("branch") or "")
+    local = ref_tip(s, f"refs/heads/{branch}")
+    if local and kept and ref_tip(s, f"refs/heads/{kept}"):
+        kept = ""  # the name went to another branch since: take the next one
+    if not local and not (kept and ref_tip(s, f"refs/heads/{kept}")):
+        kept = ""  # the branch was deleted by hand: only the remote one, if any, is left to keep
+    holder = f"refs/heads/{branch}" if local else f"refs/heads/{kept}" if kept else ""
+    held = ref_tip(s, holder) if holder else ""
+    behind = bool(remote and held and remote != held and not contains(s, held, remote))
+    if behind and not contains(s, remote, held):
+        raise StipError(stop + f"{holder[len('refs/heads/'):]} and origin/{branch} have diverged: each has commits "
+                               f"the other does not have. Bring them together by hand (for example "
+                               f"`git branch <name> {remote[:12]}`, then delete the remote branch), then run again.")
+    admin = git(wt, "rev-parse", "--absolute-git-dir", check=False) if (wt / ".git").exists() else ""
+    live = bool(admin)  # git still knows the folder as a worktree
+    if live and not local:  # what it holds would be on no branch, and it is where the new build goes
+        raise StipError(stop + f"the branch was deleted by hand and its worktree {wt} is still there. Put the branch back "
+                               f"(`git -C {wt} switch -c {branch}`) or, when nothing there matters, remove the worktree "
+                               f"(`git worktree remove --force {wt}`), then run again.")
+    if local and live:  # work committed off the branch would miss the kept branch, and be lost with the worktree
+        head = git(wt, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+        if head != branch:
+            raise StipError(stop + f"its worktree {wt} is on {head or 'a detached HEAD'}, not on {branch}. "
+                                   f"Finish or abort what is under way there, check out {branch} "
+                                   f"(`git -C {wt} switch {branch}`), then run again.")
+        nested = nested_repos(wt)
+        if nested:
+            raise StipError(stop + f"its worktree {wt} holds another git repository ({', '.join(nested)}), which a branch "
+                                   "cannot keep. Move it somewhere else, then run again.")
+        if (Path(admin) / "locked").exists():
+            raise StipError(stop + f"its worktree is locked. Unlock it (`git worktree unlock {wt}`), then run again.")
+    # 2. the local branch: the remote's commits, the worktree's work, then the new name
+    if behind and local and live:
+        p = run(["git", "merge", "-q", "--ff-only", remote], wt)
+        if p.code != 0:
+            raise StipError(stop + f"origin/{branch} has commits the local branch does not have, and the uncommitted "
+                                   f"work in {wt} is in their way. Stash it (`git -C {wt} stash -u`), then run again; "
+                                   f"a commit would make the two diverge.\n{tail(p.err.strip(), 500)}")
+    elif behind:
+        git(s.root, "update-ref", holder, remote, held)
+    if local and live:
+        commit_leftovers(wt, sid, "the rejected build", "--no-verify")  # a hook that refuses it would block every run
+    rename = bool(local or (remote and not holder))  # else an earlier run did it, or no branch is left
+    if rename and not kept:
+        _, kept = free_name(lambda b: bool(ref_tip(s, f"refs/heads/{b}")), lambda n: f"rejected/{sid}-{n}")
+        st["set_aside"] = {"branch": kept}
+        s.save(sid, st, f"setting the rejected build aside as {kept}")
+    if local or not live:
+        put_away(sid, wt, live)
+    git(s.root, "worktree", "prune")
+    if local:
+        git(s.root, "branch", "--unset-upstream", branch, check=False)  # the new build pushes to the same name
+        git(s.root, "branch", "-m", branch, kept)
+    elif rename:
+        git(s.root, "branch", kept, remote)
+    # 3. GitHub: only now that every commit is on the kept branch
+    if github and state == "OPEN":
+        where = f"the local branch `{kept}` of the tech lead's repository" if kept else "no branch: it was deleted by hand"
+        comment = (f"Stip closed this pull request: the tech lead rejected this build, then approved the spec "
+                   f"again, so `{sid}` is built again from `{base}` in a new pull request.\n\n"
+                   f"**Reason of the rejection**\n\n{rejection or 'None was given.'}\n\n"
+                   f"The commits of this build are kept on {where}.")
+        p = run(["gh", "pr", "close", pr, "--comment", comment], s.root, timeout=GH_TIMEOUT)
+        if p.code != 0:
+            raise StipError(late + f"gh pr close {pr} failed:\n{tail(p.err.strip(), 500)}")
+    if remote:
+        if not (kept and contains(s, ref_tip(s, f"refs/heads/{kept}"), remote)):
+            raise StipError(late + f"origin/{branch} is not held by {kept or 'a kept branch'}.")
+        # the lease: a commit pushed since the branch was read is on no other branch
+        p = run(["git", "push", "-q", f"--force-with-lease=refs/heads/{branch}:{remote}", "origin",
+                 f":refs/heads/{branch}"], s.root, timeout=GH_TIMEOUT)
+        if p.code != 0:
+            if remote_tip(s, branch) != remote:
+                raise StipError(late + f"origin/{branch} changed in the meantime, so it was not deleted. "
+                                       "The next run fetches it again.")
+            raise StipError(late + f"the deletion of origin/{branch} failed:\n{tail(p.err.strip(), 500)}")
+    # 4. the state: the build's records move aside, the new build starts empty
+    records = s.state_dir / sid
+    old = [records / name for name in BUILD_FILES if (records / name).exists()]
+    if old:
+        _, name = free_name(lambda d: (records / "previous" / d).exists(), str)
+        (records / "previous" / name).mkdir(parents=True)
+        for path in old:
+            path.rename(records / "previous" / name / path.name)
+        if pr and not online and (records / "previous" / name / Path(pr).name).is_file():
+            pr = str((records / "previous" / name / Path(pr).name).relative_to(s.root))
+    st.setdefault("previous_builds", []).append({"branch": kept, "pr": pr, "rejection": rejection, "at": now()})
+    for key in BUILD_KEYS:
+        st.pop(key, None)
+    s.save(sid, st, f"rejected build kept as {kept}" if kept else "rejected build cleared: its branch was gone")
+    say(f"{sid}: the rejected build is kept as {kept}" if kept else f"{sid}: the rejected build had no branch left")
+
+
+def start_spec(s: Stip, sid: str) -> None:
+    """Create the spec's branch and worktree with the approved contract and tests committed, or reopen
+    a resumed spec. Runs in the main thread. Raises TakenOver when the tech lead rejects it meanwhile."""
     st = s.load(sid)
+    with s.hold(sid, st["status"]):
+        start_held(s, sid, st)
+
+
+def start_held(s: Stip, sid: str, st: dict) -> None:
     if st["status"] == "resume":
         st["status"] = "building"
         s.save(sid, st, "resumed")
-        return st
+        return
     if s.digest(s.contract_files(sid)) != st["hash"]:
         st["status"] = "changed"
         s.save(sid, st, "draft changed since approval")
@@ -1972,6 +2319,9 @@ def start_spec(s: Stip, sid: str) -> dict:
     unmerged = [d for d in st.get("depends_on", []) if states.get(d, {}).get("status") != "merged"]
     base = f"bot/{unmerged[0]}" if unmerged else s.base
     branch, wt = f"bot/{sid}", s.worktree(sid)
+    if rejected_build(st, branch):
+        set_aside(s, sid, st, base)
+    st.pop("rejection", None)  # of a draft that was never built: it is not about the build that starts now
     if git(s.root, "branch", "--list", branch):
         raise StipError(f"{sid}: branch {branch} already exists. Delete it or reject the spec.")
     git(s.root, "worktree", "add", "-q", "-b", branch, str(wt), base)
@@ -1986,8 +2336,12 @@ def start_spec(s: Stip, sid: str) -> dict:
     st.update({"status": "building", "branch": branch, "base": base, "worktree": str(wt),
                "base_commit": git(wt, "rev-parse", base), "spec_commit": git(wt, "rev-parse", "HEAD"),
                "started_at": now()})
-    s.save(sid, st, f"started on {base}")
-    return st
+    try:
+        s.save(sid, st, f"started on {base}")
+    except TakenOver:  # the branch holds the contract only, and no state explains it: it would block the next start
+        git(s.root, "worktree", "remove", "--force", str(wt), check=False)
+        git(s.root, "branch", "-D", branch, check=False)
+        raise
 
 
 def contract_paths(sid: str) -> list[str]:
@@ -2036,10 +2390,10 @@ def restore_inputs(s: Stip, sid: str, st: dict) -> bool:
     return True
 
 
-def commit_leftovers(wt: Path, sid: str, label: str) -> None:
+def commit_leftovers(wt: Path, sid: str, label: str, *flags: str) -> None:
     if git(wt, "status", "--porcelain"):
         git(wt, "add", "-A")
-        git(wt, "commit", "-q", "-m", f"chore({sid}): uncommitted work from {label}")
+        git(wt, "commit", "-q", *flags, "-m", f"chore({sid}): uncommitted work from {label}")
 
 
 def clean_tree(wt: Path) -> None:
@@ -2117,7 +2471,12 @@ def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
         if isinstance(d, dict) and d.get("decision"):
             st.setdefault("decisions", []).append({"decision": str(d["decision"]), "why": str(d.get("why", "")),
                                                    "at": label})
-    s.save(sid, st, f"{label}: agent exit {res['code']}{' (timeout)' if res['timed_out'] else ''}")
+    try:
+        s.save(sid, st, f"{label}: agent exit {res['code']}{' (timeout)' if res['timed_out'] else ''}")
+    except TakenOver as e:
+        if str(e) != "approved":  # approved again, the spec counts the cost of its next build only
+            s.leave(sid, f"{label}: ended after the spec was {e}", lambda late: charge(late, res))
+        raise
     return verdict
 
 
@@ -2183,7 +2542,7 @@ def build_spec(s: Stip, sid: str) -> None:
         say(f"{sid}: not proven: {reason}")
         st["unproven_reason"] = reason
     review_spec(s, sid, st, proven=ok)
-    if ok:
+    if ok and git(wt, "rev-parse", "HEAD") != ev["head"]:  # the review's fix moved the branch
         ok, ev = evaluate(s, sid, st)  # evidence on the final commit
         st.setdefault("evidence", []).append(ev)
         if not ok:
@@ -2409,6 +2768,7 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
     below = st["base"][len("bot/"):] if st["base"].startswith("bot/") else ""
     if below and s.load(below, must=False).get("status") == "merged":
         st["base"] = s.base  # the spec below was merged while this one built: its branch is gone
+    s.catch_up(sid, st)  # a rejected build is not pushed
     wt = Path(st["worktree"])
     commit_leftovers(wt, sid, "the end of the build")
     st["pr_title"] = title = pr_title(s.spec_json(sid, wt), sid, st.get("title", ""))
@@ -2433,7 +2793,11 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
     st["proven"] = proven
     st["status"] = "pr"
     st["finished_at"] = now()
-    s.save(sid, st, "draft pr")
+    try:
+        s.save(sid, st, "draft pr")
+    except TakenOver as e:  # a rejected build is closed and kept by its pull request: the state must name it
+        s.leave(sid, f"draft pr opened just before the spec was {e}", lambda late: late.update(pr=st["pr"], pr_title=title))
+        raise
     say(f"{sid}: draft PR {st['pr']}{'' if proven else ' (NOT PROVEN)'}")
 
 
@@ -2588,7 +2952,7 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
         if json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True) != before:
             s.save(sid, st, ci_label(st) if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
         else:
-            write_json(s.state_path(sid), st)  # only the time of the reading moved: no event
+            s.write(sid, st)  # only the time of the reading moved: no event
         if answered and ci["state"] != "pending":
             return ci["state"]
         if waited >= limit or (not answered and waited >= grace):
@@ -2598,7 +2962,7 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
         time.sleep(min(poll, max(0.05, limit - waited)))
 
 
-def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+def follow_ci(s: Stip, sid: str, st: dict) -> None:
     """Follow the CI of the spec's PR: wait, rerun a red check once per pushed
     commit, then fix it with a builder while the spec has budget left."""
     ci = st.setdefault("ci", {})
@@ -2607,7 +2971,10 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
     wt, poll, note = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"])), ""
     stale_since = None
     while True:
-        if wait_ci(s, sid, st) != "fail":
+        state = wait_ci(s, sid, st)
+        if state != "fail":
+            if state in {"pass", "none"} and ci.pop("answered", None):
+                s.write(sid, st)
             return
         names = ", ".join(ci_failed(ci))
         head = git(wt, "rev-parse", "HEAD")
@@ -2641,7 +3008,7 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
             s.save(sid, st, f"ci red, left to the tech lead: {why}")
             say(f"{sid}: CI red ({names}) and {why}")
             return
-        outcome, note = ci_fix(s, sid, st, note, answers)
+        outcome, note = ci_fix(s, sid, st, note)
         if outcome in {"parked", "stop"}:
             return
         if outcome == "pushed":
@@ -2731,7 +3098,7 @@ def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
     return review
 
 
-def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) -> tuple[str, str]:
+def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
     """One builder attempt at the red CI. Returns (outcome, why): `pushed`,
     `undone` (with the reason, for the next attempt), `parked`, or `stop`
     when the fix could not be pushed."""
@@ -2745,6 +3112,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
     s.save(sid, st, f"ci fix, attempt {n}: {names}")
     say(f"{sid}: CI red ({names}): fix, attempt {n}/{st['max_attempts']}")
     extra = ""
+    answers = [x["text"] for x in st.get("answers", [])] if ci.get("answered") else []
     if answers:
         extra += "\nThe tech lead answered the question parked earlier:\n- " + "\n- ".join(answers) + "\n"
     if note:
@@ -2822,10 +3190,12 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
     return "pushed", ""
 
 
-def follow_ci_safely(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> None:
+def follow_ci_safely(s: Stip, sid: str, st: dict) -> None:
     """The PR exists: a failure while following its CI leaves the spec `pr`, with the reason under `ci`."""
     try:
-        follow_ci(s, sid, st, answers)
+        follow_ci(s, sid, st)
+    except TakenOver:
+        raise
     except Exception as e:  # noqa: BLE001 - a failed CI follow must not stop the night
         ci = st.setdefault("ci", {})
         before = ci.pop("fix_from", None)
@@ -2845,29 +3215,44 @@ def resume_ci(s: Stip, sid: str, st: dict) -> None:
     if before:
         git(wt, "reset", "-q", "--hard", before)
         git(wt, "clean", "-q", "-fd")
-    answers = [x["text"] for x in st.get("answers", [])] if ci.pop("parked", False) else None
+    if ci.pop("parked", False):
+        ci["answered"] = True  # for every fix until the CI passes, in this run or a later one: nothing may read it before
     st["status"] = "pr"
     s.save(sid, st, "ci followed again")
-    follow_ci_safely(s, sid, st, answers)
+    follow_ci_safely(s, sid, st)
+
+
+def let_go(sid: str, status: object) -> None:
+    say(f"{sid}: {status} by the tech lead: this run lets it go")
 
 
 def safe_ci(s: Stip, sid: str) -> None:
     """The CI of a PR an earlier run opened. Runs in a worker thread."""
     try:
-        follow_ci_safely(s, sid, s.load(sid))
+        with s.hold(sid, "pr"):
+            follow_ci_safely(s, sid, s.load(sid))
+    except TakenOver as e:
+        let_go(sid, e)
     except Exception as e:  # noqa: BLE001
         say(f"{sid}: CI not followed: {e}")
 
 
 def safe_build(s: Stip, sid: str) -> None:
     try:
-        build_spec(s, sid)
-    except Exception as e:  # noqa: BLE001 - a failed spec must not stop the night
-        st = s.load(sid, must=False)
-        if st:
-            st["status"] = "error"
-            st["error"] = f"{type(e).__name__}: {e}"
-            s.save(sid, st, "error")
+        with s.hold(sid, "building"):
+            try:
+                build_spec(s, sid)
+            except TakenOver:
+                raise
+            except Exception as e:  # noqa: BLE001 - a failed spec must not stop the night
+                st = s.load(sid)
+                st["status"] = "error"
+                st["error"] = f"{type(e).__name__}: {e}"
+                s.save(sid, st, "error")
+                say(f"{sid}: error: {e}")
+    except TakenOver as e:
+        let_go(sid, e)
+    except Exception as e:  # noqa: BLE001 - nor one whose state cannot be read or written
         say(f"{sid}: error: {e}")
 
 
@@ -2924,31 +3309,43 @@ def cmd_run(s: Stip, a) -> None:
                 write_json(beat_path, beat)
                 stop.wait(BEAT_SECONDS)
 
-        threading.Thread(target=heartbeat, daemon=True).start()
+        beater = threading.Thread(target=heartbeat, daemon=True)
+        beater.start()
         with ThreadPoolExecutor(max_workers=s.max_parallel) as pool:
             for st in s.all_states():  # the CI of the PRs an earlier run left pending or red
                 if ci_open(st) and not (a.only and st["id"] not in a.only):
                     say(f"{st['id']}: reading the CI of {st['pr']}")
                     running[st["id"]] = pool.submit(safe_ci, s, st["id"])
+            refused: set[str] = set()  # could not start in this run: they do not keep the others waiting
             while True:
                 hold_changed_inputs(s, a.only)
-                ready, _ = schedule(s, set(running))
+                ready, _ = schedule(s, set(running), refused)
+                again = False
                 for sid in ready:
                     if a.only and sid not in a.only:
                         continue
                     try:
                         start_spec(s, sid)
+                    except TakenOver as e:
+                        let_go(sid, e)
+                        again = True
+                        continue
                     except StipError as e:
                         say(str(e))
+                        refused.add(sid)
+                        again = True
                         continue
                     say(f"{sid}: started")
                     running[sid] = pool.submit(safe_build, s, sid)
+                if again:
+                    continue  # schedule once more without them: each pass refuses or lets go at least one more spec
                 if not running:
                     break
                 done, _ = wait(list(running.values()), return_when=FIRST_COMPLETED)
                 for sid in [k for k, f in running.items() if f in done]:
                     running.pop(sid)
         stop.set()
+        beater.join()  # two writers of run.beat would share its temporary file
         beat.update(beat=now(), running=[], ended=now())
         write_json(beat_path, beat)
     finally:
@@ -3731,7 +4128,7 @@ NO_TRY = "no try record"
 
 
 def try_record(s: Stip, sid: str) -> str:
-    """What .stip/state says about the human's try of a spec: the latest of the two events."""
+    """What .stip/state says about the human's try of the build that was merged: the latest event."""
     try:
         history = s.load(sid, must=False).get("history") or []
     except (OSError, ValueError):
@@ -3740,6 +4137,8 @@ def try_record(s: Stip, sid: str) -> str:
         event = str(entry.get("event", "")) if isinstance(entry, dict) else ""
         if event == TRIED or event.startswith((UNTRIED, NO_KIT)) or NOT_OK.match(event):
             return event
+        if event.startswith("started on "):  # what comes before is the try of a build rejected since
+            return NO_TRY
     return NO_TRY
 
 
