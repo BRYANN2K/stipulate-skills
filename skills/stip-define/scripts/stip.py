@@ -439,10 +439,16 @@ def activity_of(event: dict, cwd: Path) -> str | None:
     return None
 
 
-def write_json(path: Path, data: dict) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    os.replace(tmp, path)
+def write_json(path: Path, data: dict) -> str:
+    """Write the file in one step, and return its text."""
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")  # one per writer: never a mix of two
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return text
 
 
 # ---------- event stream -------------------------------------------------------
@@ -601,6 +607,37 @@ class TakenOver(Exception):
     lets it go: their decision stays, and its worker writes nothing more."""
 
 
+class State(dict):
+    """A spec's state. `text` is what the disk held when this object was read or last written: at the
+    next write, what another process changed since is told from what this one did. See Stip.write."""
+
+    def __init__(self, text: str = "{}") -> None:
+        super().__init__(json.loads(text))
+        self.text = text
+
+
+NOTHING = object()  # a key that is not there
+
+
+def merged(before: object, ours: object, theirs: object) -> object:
+    """One value of a state that two processes read as `before`, one of them left as `ours` and the
+    other wrote as `theirs`. What one side did not touch comes from the other. In a list, both sides'
+    new entries are kept; in a mapping, each key is merged. On a real conflict, ours stays."""
+    if ours == before or ours == theirs:
+        return theirs
+    if theirs == before:
+        return ours
+    if isinstance(ours, dict) and isinstance(theirs, dict):
+        before = before if isinstance(before, dict) else {}
+        both = {k: merged(before.get(k, NOTHING), ours.get(k, NOTHING), theirs.get(k, NOTHING)) for k in {**theirs, **ours}}
+        return {k: v for k, v in both.items() if v is not NOTHING}
+    if isinstance(ours, list) and isinstance(theirs, list):
+        before = before if isinstance(before, list) else []
+        if ours[:len(before)] == before:
+            return theirs + ours[len(before):]
+    return ours
+
+
 class Stip:
     def __init__(self, root: Path | None = None, state: bool = True) -> None:
         """`root` is the main checkout unless given. `state=False` leaves
@@ -620,7 +657,7 @@ class Stip:
             self.state_dir.mkdir(parents=True, exist_ok=True)
         self.events_path = self.state_dir / "events.ndjson"
         self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
-        self.held = threading.local()  # the spec this thread works on, and its state as last read or written: see hold
+        self.held = threading.local()  # the spec this thread works on, and the status it left it with: see hold
 
     def draft(self, sid: str) -> Path:
         return self.dir / "drafts" / sid
@@ -631,53 +668,74 @@ class Stip:
     def state_path(self, sid: str) -> Path:
         return self.state_dir / f"{sid}.json"
 
-    def load(self, sid: str, must: bool = True) -> dict:
+    def load(self, sid: str, must: bool = True) -> State:
         p = self.state_path(sid)
         if not p.exists():
             if must:
                 raise StipError(f"Unknown spec, or not approved yet: {sid}")
-            return {}
-        return json.loads(p.read_text())
+            return State()
+        return State(p.read_text())
 
     @contextlib.contextmanager
     def hold(self, sid: str, status: str):
-        """A worker of a run works on the spec for minutes or hours, with its state in memory, while the
-        tech lead's commands write the same file. Inside this block, in this thread, every write of the
-        spec first takes what they wrote: see catch_up. `status` is the one the run left it with."""
-        self.held.sid, self.held.state = sid, {"status": status}
+        """A run works on the spec for minutes or hours, with its state in memory, while the tech lead's
+        commands write the same file. Inside this block, in this thread, a write raises TakenOver when
+        they changed the status. `status` is the one the run left the spec with."""
+        self.held.sid, self.held.status = sid, status
         try:
-            st = self.load(sid)
-            if st.get("status") != status:
-                raise TakenOver(st.get("status"))
-            self.held.state = st
+            found = self.load(sid).get("status")
+            if found != status:
+                raise TakenOver(found)
             yield
         finally:
-            self.held.sid = self.held.state = None
+            self.held.sid = self.held.status = None
 
     def catch_up(self, sid: str, st: dict) -> None:
-        """Take into `st` what the tech lead's commands wrote since this worker's last write: a ticked
-        scenario, a try, an answer, a QA run again. Raises TakenOver when they changed the status."""
-        if getattr(self.held, "sid", None) != sid:
+        """Take into `st` what another process wrote since it was read: a ticked scenario or an answer
+        for a run, the draft PR or the cost of a step for a command. What both changed keeps the value of
+        `st`, see merged. Raises TakenOver when this thread holds the spec and its status was changed."""
+        if not isinstance(st, State) or not self.state_path(sid).exists():
             return
-        last, disk = self.held.state, self.load(sid)
-        if disk.get("status") != last.get("status"):
+        disk = self.load(sid)
+        if getattr(self.held, "sid", None) == sid and disk.get("status") != self.held.status:
             raise TakenOver(disk.get("status"))
-        for key in [k for k in {**last, **disk} if disk.get(k) != last.get(k)]:
-            theirs, before, ours = disk.get(key), last.get(key), st.get(key)
-            if ours == before:
-                st.pop(key, None) if key not in disk else st.update({key: theirs})
-            elif key == "history":  # an entry of ours not written yet comes after theirs
-                st[key] = theirs + ours[len(before or []):]
-            elif key == "cost_usd":  # an agent step here, a QA run there: both were paid
-                st[key] = round((ours or 0) + (theirs or 0) - (before or 0), 4)
-        self.held.state = disk
+        if disk.text == st.text:
+            return
+        read = json.loads(st.text)
+        for key in {**read, **disk}:
+            before, ours, theirs = (x.get(key, NOTHING) for x in (read, st, disk))
+            if theirs == before:
+                continue
+            if key == "cost_usd" and ours not in (before, NOTHING):  # an agent step here, a QA run there: both were paid
+                value = round(ours + disk.get(key, 0) - read.get(key, 0), 4)
+            else:
+                value = merged(before, ours, theirs)
+            st.pop(key, None) if value is NOTHING else st.update({key: value})
+        st.text = disk.text
 
     def write(self, sid: str, st: dict) -> None:
-        """Write the state without a history entry."""
-        self.catch_up(sid, st)
-        write_json(self.state_path(sid), st)
+        """Write the state without a history entry. Reading the disk again, merging and writing is one
+        step for the other threads and processes: a lock is held for that instant."""
+        fd = os.open(self.state_dir / "states.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            self.catch_up(sid, st)
+            text = write_json(self.state_path(sid), st)
+        finally:
+            os.close(fd)  # closing releases the lock
+        if isinstance(st, State):
+            st.text = text
         if getattr(self.held, "sid", None) == sid:
-            self.held.state = json.loads(json.dumps(st))
+            self.held.status = st.get("status")
+
+    def leave(self, sid: str, event: str, change) -> None:
+        """The last write of a worker whose spec was taken over: `change` puts into the state what it
+        just did and nobody else knows, such as the pull request it opened. The rest stays as it is."""
+        self.held.sid = None
+        st = self.load(sid)
+        change(st)
+        self.save(sid, st, event)
 
     def save(self, sid: str, st: dict, event: str, said: str | None = None) -> None:
         """Add one history entry and write the state. `said` keeps the human's own words behind a decision."""
@@ -703,7 +761,7 @@ class Stip:
         return ""
 
     def all_states(self) -> list[dict]:
-        return [json.loads(p.read_text()) for p in sorted(self.state_dir.glob("*.json"))]
+        return [State(p.read_text()) for p in sorted(self.state_dir.glob("*.json"))]
 
     # The contract is the same set of files in the draft and in the worktree.
     def contract_files(self, sid: str, wt: Path | None = None) -> list[tuple[str, Path]]:
@@ -2162,6 +2220,10 @@ def set_aside(s: Stip, sid: str, st: dict, base: str) -> None:
                                f"`git branch <name> {remote[:12]}`, then delete the remote branch), then run again.")
     admin = git(wt, "rev-parse", "--absolute-git-dir", check=False) if (wt / ".git").exists() else ""
     live = bool(admin)  # git still knows the folder as a worktree
+    if live and not local:  # what it holds would be on no branch, and it is where the new build goes
+        raise StipError(stop + f"the branch was deleted by hand and its worktree {wt} is still there. Put the branch back "
+                               f"(`git -C {wt} switch -c {branch}`) or, when nothing there matters, remove the worktree "
+                               f"(`git worktree remove --force {wt}`), then run again.")
     if local and live:  # work committed off the branch would miss the kept branch, and be lost with the worktree
         head = git(wt, "symbolic-ref", "-q", "--short", "HEAD", check=False)
         if head != branch:
@@ -2236,14 +2298,19 @@ def set_aside(s: Stip, sid: str, st: dict, base: str) -> None:
     say(f"{sid}: the rejected build is kept as {kept}" if kept else f"{sid}: the rejected build had no branch left")
 
 
-def start_spec(s: Stip, sid: str) -> dict:
-    """Create the spec's branch and worktree with the approved contract and
-    tests committed, or reopen a resumed spec. Runs in the main thread."""
+def start_spec(s: Stip, sid: str) -> None:
+    """Create the spec's branch and worktree with the approved contract and tests committed, or reopen
+    a resumed spec. Runs in the main thread. Raises TakenOver when the tech lead rejects it meanwhile."""
     st = s.load(sid)
+    with s.hold(sid, st["status"]):
+        start_held(s, sid, st)
+
+
+def start_held(s: Stip, sid: str, st: dict) -> None:
     if st["status"] == "resume":
         st["status"] = "building"
         s.save(sid, st, "resumed")
-        return st
+        return
     if s.digest(s.contract_files(sid)) != st["hash"]:
         st["status"] = "changed"
         s.save(sid, st, "draft changed since approval")
@@ -2269,8 +2336,12 @@ def start_spec(s: Stip, sid: str) -> dict:
     st.update({"status": "building", "branch": branch, "base": base, "worktree": str(wt),
                "base_commit": git(wt, "rev-parse", base), "spec_commit": git(wt, "rev-parse", "HEAD"),
                "started_at": now()})
-    s.save(sid, st, f"started on {base}")
-    return st
+    try:
+        s.save(sid, st, f"started on {base}")
+    except TakenOver:  # the branch holds the contract only, and no state explains it: it would block the next start
+        git(s.root, "worktree", "remove", "--force", str(wt), check=False)
+        git(s.root, "branch", "-D", branch, check=False)
+        raise
 
 
 def contract_paths(sid: str) -> list[str]:
@@ -2400,7 +2471,12 @@ def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
         if isinstance(d, dict) and d.get("decision"):
             st.setdefault("decisions", []).append({"decision": str(d["decision"]), "why": str(d.get("why", "")),
                                                    "at": label})
-    s.save(sid, st, f"{label}: agent exit {res['code']}{' (timeout)' if res['timed_out'] else ''}")
+    try:
+        s.save(sid, st, f"{label}: agent exit {res['code']}{' (timeout)' if res['timed_out'] else ''}")
+    except TakenOver as e:
+        if str(e) != "approved":  # approved again, the spec counts the cost of its next build only
+            s.leave(sid, f"{label}: ended after the spec was {e}", lambda late: charge(late, res))
+        raise
     return verdict
 
 
@@ -2717,7 +2793,11 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
     st["proven"] = proven
     st["status"] = "pr"
     st["finished_at"] = now()
-    s.save(sid, st, "draft pr")
+    try:
+        s.save(sid, st, "draft pr")
+    except TakenOver as e:  # a rejected build is closed and kept by its pull request: the state must name it
+        s.leave(sid, f"draft pr opened just before the spec was {e}", lambda late: late.update(pr=st["pr"], pr_title=title))
+        raise
     say(f"{sid}: draft PR {st['pr']}{'' if proven else ' (NOT PROVEN)'}")
 
 
@@ -3246,6 +3326,10 @@ def cmd_run(s: Stip, a) -> None:
                         continue
                     try:
                         start_spec(s, sid)
+                    except TakenOver as e:
+                        let_go(sid, e)
+                        again = True
+                        continue
                     except StipError as e:
                         say(str(e))
                         refused.add(sid)
@@ -3254,7 +3338,7 @@ def cmd_run(s: Stip, a) -> None:
                     say(f"{sid}: started")
                     running[sid] = pool.submit(safe_build, s, sid)
                 if again:
-                    continue  # schedule once more without them: each pass refuses at least one more spec
+                    continue  # schedule once more without them: each pass refuses or lets go at least one more spec
                 if not running:
                     break
                 done, _ = wait(list(running.values()), return_when=FIRST_COMPLETED)

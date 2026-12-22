@@ -1,10 +1,12 @@
 """The tech lead's commands typed while a run works on the same spec: what they wrote stays."""
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -12,6 +14,17 @@ from test_stip3_engine import FAKE, Lab, stip  # noqa: E402
 from test_stip3_rebuild import FAKE_GH, HELD_BUILDER  # noqa: E402
 
 SCENARIO = "Open / and read hi."
+
+# A `burner preview` that takes its time: it writes burner.at, then waits for burner.go.
+FAKE_BURNER = """#!/usr/bin/env python3
+import json, os, time
+from pathlib import Path
+beside, deadline = Path(os.environ["FAKE_PLAN"]).parent, time.time() + 90
+(beside / "burner.at").write_text("")
+while not (beside / "burner.go").exists() and time.time() < deadline:
+    time.sleep(0.05)
+print(json.dumps({"url": "http://localhost:1", "sandbox": "sb", "stop": ["burner", "stop"]}))
+"""
 
 
 class TakenOverTest(unittest.TestCase):
@@ -69,6 +82,27 @@ class TakenOverTest(unittest.TestCase):
         while not what():
             self.assertLess(time.time(), deadline, message)
             time.sleep(0.05)
+
+    def typed(self, lab: Lab, *args: str) -> str:
+        """The shell command of the tech lead, for a hook of the fake gh or of git."""
+        return shlex.join([sys.executable, str(lab.root / ".stip/stip.py"), *args])
+
+    def sandbox_try(self, lab: Lab) -> subprocess.Popen:
+        """`try --run --sandbox` of alpha, which has read its state and waits for burner."""
+        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "try", "alpha", "--run", "--sandbox"],
+                             cwd=lab.root, env=lab.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(lambda: (p.kill(), p.communicate()) if p.poll() is None else None)
+        self.wait_for((self.tmp / "burner.at").exists, "burner was not called")
+        return p
+
+    def with_a_web_try(self, lab: Lab) -> None:
+        (self.tmp / "bin/burner").write_text(FAKE_BURNER)
+        (self.tmp / "bin/burner").chmod(0o755)
+        lab.spec("alpha", approve=False)
+        p = lab.root / ".stip/drafts/alpha/spec.json"
+        p.write_text(json.dumps({**json.loads(p.read_text()),
+                                 "try": {"command": "true", "port": 8000, "scenarios": [SCENARIO]}}))
+        lab.stip("approve", "alpha")
 
     def followed(self, lab: Lab, scenarios: bool = False) -> None:
         """A run follows the CI of alpha's pull request, which is pending."""
@@ -139,8 +173,124 @@ class TakenOverTest(unittest.TestCase):
         self.let("alpha")
         out = self.end()
         self.assertIn("alpha: rejected by the tech lead: this run lets it go", out)
-        self.assertEqual((lab.state("alpha")["status"], self.events(lab)[-1]), ("rejected", "rejected"))
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["rejection"]), ("rejected", "wrong unit"))
         self.assertEqual(self.gh("pr", "create"), [])
+        self.assertEqual(st["cost_usd"], 0.01)  # the step under way was paid
+        self.assertEqual(self.events(lab)[-2:], ["rejected", "attempt 1: ended after the spec was rejected"])
+
+    def test_a_spec_rejected_during_its_last_check_is_not_pushed(self):
+        lab = self.lab()
+        count, check = self.tmp / "checks", self.tmp / "check.py"
+        check.write_text(f"""import subprocess
+from pathlib import Path
+count = Path({str(count)!r})
+n = int(count.read_text()) + 1 if count.exists() else 1
+count.write_text(str(n))
+if n == 3:  # after the attempt, after the review's fix, and on the final commit
+    subprocess.run({self.typed(lab, "reject", "alpha", "wrong unit")!r}, shell=True, check=True)
+""")
+        config = lab.root / ".stip/config.json"
+        config.write_text(json.dumps({**json.loads(config.read_text()), "check": f"{sys.executable} {check}"}))
+        lab.plan(alpha=["right", "right"], **{"review:alpha": "changes"})
+        lab.spec("alpha")
+        self.let("alpha")
+        out = lab.stip("run").stdout
+        self.assertEqual((count.read_text(), lab.state("alpha")["status"]), ("3", "rejected"), out)
+        self.assertEqual(self.gh("pr", "create"), [])
+        self.assertEqual(lab.git("ls-remote", "origin", "refs/heads/bot/alpha"), "")
+
+    def test_a_pull_request_opened_while_its_spec_is_rejected_is_known_and_closed(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.env["FAKE_ON_CREATE"] = self.typed(lab, "reject", "alpha", "wrong unit 4471")
+        lab.spec("alpha")
+        self.let("alpha")
+        self.assertIn("alpha: rejected by the tech lead: this run lets it go", lab.stip("run").stdout)
+        first, st = "https://github.com/o/lab/pull/1", lab.state("alpha")
+        self.assertEqual((st["status"], st["pr"]), ("rejected", first))
+        lab.stip("approve", "alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], [b["pr"] for b in st["previous_builds"]]), ("pr", [first]))
+        closed = self.gh("pr", "close")
+        self.assertEqual([c[2] for c in closed], [first])
+        self.assertIn("wrong unit 4471", closed[0][closed[0].index("--comment") + 1])
+
+    def test_a_spec_rejected_while_its_old_build_is_set_aside_is_not_built(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.spec("alpha")
+        self.let("alpha")
+        lab.stip("run")
+        lab.stip("reject", "alpha", "wrong unit")
+        lab.stip("approve", "alpha")
+        paid = len(lab.calls())
+        lab.env["FAKE_ON_CLOSE"] = self.typed(lab, "reject", "alpha", "not now")
+        self.assertIn("alpha: rejected by the tech lead: this run lets it go", lab.stip("run").stdout)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["rejection"], len(lab.calls())), ("rejected", "not now", paid))
+        del lab.env["FAKE_ON_CLOSE"]
+        lab.stip("approve", "alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"]), ("pr", True), st["history"])
+        self.assertEqual([b["branch"] for b in st["previous_builds"]], ["rejected/alpha-1"])
+
+    def test_a_spec_rejected_while_its_worktree_is_made_leaves_no_branch(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.spec("alpha")
+        self.let("alpha")
+        hook = lab.root / ".git/hooks/post-checkout"
+        hook.write_text(f"#!/bin/sh\nrm -f {shlex.quote(str(hook))}\ncd {shlex.quote(str(lab.root))}\n"
+                        f"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n{self.typed(lab, 'reject', 'alpha', 'not now')} >&2\n")
+        hook.chmod(0o755)
+        self.assertIn("alpha: rejected by the tech lead: this run lets it go", lab.stip("run").stdout)
+        self.assertEqual((lab.state("alpha")["status"], lab.calls()), ("rejected", []))
+        self.assertEqual(lab.git("branch", "--list", "bot/*"), "")
+        lab.stip("approve", "alpha")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["status"], "pr")
+
+    def test_a_sandbox_try_started_during_the_build_keeps_the_pull_request(self):
+        lab = self.lab()
+        self.with_a_web_try(lab)
+        self.start(lab)
+        self.wait_for((self.tmp / "at.alpha").exists, "no builder started")
+        tried = self.sandbox_try(lab)
+        self.let("alpha")
+        self.wait_for(lambda: (lab.state("alpha").get("ci") or {}).get("checks"), "the CI was not read")
+        (self.tmp / "burner.go").write_text("")
+        self.assertEqual(tried.wait(timeout=30), 0)
+        self.ci("pass")
+        out = self.end()
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["pr"], st["ci"]["state"]), ("pr", "https://github.com/o/lab/pull/1", "pass"), out)
+        self.assertEqual(st["last_try"]["where"], "sandbox")
+
+    def test_a_sandbox_try_started_before_a_ci_fix_does_not_stop_it(self):
+        lab = self.lab()
+        lab.plan(alpha=["right", "cifix"])
+        self.with_a_web_try(lab)
+        self.let("alpha")
+        self.start(lab)
+        self.wait_for(lambda: (lab.state("alpha").get("ci") or {}).get("checks"), "the CI was not read")
+        for name in ("go.alpha", "at.alpha"):
+            (self.tmp / name).unlink()
+        tried = self.sandbox_try(lab)
+        self.ci("fail")
+        self.wait_for((self.tmp / "at.alpha").exists, "no CI fix started")
+        (self.tmp / "burner.go").write_text("")
+        self.assertEqual(tried.wait(timeout=30), 0)
+        self.assertEqual((lab.state("alpha")["status"], lab.state("alpha")["attempts"]), ("building", 2))
+        self.ci("pass")
+        self.let("alpha")
+        out = self.end()
+        st = lab.state("alpha")
+        self.assertNotIn("this run lets it go", out)
+        self.assertEqual((st["status"], st["ci"]["fixes"], st["last_try"]["where"]), ("pr", 1, "sandbox"), out)
+        self.assertEqual(lab.git("ls-remote", "origin", "refs/heads/bot/alpha").split()[0], lab.git("rev-parse", "bot/alpha"))
 
 
 class CatchUpTest(unittest.TestCase):
@@ -196,13 +346,57 @@ class CatchUpTest(unittest.TestCase):
             with self.s.hold("alpha", "building"):
                 self.fail("held")
 
-    def test_only_the_worker_that_holds_the_spec_catches_up(self):
+    def test_a_command_decides_and_keeps_what_the_run_wrote(self):
         with self.s.hold("alpha", "pr"):
-            self.s.save("beta", {"id": "beta", "status": "approved"}, "approved")
-        st = self.lab.state("alpha")
-        self.beside(status="rejected")
-        self.s.save("alpha", {**st, "status": "merged"}, "a command")  # no hold: commands decide
-        self.assertEqual(self.lab.state("alpha")["status"], "merged")
+            self.s.save("beta", {"id": "beta", "status": "approved"}, "approved")  # another spec is not held
+        st = self.s.load("alpha")
+        self.beside(status="building", attempts=2, cost_usd=1.5)
+        st["status"] = "merged"
+        self.s.save("alpha", st, "a command")
+        disk = self.lab.state("alpha")
+        self.assertEqual((disk["status"], disk["attempts"], disk["cost_usd"]), ("merged", 2, 1.5))
+        self.assertEqual([h["event"] for h in disk["history"]][-2:], ["theirs", "a command"])
+
+    def test_an_entry_written_after_a_bare_catch_up_is_kept(self):
+        with self.s.hold("alpha", "pr"):
+            st = self.s.load("alpha")
+            self.beside(answers=[{"text": "yes"}])
+            self.s.catch_up("alpha", st)
+            self.s.save("alpha", st, "ours")
+        self.assertEqual([h["event"] for h in self.lab.state("alpha")["history"]][-2:], ["theirs", "ours"])
+
+    def test_a_state_read_again_does_not_double_the_history(self):
+        with self.s.hold("alpha", "pr"):
+            self.s.save("alpha", self.s.load("alpha"), "ours")
+            self.beside()
+            self.s.save("alpha", self.s.load("alpha"), "error")
+        self.assertEqual([h["event"] for h in self.lab.state("alpha")["history"]][-3:], ["ours", "theirs", "error"])
+
+    def test_the_last_write_of_a_worker_that_lets_go_keeps_the_decision(self):
+        with self.s.hold("alpha", "pr"):
+            self.beside(status="rejected", rejection="wrong unit")
+            self.s.leave("alpha", "paid", lambda late: late.update(cost_usd=late["cost_usd"] + 0.5))
+        disk = self.lab.state("alpha")
+        self.assertEqual((disk["status"], disk["rejection"], disk["cost_usd"]), ("rejected", "wrong unit", 1.5))
+        self.assertEqual([h["event"] for h in disk["history"]][-2:], ["theirs", "paid"])
+
+    def test_writes_at_the_same_time_are_all_kept(self):
+        def answers(who: int) -> None:
+            s = stip.Stip(self.lab.root)
+            for n in range(20):
+                st = s.load("alpha")
+                st.setdefault("answers", []).append({"text": f"{who}.{n}"})
+                st.setdefault("try_checks", {})[f"{who}.{n}"] = {"state": "ok"}
+                s.save("alpha", st, f"answered {who}.{n}")
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for done in [pool.submit(answers, who) for who in range(6)]:
+                done.result()
+        disk, every = self.lab.state("alpha"), {f"{who}.{n}" for who in range(6) for n in range(20)}
+        self.assertEqual((len(disk["answers"]), {a["text"] for a in disk["answers"]}), (120, every))
+        self.assertEqual(set(disk["try_checks"]), every)
+        self.assertEqual(len([h for h in disk["history"] if h["event"].startswith("answered")]), 120)
+        self.assertEqual(sorted(p.name for p in (self.lab.root / ".stip/state").glob("*.tmp")), [])
 
 
 if __name__ == "__main__":
