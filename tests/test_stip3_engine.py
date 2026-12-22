@@ -473,6 +473,14 @@ class EngineTest(unittest.TestCase):
             self.assertIn(rule, deny)
         self.assertEqual((settings["model"], settings["permissions"]["allow"]), ("opus", ["Bash(ls*)"]))
 
+    def test_init_sets_up_a_new_repository_before_its_first_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", "-b", "trunk", tmp], check=True)
+            p = subprocess.run([sys.executable, str(ENGINE), "init"], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(json.loads((Path(tmp) / ".stip" / "config.json").read_text())["base"], "trunk")
+            self.assertTrue((Path(tmp) / ".claude" / "settings.json").is_file())
+
     def test_a_claude_agent_is_denied_the_human_commands(self):
         self.claude_agent_settings(isolate=True)
 

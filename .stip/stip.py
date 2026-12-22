@@ -5550,7 +5550,7 @@ def cmd_init(a) -> None:
     cfg_path = d / "config.json"
     if not cfg_path.exists():
         branches = git(root, "branch", "--list", "--format=%(refname:short)").splitlines()
-        base = "dev" if "dev" in branches else (git(root, "rev-parse", "--abbrev-ref", "HEAD") or "main")
+        base = "dev" if "dev" in branches else (git(root, "branch", "--show-current") or "main")
         cfg = {"base": base, "acceptance": detect_acceptance(root),
                "check": "bash scripts/check.sh" if (root / "scripts" / "check.sh").exists() else "",
                "max_parallel": DEFAULT_CONFIG["max_parallel"], "max_attempts": DEFAULT_CONFIG["max_attempts"],
