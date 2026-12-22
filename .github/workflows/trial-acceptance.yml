@@ -1,0 +1,24 @@
+name: Trial acceptance
+on:
+  pull_request:
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/cockpit/go.mod
+          cache-dependency-path: packages/cockpit/go.sum
+      - run: git config --global user.name trial && git config --global user.email trial@example.invalid && git config --global init.defaultBranch main
+      - run: python3 .github/trial_acceptance.py . -j 3 --shard ${{ matrix.shard }} 6

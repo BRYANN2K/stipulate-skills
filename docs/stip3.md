@@ -88,7 +88,7 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
 
 ## For tools and bots
 
-- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)). At the top level, `builder_sandbox` is the burner recipe the builders run in, or `null` (see [Builders in a sandbox](#builders-in-a-sandbox)). A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)), and `previous_builds`, its rejected builds that were set aside, `[]` without one (see [After a rejection](#after-a-rejection)). At the top level, `builder_sandbox` is the burner recipe the builders run in, or `null` (see [Builders in a sandbox](#builders-in-a-sandbox)), and `budget` is the daily budget with today's spend, `{"daily_usd": 25, "spent_today_usd": 3.2}`, or `null` without `daily_budget_usd` (see [The daily budget](#the-daily-budget)). A field only changes meaning or goes away with a new `schema_version`.
 - `status --json` gives `tokens` next to `cost`, on every spec and at the top level: what the agent steps used, as three integers. The engine reads them from the `usage` of each agent's result (Claude Code's `--output-format json` or `stream-json`):
 
   | Key | Counts | From `usage` |
@@ -274,6 +274,14 @@ The engine proves a spec on your machine, then opens a draft PR. On GitHub the P
 
 **A red check is rerun once, for free.** When a counted check fails, the engine first reruns its GitHub Actions run with `gh run rerun <run-id> --failed`, taking the run id from the check's link (`/actions/runs/<run-id>/`), then waits again. This happens once per pushed commit, so a flaky job never costs a builder. After the engine pushes a fix, GitHub can still list the previous commit's red result for a moment: the engine asks which commit each red run tested (`gh run view <run-id> --json headSha`) and spends neither the rerun nor a fix on a run of the commit before the fix. It reads again every `ci_poll_s`; when the new commit's checks are still not listed after `ci_wait_s`, the CI stays `pending` and a later run reads it again. A check without such a link (an external service) cannot be rerun.
 
+**A job GitHub never started is not a red check.** When GitHub has no machine for a job, it ends the job after about 15 minutes as `cancelled`, with no runner and no step, and the note "The job was not acquired by Runner of type hosted even after multiple attempts". No change to the code answers that, so the engine does not take it for a failure. For each counted red check whose link names a job (`/actions/runs/<run-id>/job/<job-id>`), it reads the job with `gh api repos/<owner>/<repo>/actions/jobs/<job-id>`, taking the owner, the repository and the job from the link. A completed job with no runner name and no step never started: the check has no verdict, its `bucket` is recorded as `pending`, and `ci.no_machine` names it.
+
+When no counted check is really red, the CI is `pending` and the engine asks GitHub again: `gh run rerun <run-id> --failed`, once per run that holds such a job and is over, then it keeps waiting. The run says `<id>: GitHub had no machine for <names>: rerun <n>`. This spends neither the commit's free rerun, nor an attempt, nor money: a job that then runs and fails still gets its free rerun.
+
+It asks at most `ci_no_machine_reruns` times per spec in one `run` (8 by default; a round lasts about 15 minutes while GitHub has no machine). After that no builder starts either: the run says `<id>: GitHub still has no machine for <names>`, the spec keeps its open PR with a `pending` CI, and the next `run` tries again with a new count. A rerun GitHub refuses is not counted: the engine asks again every `ci_poll_s`, and after `ci_wait_s` it leaves the CI `pending` for a later run.
+
+When another counted check is really red, the engine treats that one as any red check (the free rerun, then a builder), and the builder's prompt names only that one. When the job cannot be read (gh fails, the answer is not the job, or the link names no job), the check stays red.
+
 **Then a builder fixes it, within the spec's budget.** When a counted check is still red after the rerun, and the spec is proven and has attempts and cost left, the engine starts a builder in the spec's worktree. Its prompt names the failed checks and holds the end of their failed logs (`gh run view <run-id> --log-failed`). There is no separate budget: the attempt counts in the spec's `max_attempts` and `max_cost_usd`. After the builder, the engine:
 
 - restores the contract, the acceptance tests and the project inputs, and undoes every change outside the spec's `files` and `docs`, so `.github/`, linter settings and other specs' files stay as they were (the fix is then rewritten as one commit, and the undone change never reaches the PR). A spec that lists no files claims the whole repository, so only the locked files are restored;
@@ -295,9 +303,10 @@ A fix that is green with no high or medium finding is pushed to the PR's branch,
 | Field | Meaning |
 |---|---|
 | `state` | `pending`, `pass`, `fail`, or `none` when there is no CI to follow. |
-| `checks` | Each check with its `name`, its `bucket` as gh gives it (`pass`, `fail`, `pending`, `skipping`, `cancel`), `required` and `link`. |
+| `checks` | Each check with its `name`, its `bucket` as gh gives it (`pass`, `fail`, `pending`, `skipping`, `cancel`), `required` and `link`. A check named in `no_machine` has the bucket `pending`. |
 | `counted` | `required` when the base branch requires checks, `all` when every check counts. |
 | `failed` | The names of the counted checks that are red. |
+| `no_machine` | The names of the counted checks waiting for a machine: GitHub ended their job before it started. An empty list when there are none. |
 | `reruns`, `fixes` | The runs rerun and the fixes pushed so far. |
 | `at` | When the checks were last read. Once the CI passed, it stays the time the engine first saw it pass, even when a later run reads it again. |
 | `budget_left` | Whether the spec still has attempts and cost for a fix. |
@@ -305,7 +314,7 @@ A fix that is green with no high or medium finding is pushed to the PR's branch,
 
 `ci.state` is `none` when the repository is not on GitHub, and when the PR shows no check at all two minutes after it was opened (a repository without CI, or a stacked PR whose base no workflow listens to): such a spec never waits and blocks no dependent. When gh cannot list the checks at all (a gh too old for `gh pr checks --json`, or logged out), the engine gives up after those two minutes, keeps `ci.state` `pending` with the reason in `ci.error`, and the next run tries again.
 
-For the CI, the engine uses `gh pr checks`, `gh run rerun` and `gh run view`, and no other `gh` command. It never merges a PR and never marks it ready for review. Other CI providers are not followed.
+For the CI, the engine uses `gh pr checks`, `gh run rerun`, `gh run view` and `gh api repos/<owner>/<repo>/actions/jobs/<job-id>` (a read), and no other `gh` command. It never merges a PR and never marks it ready for review. Other CI providers are not followed.
 
 ## Promotion
 
@@ -345,11 +354,11 @@ Promoting to staging is the moment for the costly QA: personas walking the journ
 **Setting it up.** `.stip/config.json` carries `qa_promote`:
 
 ```json
-"qa_promote": {"recipes": ["qa/a11y", "ux/design-conformance", "ux/persona-walkthrough"],
-               "command": "npm run dev -- --port 3000", "port": 3000, "health": "/"}
+"qa_promote": {"recipes": ["qa/scenarios", "qa/a11y", "ux/design-conformance", "ux/persona-walkthrough"],
+               "command": "npm run dev -- --port 3000", "port": 3000, "health": "/", "pages": ["/", "/stats"]}
 ```
 
-`recipes` are burner recipe ids, by the rule of a spec's `qa` (`<category>/<name>`, in lowercase letters, digits and dashes); a recipe listed twice runs once. `command` starts the app in the foreground on `port`. `health` is optional: the HTTP path burner probes to know the app is up. The personas are the `### Persona: <name>` entries under `## Users` of `PRODUCT.md` (the template of `stip-define` has one to copy).
+`recipes` are burner recipe ids, by the rule of a spec's `qa` (`<category>/<name>`, in lowercase letters, digits and dashes); a recipe listed twice runs once. `command` starts the app in the foreground on `port`. `health` is optional: the HTTP path burner probes to know the app is up. `pages` is optional too: the pages handed to the `qa/` recipes, a list of paths starting with `/`, by the rule of a spec's `try.pages`. The personas are the `### Persona: <name>` entries under `## Users` of `PRODUCT.md` (the template of `stip-define` has one to copy).
 
 **Running it.**
 
@@ -359,13 +368,22 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
 ```
 
 - **The frozen commit.** The QA runs on the source branch's commit, the one `promote` compares (`origin/<source>` after the fetch, or the local branch without a remote), not on your checkout. The engine checks it out in a detached worktree, `.stip/worktrees/promote-<target>`, and removes that worktree when the QA ends, also when it fails. A worktree left there by a stopped promotion is replaced.
-- **What runs.** For each recipe, in order, the same QA run as [QA in burner](#qa-in-burner): a failure counts only when it reproduces on a second run, a missing `burner` gives `unavailable`, a run without a readable report gives `error`, and each run is limited by `qa_timeout_minutes`:
+- **What runs.** For each recipe, in order, the same QA run as [QA in burner](#qa-in-burner): a failure counts only when it reproduces on a second run, a missing `burner` gives `unavailable`, a run without a readable report gives `error`, so does a report that checked nothing (`no scenario was played`, `burner reports nothing checked`), and each run is limited by `qa_timeout_minutes`:
 
   ```sh
-  burner run <recipe> --target-app .stip/worktrees/promote-<target> --app-cmd <command> --app-port <port> [--app-health <health>] [--prompt-file <worktree>/PRODUCT.md] [--prompt-file <worktree>/DESIGN.md] --runs-dir .stip/state/promotions/<target>/runs --yes --json
+  burner run <recipe> --target-app .stip/worktrees/promote-<target> --app-cmd <command> --app-port <port> [--app-health <health>] [--prompt-file <worktree>/PRODUCT.md] [--prompt-file <worktree>/DESIGN.md] [--prompt-file .stip/state/promotions/<target>/try.json] --runs-dir .stip/state/promotions/<target>/runs --yes --json
   ```
 
   `PRODUCT.md` and `DESIGN.md` are each given when they exist at that commit, as that commit has them. The reports stay under `.stip/state/promotions/<target>/runs` after the worktree is gone. The progress is printed on stderr.
+- **What it plays.** The promotion QA plays what it promotes. The engine writes `.stip/state/promotions/<target>/try.json` and gives it to each recipe of the `qa` category, after `PRODUCT.md` and `DESIGN.md`:
+
+  ```json
+  {"command": "npm run dev -- --port 3000",
+   "scenarios": ["answer-page: Open / and read hi.", "answer-page: Failure path: an empty name is refused.", "stats: Open /stats and read the total."],
+   "pages": ["/", "/stats"]}
+  ```
+
+  `scenarios` are the try scenarios of every promoted spec that is a web app (its `try` has a `port`), read from its `spec.json` at the promoted commit, in the order of the table, each one starting with its spec id. `pages` is `qa_promote.pages` when it is set; else the `try.pages` of those specs, each page once; else `["/"]`. With no scenario and no page set anywhere (no promoted web app, no `qa_promote.pages`), the file is not written and the recipes get `PRODUCT.md` and `DESIGN.md` alone: `qa/scenarios` then has nothing to play, and a report that counts no scenario played ends in `error`, `no scenario was played`. A `ux/` recipe never gets the file: it walks the product as its personas, not a checklist. More scenarios make a longer and dearer run.
 - **In the body.** The pull request gains a `## QA at promotion` section before the checklist: the short commit, the rule, and one row per recipe:
 
   ```
@@ -375,12 +393,12 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
   | ux/persona-walkthrough | passed | 0 passed, 0 failed, 0 blocked | informs |
   ```
 
-  Under the table, one line per recipe gives its reason (why it is `unavailable` or in `error`, for instance) and its report. The checklist gains `No QA recipe that can block has failed, or you know why it may.`
+  Under the table, one line per recipe gives its reason (why it is `unavailable` or in `error`, for instance) and its report. A pull request can be public, so the body holds no path of your machine: a report is given from the repository, `.stip/state/promotions/<target>/runs/<run>/report.md`, and so is a path under the repository in a reason; your home folder is written `~`. The checklist gains `No QA recipe that can block has failed, or you know why it may.`
 - **What informs and what can block.** A recipe of the `ux` category `informs`: a persona's frictions and a conformance review are a model's opinion, to read, and they never fail a promotion. Any other recipe `can block`: a `failed` there is a reason not to merge. Stip only labels the rows. It blocks nothing, writes the pull request whatever the results, and leaves the merge to you.
-- **`--json`** gives `qa`, one item per recipe with the fields of a spec's `qa` (`recipe`, `state`, `passed`, `failed`, `blocked`, `runs`, `report`, `reason`) plus `effect` (`informs` or `can block`), and `qa_commit`, the full commit the QA ran on.
-- **Refused.** `--qa` without `qa_promote`, or with one that has no recipe, no `command` or no `port` (or a malformed recipe id, port or `health`), exits 1 with the reason before anything is fetched, run or opened.
+- **`--json`** gives `qa`, one item per recipe with the fields of a spec's `qa` (`recipe`, `state`, `passed`, `failed`, `blocked`, `runs`, `report`, `reason`) plus `effect` (`informs` or `can block`), and `qa_commit`, the full commit the QA ran on. `report` and `reason` are there as burner gave them, with the full path of the report: only the body shortens them.
+- **Refused.** `--qa` without `qa_promote`, or with one that has no recipe, no `command` or no `port` (or a malformed recipe id, port or `health`, or a `pages` that is not a list of paths starting with `/`), exits 1 with the reason before anything is fetched, run or opened.
 - **Nothing to promote** runs no QA. Without `--qa`, `promote` calls no burner and its body is the one described above.
-- **Cost.** Each recipe is one or two sandboxed agent runs, so the promotion QA is long. It runs only when you ask with `--qa`, never by itself or on a schedule. The pull request shows the QA of the commit it had when `--qa` last ran: after more specs land, run `promote <target> --qa` again, since a `promote` without `--qa` rewrites the body without the section.
+- **Cost.** Each recipe is one or two sandboxed agent runs, so the promotion QA is long. It runs only when you ask with `--qa`, never by itself or on a schedule. You start it, so it runs whatever the [daily budget](#the-daily-budget) says, and its cost counts in the day's spend. The pull request shows the QA of the commit it had when `--qa` last ran: after more specs land, run `promote <target> --qa` again, since a `promote` without `--qa` rewrites the body without the section.
 
 ## Your project's files
 
@@ -391,10 +409,11 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
   config.json      # base branch, runners, budgets, agent commands (commit it)
   specs/<id>/      # the approved contract, committed on the spec's branch
   drafts/<id>/     # contracts being written (ignored by git)
-  state/<id>.json  # status, attempts, cost, tokens, evidence, decisions (ignored)
+  state/<id>.json  # status, attempts, cost, tokens, evidence, decisions, previous_builds (ignored)
   state/<id>/      # PR.md (the PR's description), notes.md (the engine's notes), live.json (the agent's current action), one record per step (ignored)
   state/run.beat   # the running engine's heartbeat (ignored)
   state/events.ndjson  # the event stream, one line per state change (ignored)
+  state/qa-costs.ndjson  # what each QA run in burner cost, for the daily budget (ignored)
   worktrees/<id>/  # one worktree per spec under construction (ignored)
 tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
 ```
@@ -414,9 +433,11 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - after each attempt, restores the contract and the project inputs if they changed, commits leftovers, and runs the acceptance tests, the repository checks and the docs check itself;
    - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
+   - runs the same checks once more when the review moved the branch to another commit; when it did not, the last attempt's results are already those of the final commit, and they are not run again;
    - opens a draft PR with a conventional title and a public description, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub, and keeps its own notes in `.stip/state/<id>/notes.md` (see [The PR](#the-pr));
-   - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
-4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
+   - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget, and reruns a job GitHub never gave a machine without a builder (see [CI on the PR](#ci-on-the-pr));
+   - with `daily_budget_usd` set, stops before the next agent step once the day's budget is spent, and continues from there on a later run (see [The daily budget](#the-daily-budget)).
+4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered. A rejected spec that you approve again is built again from the base branch, and its old build is kept as `rejected/<id>-<n>` (see [After a rejection](#after-a-rejection)).
 
 ## Revising a draft
 
@@ -438,7 +459,7 @@ python3 .stip/stip.py revise <id> --undo                           # put the dra
 - **Outside the draft, the agent's changes are undone.** The agent works in your checkout. After it ends, every file outside `.stip/drafts/<id>/` that git saw as clean before (unchanged, or absent) and now sees as changed or new is restored or removed, and named in the output, whether the revision succeeded or not. The engine cannot tell the agent's change from one you made in a clean file while the agent worked, so it first copies what it removes or overwrites to `.stip/state/<id>/steps/NN-revise/outside/<path>` and prints that path: take your file back from there. A file that already held your own changes before the revision is never touched; if the agent changed it too, the output names it for you to check. Two things are named or missed rather than undone: a commit the agent made (the engine does not rewrite your history), and files git ignores, such as another spec's draft.
 - **Who may run them.** `comment` and `revise` are the tech lead's, like `approve`: you type them, press them in the cockpit, or ask your own agent in the chat. An agent the engine starts cannot run them (see [What the engine guarantees](#what-the-engine-guarantees)). Both are refused, with exit 1, once the spec has started (`building`, `parked`, `resume`, `error`, `pr`, `merged`): its contract is locked. Send it back with `reject` first. `revise` also waits while a `run` is active, since the run reads the drafts.
 - **One revision of a draft at a time.** While a `revise <id>` runs, a second `revise <id>`, `revise <id> --undo` and `comment <id> --delete` exit 1 and say a revision is running. `comment <id> --line` still works: the new comment stays `open` for the next revision, and its line number is the contract's as the file is at that moment. The engine takes file locks for this (`revise.lock` and `review.lock` in the draft), which the system drops when the process ends, so a killed revision blocks nothing. On a system without `fcntl` (Windows) nothing is locked.
-- **A revision has no budget.** One command is one agent step, limited by `step_timeout_s`; its cost shows on the draft and is not counted in the spec's build budget.
+- **A revision has no budget.** One command is one agent step, limited by `step_timeout_s`; its cost shows on the draft and is not counted in the spec's build budget. You start it, so the [daily budget](#the-daily-budget) never holds it back; its cost counts in the day's spend.
 
 `status --json` shows two fields on every draft, and on every spec that has not started (`approved`, `changed`, `rejected`); on a started spec they are `[]` and `null`:
 
@@ -461,6 +482,7 @@ A spec's `try` in `spec.json` holds:
 | `try.scenarios` | What to check by hand, one of them a failure case. |
 | `try.port` | For a web app: the port the app listens on. A try without a port is not a web app and always runs on your machine. |
 | `try.health` | Optional, for a web app: the HTTP path that answers when the app is up. burner checks `/` when it is absent. |
+| `try.pages` | Optional, for a web app: the pages handed to a QA recipe that looks at pages, such as `qa/a11y`. A list of paths starting with `/`, such as `["/", "/stats"]`. See [QA in burner](#qa-in-burner). |
 
 **The sandboxed try.** A PR is code written by a bot overnight, and a try on your machine runs it with your rights. So when `burner` (from sbx-burner) is on `PATH` and the try has a `command` and a `port`, `try <id> --run` does not run the command on your machine. It runs:
 
@@ -511,6 +533,59 @@ The marks live in the spec's state (`try_checks`), and each one adds a history e
 
 `reject <id> "<why>"` adds each failed scenario and its note to the rejection it records, under your reason, then clears the marks: the next build is other code, so its scenarios are untried again.
 
+## After a rejection
+
+`reject <id> "<why>"` sends a spec back to its contract. Correct the draft (or leave it as it is), `approve <id>` again, and the next run builds the spec again, from the base branch, on a new `bot/<id>` with a new pull request. It does not continue the rejected build.
+
+**The rejected build is kept, then set aside.** Before the new build starts, the engine:
+
+1. commits the uncommitted work of the old worktree on the old branch (`chore(<id>): uncommitted work from the rejected build`);
+2. renames the old branch to the local branch `rejected/<id>-<n>`, where n is the first free number from 1, and removes its worktree;
+3. on GitHub, closes the old pull request with a comment that gives your reason, then deletes the remote `bot/<id>`, only if it is still at the commit the engine read.
+
+Nothing is lost: `rejected/<id>-<n>` holds every commit of the build. When the remote branch has commits the local one does not have (someone pushed to the PR's branch), the engine fetches them into the kept branch first. The kept branch is local only: it has no upstream and is never pushed. The commit of step 1 skips the repository's `pre-commit` and `commit-msg` hooks. Files that git ignores are not kept: they go with the worktree. The build's step records, `PR.md` and `notes.md` move to `.stip/state/<id>/previous/<k>/`.
+
+**When it changes nothing.** Every check comes before the first change. The spec stays `approved`, no branch moves, nothing is closed, and the run says why, when:
+
+| The run says | What to do |
+|---|---|
+| `... have diverged` | The local and the remote `bot/<id>` each have commits the other lacks. Keep the remote's commits under a name of your own (`git fetch origin bot/<id> && git branch <name> FETCH_HEAD`), delete the remote branch, then run again. |
+| `its pull request <url> was merged` | A merged build cannot be rejected. Write a new spec for what is wrong. |
+| `an open pull request is based on it: <url>` | Another spec is stacked on the branch. `reject` does not close its pull request: close it by hand (`gh pr close <url>`), reject its spec if it is not rejected yet, then run again. |
+| `<other id> is built on it` | Another spec is stacked on the branch. Reject it, then run again (`accept` refuses it while the spec below is not merged). |
+| `it was pushed to GitHub, and gh cannot reach GitHub now` | Run again once `gh` works. |
+| `its worktree <path> is on <branch>, not on bot/<id>`, or `... is on a detached HEAD ...` | The old worktree was left on another commit (an inspection, an unfinished rebase), so its work would not reach the kept branch. Finish or abort what is under way there, `git -C <path> switch bot/<id>`, then run again. |
+| `its worktree <path> holds another git repository (<folder>)` | A commit keeps only a link to a git repository inside another one, not its files. Move the folder out of the worktree, then run again. |
+| `its worktree is locked` | `git worktree unlock <path>`, then run again. |
+| `... the uncommitted work in <worktree> is in their way` | The remote has new commits and the worktree has changes to the same files. Stash them (`git -C <worktree> stash -u`), then run again: the stash stays in your repository. Do not commit them there, the two branches would diverge. |
+
+A spec that is refused this way holds no file and no slot: the other approved specs start in the same run, those that share its files included. The same goes for a rejected build before its spec starts again.
+
+A run that stops in the middle (an outage while the pull request is closed, or a commit pushed to the remote branch just before its deletion) loses nothing either: the branch is renamed before anything is touched on GitHub, and the next run finishes the job.
+
+**The old worktree's folder** is first renamed to `.stip/worktrees/.old-<id>-<n>`, then deleted. When it cannot be deleted (a read-only folder in it, for example), the run names it, the build goes on, and the next rejected build tries again. A folder that git no longer knows as a worktree is only moved, to `.stip/worktrees/.left-<id>-<n>`: nobody committed what it holds, so look at it before you delete it.
+
+**While the build is still running.** A spec you reject and approve while a run still works on it is not built again by that run, and its worker overwrites your rejection when it saves its next step. `status` and `run --dry-run` say so: `its rejected build is still running and will overwrite this approval`. Once that build has ended, reject and approve the spec again.
+
+**The state.** The spec's state gets `previous_builds`, one entry for each build set aside, oldest first, which `status --json` shows on every spec (`[]` without one):
+
+```json
+{"branch": "rejected/<id>-1", "pr": "https://github.com/<owner>/<repo>/pull/12", "rejection": "<your reason>", "at": "2026-12-22T02:14:07"}
+```
+
+`pr` is the closed pull request, or the path of the old `PR.md` when the repository is not on GitHub. `rejection` is empty when you gave no reason. `evidence`, `decisions` and `review` start empty for the new build, like its attempts and its cost: what you read in the morning is about the new build only.
+
+**Reading or deleting a rejected build.** The engine never deletes a `rejected/*` branch.
+
+```sh
+git branch --list 'rejected/*'             # the builds that were set aside
+git log <base>..rejected/<id>-1            # the commits of one
+git branch bot/<id> rejected/<id>-1        # give a build its branch back (while no bot/<id> exists)
+git branch -D rejected/<id>-1              # delete one for good: its commits are nowhere else
+```
+
+**A branch nobody rejected.** A `bot/<id>` that no rejected build explains (made by hand, or left by a state file that was deleted) is still refused: `branch bot/<id> already exists. Delete it or reject the spec.`
+
 ## QA in burner
 
 Most try scenarios of a web app are mechanical. sbx-burner has a recipe, `qa/scenarios`, that plays them in a real browser inside a sandbox and gives one verdict per scenario. A spec that asks for it gets this first pass before its PR opens, so you try by hand only what it could not settle.
@@ -518,13 +593,16 @@ Most try scenarios of a web app are mechanical. sbx-burner has a recipe, `qa/sce
 **Asking for it.** `spec.json` may carry `"qa"`, a list of burner recipe ids:
 
 ```json
-{"try": {"command": "npm start", "port": 3000, "scenarios": ["Open / and read hi.", "Failure path: an empty name is refused."]},
- "qa": ["qa/scenarios"]}
+{"try": {"command": "npm start", "port": 3000, "scenarios": ["Open / and read hi.", "Failure path: an empty name is refused."],
+         "pages": ["/", "/stats"]},
+ "qa": ["qa/scenarios", "qa/a11y"]}
 ```
 
 A recipe id is `<category>/<name>`, in lowercase letters, digits and dashes. `"qa"` absent or empty means no QA, and the spec behaves as before. `approve` exits 1, with the reason, when `qa` is not such a list, or when it is not empty and the try has no `command` or no `port`: QA needs a web app to start.
 
-**What the engine runs.** When a build is proven (green, reviewed, and green again on its final commit), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try's `command` and `scenarios` to `.stip/state/<id>/qa/try.json`, then runs:
+`"pages"` in the try is optional. It is the list of pages handed to a recipe that looks at pages, `qa/a11y` for instance: each one is a path starting with `/`, and a page listed twice is given once. Without it, or with an empty list, the recipes are handed `["/"]`: set it when the spec adds or changes a page other than `/`, so that the recipe is told to open it. For a spec with `qa`, `approve` exits 1 and names `try.pages` when it is anything else than a list of paths starting with `/` (`"/"`, `["stats"]`).
+
+**What the engine runs.** When a build is proven (green, reviewed, and green on its final commit: the checks run again when the review's fix changed it), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try block to `.stip/state/<id>/qa/try.json`, `{"command": <try.command>, "scenarios": [...], "pages": [...]}`, then runs:
 
 ```sh
 burner run <recipe> --target-app <worktree> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --prompt-file .stip/state/<id>/qa/try.json --runs-dir .stip/state/<id>/qa/runs --yes --json
@@ -539,9 +617,20 @@ It reads burner's events on stdout, one JSON object per line, and takes the last
 | `passed` | The first run has no failure, or the second has none. In the second case the reason says `failed once, passed on the second run`. | Nothing. |
 | `failed` | Both runs have a failure. | **Blocks**: `accept` refuses without `--reason`. |
 | `unavailable` | `burner` is not on `PATH`. The reason is `burner not found`. | Informs: one warning line. |
-| `error` | burner gave no `done` event, a `done` event without a report, a `report.json` that cannot be read, or ran longer than `qa_timeout_minutes` (60 by default). The reason says which, with the last lines of burner's stderr. A second run that gives no verdict after a failed first one is an `error` too, with the first run's counts. | Informs: one warning line. |
+| `error` | No verdict. burner gave no `done` event, a `done` event without a report, a `report.json` that cannot be read, or ran longer than `qa_timeout_minutes` (60 by default): the reason says which, with the last lines of burner's stderr. Or its report says it checked nothing (see below). A second run that gives no verdict after a failed first one is an `error` too, with the first run's counts. | Informs: one warning line. |
 
 No state stops the build: the PR opens as usual, with the same public description. Only a failure that reproduces blocks the merge, the way an untried scenario does. burner being absent, not logged in or broken never does.
+
+**A QA that checked nothing has no verdict.** "No failure" is not "passed" when nothing was looked at: a green on nothing would be worse than a red. So a report without a failure is `passed` only when it shows that something was checked. It is an `error` when `report.json` says the opposite:
+
+| The report | The reason holds |
+|---|---|
+| It counts scenarios (`metrics.scenarios_passed`, `scenarios_failed` or `scenarios_blocked` is there), and none passed and none failed. | `no scenario was played`, then ` (<n> blocked)` when some were blocked: `no scenario was played (3 blocked)`. |
+| It counts no scenario, it has other numbers in `metrics` (`cost_usd` apart), none of them is over 0, and it has no finding. `qa/a11y` with 0 pages and 0 violations, for instance. | `burner reports nothing checked`, then the names of those numbers. |
+
+This `error` is like the others: it is not run again, it does not block the merge, `accept` prints its warning line and `qa <id>` exits 1. It keeps the counts and the report of the run, so the line reads `qa/scenarios: error, 0 passed, 0 failed, 3 blocked`. Read the report to see why nothing was played: scenarios that never reached the recipe, an app that did not start, pages it could not open.
+
+Nothing else changes. A run that played at least one scenario keeps its verdict: 2 passed and 1 blocked is `passed`, with its counts. A report with a failed count above 0 is a failure, run a second time. And a report without any such number (no scenario count, and no number in `metrics` but `cost_usd`) is judged on its failed count alone, as before. So a recipe that only counts the problems it found would end in `error` each time it finds none: it has to report how much it checked (pages, scenarios, screens) as a number in `metrics`.
 
 **Where the results are.** The spec's state keeps `qa`, one item per recipe, and `status --json` gives it on every spec (`[]` without QA):
 
@@ -549,7 +638,7 @@ No state stops the build: the PR opens as usual, with the same public descriptio
 |---|---|
 | `recipe` | The recipe id. |
 | `state` | `passed`, `failed`, `unavailable` or `error`. |
-| `passed`, `failed`, `blocked` | The scenario counts of the last run that gave a report. |
+| `passed`, `failed`, `blocked` | The scenario counts of the last run that gave a report. An `error` on a report that checked nothing keeps them. |
 | `runs` | How many times burner ran: 0, 1 or 2. |
 | `report` | The path of the last `report.md`, or `null`. Read it to see each scenario's verdict. |
 | `reason` | Why, when the state needs one; `""` otherwise. |
@@ -568,9 +657,11 @@ python3 .stip/stip.py qa <id>
 
 **A real run needs sbx-burner.** Install it so that `burner` is on `PATH`, and run `sbx login` once: without the login burner cannot start a sandbox, and the recipe ends in `error` with burner's own words. QA adds one or two burner runs to each build that lists `qa`, each within `qa_timeout_minutes`.
 
+**What it costs.** A burner run reports its cost in `report.json` (`metrics.cost_usd`; a real `qa/scenarios` run costs about $0.20). The engine adds it to the spec's `cost_usd`, for the QA of a run and for `qa <id>` alike, so QA counts in `max_cost_usd`, and to the day's spend (see [The daily budget](#the-daily-budget)). A report without a cost counts as 0. During a run, a QA recipe waits when the day's budget is spent; `qa <id>` is yours, and runs anyway.
+
 ## Builders in a sandbox
 
-By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back.
+By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back. The acceptance tests and the repository checks, which run the code the builder wrote, run in a sandbox too. So the engine runs none of the builder's code on your machine, with one exception that is yours to close: tracked git hooks, below.
 
 **Setting it up.** `.stip/config.json` carries `builder_sandbox`, a burner recipe id:
 
@@ -582,14 +673,19 @@ By default a builder is `agents.builder` running on your machine with `--permiss
 
 **What runs where.**
 
-| In the sandbox | On your machine |
+| In a sandbox | On your machine |
 |---|---|
-| Every step of the builder: build attempts, review fixes and CI fixes, with whatever the builder runs (installs, the code, the tests it tries). | The engine itself, and its own commands: the acceptance tests and `check` after each attempt, `git`, `gh`. |
-| | The reviewer (`agents.reviewer`), the agent that revises a draft (`agents.define`, or `agents.builder` without one) and the QA and try commands. |
+| Every step of the builder, with `burner run`: build attempts, review fixes and CI fixes, with whatever the builder runs (installs, the code, the tests it tries). | The engine itself, with `git` and `gh`: it commits, restores the locked files, opens the PR and reads its CI. |
+| The acceptance tests and the `check` command, with `burner exec`: after each attempt, on the final commit, after a review fix or a CI fix, and for `check <id>`. | `git apply`, which puts the builder's patch into the worktree. It writes files and runs none of them. |
+| | The reviewer (`agents.reviewer`) and the agent that revises a draft (`agents.define`, or `agents.builder` without one). They read code; they do not run it. |
+| | The acceptance tests of a draft, at `approve` and for `check <id>` before the spec starts: you and the define agent wrote them, and no builder has touched them yet. `verify` also runs where you call it, on code that is already merged. |
+| | The QA recipes and `try <id> --run`: burner already runs those in a sandbox of their own when it is installed (see [QA in burner](#qa-in-burner) and [Trying a PR](#trying-a-pr)). A try without a `port`, or with `--local`, runs on your machine. |
 
-So the sandbox covers what the builder runs while it works. It does not cover the acceptance tests and the repository checks: the engine runs them on the host, on the code the builder wrote, to decide green or red. Review the diff before a first run on a repository you do not trust.
+`builder_sandbox` is the one switch for both: without it, the builders and the checks run on your machine as before.
 
-**The refusal.** With `builder_sandbox` set and no `burner` on `PATH`, `run` exits 1 before it starts anything, with `builder_sandbox is set but burner is not found`. No spec starts and no branch is created. A builder never falls back to the host. `run --dry-run`, which builds nothing, still answers.
+**One thing left to you: git hooks.** The engine's own `git commit` and `git push` run your repository's git hooks, on your machine. A builder cannot reach `.git/hooks`: `git apply` refuses a path under `.git`. It can reach a hook that is a tracked file, which is the case when `core.hooksPath` points into the repository (husky sets it up that way): its patch can then change a hook that the engine's next commit runs. Before an unattended run on such a repository, unset `core.hooksPath` in the checkout Stip runs from.
+
+**The refusal.** With `builder_sandbox` set and no `burner` on `PATH`, `run` exits 1 before it starts anything, with `builder_sandbox is set but burner is not found`. No spec starts and no branch is created. A builder never falls back to the host, and neither do the checks: `check <id>` on a started spec exits 1 with `the sandbox could not run the checks: builder_sandbox is set but burner is not found`. `run --dry-run`, which builds nothing, still answers.
 
 **The patch flow.** In place of `agents.builder`, each builder step runs, with the same `step_timeout_s`:
 
@@ -603,7 +699,7 @@ burner run <recipe> --target <worktree> --prompt-file .stip/state/<id>/steps/NN-
 4. The step's reply is `reply.json` in the same `workspace/evidence/artifacts/` folder when present, else `summary.md` beside it, else nothing. The decisions and a parked question are read from it as from any builder's reply.
 5. The step's cost is `metrics.cost_usd` of `report.json`, 0 when absent. Tokens are not tracked for a sandboxed step.
 
-Everything after the step is unchanged: the engine commits what the patch left, restores the locked contract, acceptance tests and project inputs, runs the checks, and the reviewer reads the diff. Which agent and which model run inside the sandbox are burner's defaults; `agents.builder` is not used for these steps.
+After the step, the engine commits what the patch left, restores the locked contract, acceptance tests and project inputs, runs the checks in a sandbox (see below), and the reviewer reads the diff. Which agent and which model run inside the sandbox are burner's defaults; `agents.builder` is not used for these steps.
 
 **When the sandbox gives nothing usable.** Nothing is applied, and the step's reply is the reason:
 
@@ -620,11 +716,92 @@ For the first four, a build attempt then goes on as a red attempt: it counts in 
 
 **A refused run parks the spec.** No attempt can fix a command that burner refuses, so a build attempt or a CI fix that burner refuses parks the spec after that one step, with the reason above as its question, and no other attempt starts. Repair burner (update sbx-burner so that `burner run` accepts `--yes --json`, its machine mode: never prompt, events as NDJSON on stdout), then answer the parked spec (`answer <id> "burner updated"`) and `run` again. When the reason says burner may have crashed, read the step's `output.txt` first: after a crash that will not repeat, answering and running again is enough. A refused review fix is recorded as not fixed, with the same reason: the review never gets a second round.
 
+**The checks.** To decide green or red, the engine runs the acceptance command, then the `check` command when one is set, each in a sandbox of its own:
+
+```sh
+burner exec <worktree> --cmd '<command>' --runs-dir .stip/state/<id>/checks --timeout-min <N> --json
+```
+
+1. burner copies the spec's worktree into a fresh sandbox, installs its dependencies, runs the command there with `sh -c` and no network, removes the sandbox and prints one JSON object. Its run folders are under `.stip/state/<id>/checks/`.
+2. The command is the same as on the host, with paths relative to the worktree: `tests/acceptance/<id>/...`, never a path of your machine.
+3. The engine reads three fields of the JSON and nothing else: `exit_code` becomes the evidence's `code`, `output_tail` its `tail`, and a `timed_out` command with no failing exit code counts as exit 124, the code a timeout has on the host. The result is the last JSON object on burner's stdout that stands on its own: an `exit_code` nested in another object is not the command's.
+4. The evidence keeps its shape, `{"cmd", "code", "tail"}`, plus `"where": "sandbox"`. Without `builder_sandbox` it says `"where": "host"`. The spec's notes say that the checks ran in a burner sandbox.
+5. `<N>` is `test_timeout_s` in whole minutes, rounded up (600 seconds give 10). The engine waits 10 minutes more for the sandbox itself (its creation, the installs, its removal) before it stops burner.
+
+A command that fails in the sandbox makes a red attempt, as on the host: its exit code and its output are in the evidence and in the next builder's prompt, which says that it ran in the sandbox with no network. `check <id>` on a started spec takes the same path: it prints `<id>: green on <commit> (checked in the sandbox)` or the failing output, and exits 0 or 2.
+
+- **No network.** A test that downloads something, calls a remote API or installs a package while it runs fails in the sandbox, even when it passes on your machine. Make such a test work offline, or leave it out of the acceptance tests and of `check`.
+- **A copy.** The command runs on a copy of the worktree, so what it writes never reaches the worktree or the branch.
+- **The criteria come from the tail.** On the host the engine reads which criteria passed from the whole test output; here it has only `output_tail`. When the output is longer than what burner keeps, a criterion named before the kept part is not listed. The exit code still decides green or red.
+- **Slower.** Each command is a sandbox to create, with its installs, and to remove. A build with a `check` uses two per evaluation, and at least two evaluations: after the attempt and on the final commit.
+
+**When the sandbox cannot run the checks.** burner exits with an error, or prints no result with an exit code: it is not logged in, it is an old burner without `exec`, the sandbox did not start. Nothing is then known about the code, and the next attempt would meet the same sandbox. So the attempt is neither green nor red, no evidence is recorded for it, and the spec parks after that one step with its question:
+
+| Question | When |
+|---|---|
+| `the sandbox could not run the checks (burner exec exit <n>): <burner's error line>` | burner exited with an error. This is burner's own exit code, never the command's, which is in the JSON. The line is the one before burner's usage listing when it prints one, else its last lines, joined by ` \| `. |
+| `the sandbox could not run the checks: burner exec printed no result with an exit code: <its last lines>` | burner exited 0 without a JSON object that has an integer `exit_code`. |
+| `the sandbox could not run the checks: burner exec ran longer than ...` | burner was still running 10 minutes after the command's own time limit, and the engine stopped it. |
+| `the sandbox could not run the checks: builder_sandbox is set but burner is not found` | `burner` left the `PATH` during the run, or `check <id>` was called without it. |
+
+The first three end with `Full output: .stip/state/<id>/checks/burner-exec.txt`: the `burner exec` line, its exit code, and all of its stdout and stderr.
+
+Repair the sandbox (`sbx login`, or update sbx-burner so that it has `burner exec`), then answer the parked spec (`answer <id> "logged in again"`) and `run` again. The work of the parked attempt is still in the worktree, so the next run checks it first and starts no builder for that: green, it goes on to the review and the PR; red, the next attempt starts with the failing output. `check <id>` runs the same checks without changing the spec, to see whether the sandbox works again; when it does not, `check` exits 1 with the same reason and leaves the spec as it was.
+
+The same happens after a review fix and after a CI fix, with one difference: the fix that could not be checked is undone before the spec parks. A review fix is recorded as not fixed (`it could not be checked`), and the review runs again once the spec resumes. A CI fix is not pushed, and the answer sends the next run back to the CI fix, as for a [parked CI fix](#ci-on-the-pr).
+
 **Why links are refused.** The agent in the sandbox can write the run folder. A link there, such as `reply.json` pointing at a file of your machine, would make the engine read that file and copy it into the spec's record and pull request. So the engine reads these three files only when each is a regular file that really is inside the run folder, and it checks all three before it applies anything.
 
 **The record.** The step keeps its folder as any other: `prompt.md`, `command.txt` (the `burner run` line), `output.txt` (burner's events) and `meta.json`, which also holds `sandbox`: `{"recipe", "run_dir", "patch", "error"}`. `patch` is the path of the applied patch, under `workspace/evidence/artifacts/`, or `null` when nothing was applied; `error` is the reason from the table above, or `null`. `status --json` gives `builder_sandbox` at the top level: the recipe, or `null`.
 
-**What the sandbox needs.** sbx-burner installed so that `burner` is on `PATH`, `sbx login` run once (without it burner cannot start a sandbox, and every step ends in `the sandbox gave no report`), and the credentials of the agent burner runs inside the sandbox, set up as sbx-burner documents. A sandboxed step is slower than a local one: the sandbox starts and the repository is copied for each step.
+**What the sandbox needs.** sbx-burner installed so that `burner` is on `PATH`, with both `burner run` and `burner exec`; `sbx login` run once (without it burner cannot start a sandbox: a builder step ends in `the sandbox gave no report`, and the checks park the spec); and the credentials of the agent burner runs inside the sandbox, set up as sbx-burner documents. The repository must install and test without the network once its dependencies are in place. A sandboxed step is slower than a local one: the sandbox starts and the repository is copied for each step and for each check command.
+
+## The daily budget
+
+Each spec has its own ceiling (`max_cost_usd`), but nothing in it limits a whole day: a keep-alive, a scheduler or a team of agents can approve and run specs all night, and ten specs at $10 each is $100 nobody chose. `daily_budget_usd` in `.stip/config.json` is one number that caps what the agents spend in a day:
+
+```json
+{"daily_budget_usd": 25}
+```
+
+There is none by default, and nothing changes without the key. `0` starts nothing. A value that is not a number of dollars, 0 or more, is refused: `run` exits 1 and names the key before it starts anything, since a budget nobody can read would cap nothing.
+
+**What counts.** Today's spend is the cost of everything the agents did today, across all specs:
+
+| What | Its cost |
+|---|---|
+| Every agent step, sandboxed or not: a build attempt, a review, its fix round, a CI fix and its review, a draft's revision (`revise`). | `cost_usd` of the step's record, `.stip/state/<id>/steps/NN-<kind>/meta.json`. |
+| Every QA run in burner: the QA of a spec during a run, `qa <id>` and `promote <target> --qa`. | `metrics.cost_usd` of burner's `report.json`, 0 when it has none. The engine keeps it in `.stip/state/qa-costs.ndjson`, one line per run that cost something. |
+
+"Today" is the local date of the machine that runs the engine. A step or a QA run counts on the day it started, whenever it ends. The spend is read from these records each time it is needed, never kept as a running total, so every run and every command of the day sees the same number. A step whose agent reports no cost (another CLI than Claude Code, or a step stopped by its timeout) counts as 0. What burner does without an agent (`try --run`) costs nothing.
+
+A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` too.
+
+**The pause.** Before each agent step and before each QA recipe, `run` compares today's spend with the budget. While the spend is at or over it, `run` starts neither:
+
+- **A spec in progress stops before that step.** It keeps its worktree, its branch, its attempts and its evidence. Its history gets `paused: the daily budget ($25) is spent`, and it waits with the status `resume`. `status` says where it stopped, for instance `paused before its review: the next run with daily budget left continues it`.
+- **A spec that has not started stays `approved`.**
+- **An open PR whose CI is red stays `pr`.** Its CI is still read, which costs nothing, and its history gets the same `paused:` line once; the fix waits. When the budget runs out between a CI fix and the review of that fix, the fix stays in the spec's worktree, tested and unpushed: nothing reaches the PR before it is reviewed.
+- **The run ends as usual and exits 0.** After the status it prints `daily budget spent: $25.43 of $25 today`. A run started while the budget is spent prints the same line and starts no agent step. Amounts are written without trailing zeros.
+
+**The next run with budget left continues, it does not start over.** That is the next day's run, or the next run after you raise `daily_budget_usd`. Each paused spec goes on from the step it stopped before:
+
+| It stopped before | The next run |
+|---|---|
+| A build attempt | Starts that attempt, with the same prompt it was going to get: the failure of the attempt before it, or the tech lead's answer. The attempts already used stay counted. |
+| The review | Has the diff reviewed, with no build attempt before it. |
+| The fix round of the review | Gives the review's findings their fix round, without a second review. |
+| A QA recipe | Plays that recipe and the ones after it, keeps the results of the ones already played, then opens the PR. No builder runs again. |
+| A CI fix | Reads the CI again and starts the fix if it is still red. |
+| The review of a CI fix | Tests the fix again, has it reviewed, then pushes it. If the CI passed meanwhile without it, the fix is dropped: its history says `ci fix dropped: the CI passed without it`. |
+
+**What you start yourself runs anyway.** `qa <id>`, `promote <target> --qa` and `revise <id>` are started by a person: they run whatever the budget says, and their cost counts in today's spend.
+
+**Seeing it.** `run --dry-run` ends with `Daily budget: $3.2 of $25 spent today` when the key is set, and names each spec the budget holds back: `- <id>: the daily budget ($25) is spent`; the monitor shows the same reason on that spec. `status --json` has `budget` at the top level: `{"daily_usd": 25, "spent_today_usd": 3.2}`, or `null` without the key (and for a value `run` refuses).
+
+**A run can go over the budget by the steps already running.** A step's cost is known only when it ends. The steps that run when the budget is reached finish, so the day can end over the budget by at most what those steps cost: up to `max_parallel` of them. A QA recipe is one step here: when its first run fails, the second run that must reproduce the failure is not held back. Set the budget with that margin in mind.
+
+**Turning it off.** Remove `daily_budget_usd` from the config. The next run continues the paused specs.
 
 ## Project inputs
 
@@ -645,7 +822,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 - **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR whose CI, if it has one, is green. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files runs alone.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, tokens, session).
-- **With `builder_sandbox`, a builder never runs on the host.** Its steps go through `burner run`, and `run` refuses to start without `burner`. See [Builders in a sandbox](#builders-in-a-sandbox).
+- **With `builder_sandbox`, a builder never runs on the host, and the engine runs what it wrote only in a sandbox.** Its steps go through `burner run`, the acceptance tests and the checks through `burner exec`, and `run` refuses to start without `burner`. A sandbox that cannot run the checks parks the spec; the engine never runs them on the host instead. Git hooks kept in a tracked folder are the exception. See [Builders in a sandbox](#builders-in-a-sandbox).
 
 ## Configuration (`.stip/config.json`)
 
@@ -657,14 +834,16 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `check` | `bash scripts/check.sh` if present | Repository checks run with every evaluation. |
 | `max_parallel` | 3 | Specs built at the same time. |
 | `max_attempts`, `max_cost_usd` | 6, 10 | Default budgets per spec. `spec.json` can override them. |
+| `daily_budget_usd` | none | What the agents may spend in one local day, across all specs, in dollars. Once today's spend reaches it, `run` starts no agent step and no QA: the specs pause, and a later run continues them. See [The daily budget](#the-daily-budget). |
 | `max_diff_lines` | 400 | Above this, the PR says the diff is large. |
 | `merge_method` | allowed by the repository | How `accept` merges a PR on GitHub: `merge`, `squash` or `rebase`. Without it, the engine asks GitHub and takes the first one the repository allows, in that order. |
 | `step_timeout_s`, `test_timeout_s` | 1800, 600 | Time limits for one agent step and for one test run. |
 | `ci_poll_s` | 60 | Seconds between two readings of a PR's checks. See [CI on the PR](#ci-on-the-pr). |
 | `ci_wait_s` | 1800 | The longest a run waits for one PR's CI before it leaves it `pending` for the next run. |
+| `ci_no_machine_reruns` | 8 | How many times one run asks GitHub again, per spec, for a job that never got a machine, before it leaves the CI `pending` for the next run. |
 | `qa_timeout_minutes` | 60 | The longest one burner run of a QA recipe may take before it is stopped and recorded as an `error`. See [QA in burner](#qa-in-burner). |
-| `builder_sandbox` | none | A burner recipe id, such as `dev/agent-dev`: every builder step runs in a sandbox with `burner run`, and its patch is applied to the worktree. See [Builders in a sandbox](#builders-in-a-sandbox). |
-| `qa_promote` | none | The promotion QA that `promote <target> --qa` runs: `{"recipes", "command", "port", "health"}`. See [QA at promotion](#qa-at-promotion). |
+| `builder_sandbox` | none | A burner recipe id, such as `dev/agent-dev`: every builder step runs in a sandbox with `burner run`, and its patch is applied to the worktree. The acceptance tests and `check` then run in a sandbox too, with `burner exec`. See [Builders in a sandbox](#builders-in-a-sandbox). |
+| `qa_promote` | none | The promotion QA that `promote <target> --qa` runs: `{"recipes", "command", "port", "health", "pages"}`. See [QA at promotion](#qa-at-promotion). |
 | `project_inputs` | see [Project inputs](#project-inputs) | The tech lead's files: locked during a build, and refused in a spec's `files` and `docs`. A folder ends with `/`. |
 | `agents.builder`, `agents.reviewer` | Claude Code, see below | The command that runs an agent. The prompt goes on stdin, or into a file if an argument contains `{prompt_file}`. |
 | `agents.define` | `agents.builder` | The command of the agent that revises a draft from your comments. See [Revising a draft](#revising-a-draft). |
@@ -693,14 +872,17 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - promotion (`tests/test_stip3_promote.py`, `tests/acceptance/promote/`): the carried specs and their try records, the chain, origin refs after a fetch, a PR created or updated through a fake `gh`, the `promotion` event, the refusals, `promote --json`. Not observed yet: a promotion PR opened on GitHub;
   - the try checklist (`tests/test_stip3_try.py`, `tests/acceptance/try-checklist/`): `--ok`, `--failed` with its note, the refused marks, an agent, `try.checks`, a mark untried again when its scenario changes, `accept` refused or merged with a reason, the rejection that carries the failed scenarios. Observed on GitHub since: PRs #21, #22 and #24 merged with a reason; the cockpit shows the checklist on its PR screen;
   - the sandboxed try (`tests/test_stip3_try.py`, `tests/acceptance/try-sandbox/`): `burner preview` called through a fake `burner`, `last_try`, a failed preview and an unreadable answer, the fallback, `--local`, `--sandbox`, an agent. Not observed yet: a try through the real sbx-burner;
-  - QA in burner (`tests/test_stip3_qa.py`, `tests/acceptance/qa-run/`): `burner run` called through a fake `burner`, the counts, a failure that reproduces and one that does not, burner absent, no report, an unreadable report, a timeout, an unproven build, `qa <id>`, `accept` refused or merged with a reason, the notes and `status --json`. Not observed yet: a QA run through the real sbx-burner and its `qa/scenarios` recipe;
-  - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
+  - QA in burner (`tests/test_stip3_qa.py`, `tests/acceptance/qa-run/`): `burner run` called through a fake `burner`, the counts, a failure that reproduces and one that does not, burner absent, no report, an unreadable report, a timeout, an unproven build, `qa <id>`, `accept` refused or merged with a reason, the notes and `status --json`; a report that played no scenario or whose numbers are all 0, which gives no verdict, and the `pages` of a try, handed to the recipes or refused by `approve` (`tests/acceptance/qa-honest/`). Not observed yet: a QA run through the real sbx-burner and its `qa/scenarios` recipe;
+  - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`; the scenarios and the pages of the promoted web apps given to the `qa/` recipes alone, `qa_promote.pages`, and a body without a path of the machine (`tests/acceptance/qa-honest/`). Not observed yet: a promotion QA through the real sbx-burner and its `ux/`, `qa/scenarios` and `qa/a11y` recipes, and what those recipes do with `scenarios` and `pages`;
   - builders in a sandbox (`tests/test_stip3_builder_sandbox.py`, `tests/acceptance/builder-sandbox/`): `burner run` called through a fake `burner` for a build, a review fix and a CI fix, the patch applied, the reply and the cost, a patch that does not apply, no report, a timeout, a missing or empty patch, a park, the refusal without burner or with a malformed value, `status --json`. The files are read from the layout of a recorded real `burner run dev/agent-dev` (`tests/acceptance/sandbox-artifacts/`): the patch and the reply under `workspace/evidence/artifacts/`, a reported patch that is missing, a linked reply, patch, summary or folder. Not observed yet: a whole build through the real sbx-burner and its `dev/agent-dev` recipe with this layout;
+  - the checks in a sandbox (`tests/test_stip3_checks_sandbox.py`, `tests/acceptance/checks-sandbox/`): `burner exec` called through a fake `burner` that runs the command in a copy of the worktree, a green and a red run, the evidence's `where`, a result on several lines, a nested exit code, a command stopped at its time limit, a burner that fails, has no `exec` or prints no result, the park, its answer and the checks that run first, a review fix and a CI fix that could not be checked, `check <id>`, the host unchanged. The flags are those `burner exec --help` lists. Not observed yet: a check through the real `burner exec`, so its JSON, its exit code when the command fails and the length of its `output_tail` are taken from sbx-burner's description. Known gap: the fake `burner` of three older acceptance suites (`tests/acceptance/builder-sandbox/`, `sandbox-artifacts/` and, through the first, `burner-cli/`) has no `exec`, so their tests that expect a sandboxed build to end in a PR now see it park (2 of 7, 6 of 8 and 1 of 5), and `verify` fails for those three specs until their fakes get an `exec`. `tests/test_stip3_builder_sandbox.py` covers the same cases with a fake that has one;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
+  - a rejected spec built again (`tests/test_stip3_rebuild.py`, `tests/acceptance/rebuild-after-reject/`): the kept branch with the worktree's work and the remote's commits, a second rejection, the pull request closed through a fake `gh` and the remote branch deleted on a bare origin, a commit pushed just before that deletion, a diverged remote, a merged pull request, a stacked one, `gh` down, a stop in the middle that the next run finishes, a worktree that cannot be deleted, a git repository inside it, a rejection while the build still runs, a worktree left on a detached HEAD or on another branch, two rejected specs that share files, `previous_builds`. Not observed yet: a pull request closed on GitHub itself;
+  - the daily budget (`tests/test_stip3_budget.py`, `tests/acceptance/daily-budget/`): the spend read from the step records and the QA costs of the day, a run that starts nothing, a pause before an attempt, the review, its fix round, a QA recipe, a CI fix and the review of a CI fix, each continued by the next run without starting over, a held CI fix dropped when the CI passed without it, `qa <id>`, `promote --qa` and `revise` that run anyway and count, a budget that is not a number, `run --dry-run` and `status --json`. All with the scripted agent, a fake `burner` and a fake `gh`. Not observed yet: a real night stopped by the budget and continued the next day;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
-  - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
+  - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run, and a job GitHub never started (`tests/acceptance/ci-no-machine/`): its reruns, their limit, a real failure beside it, a job that cannot be read, a rerun GitHub refuses. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun. For a job without a machine, GitHub's answer about the job was recorded on this repository on 2026-12-22; its rerun by the engine was not observed there;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
-**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, the promotion QA in the cockpit, risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
+**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, the promotion QA in the cockpit, the daily budget in the cockpit, weekly or monthly budgets, risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).

@@ -121,7 +121,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(st["status"], "pr")
         self.assertTrue(st["proven"])
         self.assertEqual(st["attempts"], 2)
-        self.assertEqual([e["acceptance"]["code"] == 0 for e in st["evidence"]], [False, True, True])
+        self.assertEqual([e["acceptance"]["code"] == 0 for e in st["evidence"]], [False, True])
         self.assertEqual(st["decisions"][0]["decision"], "answer() returns 42")
         self.assertAlmostEqual(st["cost_usd"], 0.03)
         steps = sorted(p.name for p in (lab.root / ".stip/state/alpha/steps").iterdir())
@@ -903,6 +903,11 @@ elif a[:2] == ["run", "view"]:
     print("the log of the failed job")
 elif a[:2] == ["run", "rerun"]:
     sys.exit(int(sc.get("rerun_exit", 0)))
+elif a[:1] == ["api"]:  # what GitHub says of a job: `jobs` maps a job id to its answer
+    job = (sc.get("jobs") or {}).get(a[1].rsplit("/", 1)[-1])
+    if job is None:
+        sys.exit("gh: Not Found (HTTP 404)")
+    print(json.dumps(job))
 elif a[:2] == ["pr", "checks"]:
     if sc.get("broken"):
         sys.exit("unknown flag: --json")
@@ -926,6 +931,8 @@ else:
 '''
 
 RED = {"name": "test", "bucket": "marker", "link": "https://github.com/o/lab/actions/runs/7/job/8"}
+# What GitHub answered on 2026-12-22 for a job it never gave a machine.
+NEVER = {"status": "completed", "conclusion": "cancelled", "runner_id": 0, "runner_name": "", "steps": []}
 
 
 class CiTest(unittest.TestCase):
@@ -1118,6 +1125,100 @@ class CiTest(unittest.TestCase):
         st = lab.state("alpha")
         self.assertEqual(len(self.gh_calls("run", "rerun")), 1)
         self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pending", 1))
+
+    def test_a_job_never_started_only_when_github_says_it_had_no_runner_and_no_step(self):
+        link, calls = RED["link"], []
+
+        def gh(answer, code: int = 0):
+            def fake(cmd, cwd, **kw):
+                calls.append(cmd)
+                return stip.Result(code, answer if isinstance(answer, str) else json.dumps(answer), "", False, 0.0)
+            return mock.patch.object(stip, "run", fake)
+
+        s = types.SimpleNamespace(root=self.tmp)
+        with gh(NEVER):
+            self.assertTrue(stip.never_started(s, link))
+        self.assertEqual(calls, [["gh", "api", "repos/o/lab/actions/jobs/8"]])
+        ran = [{**NEVER, "conclusion": "failure", "runner_id": 7, "runner_name": "GitHub Actions 7"},
+               {**NEVER, "steps": [{"name": "Set up job", "conclusion": "failure"}]},
+               {**NEVER, "status": "queued", "conclusion": None}]
+        unread = [{"message": "Not Found"}, {"status": "completed"}, {"status": "completed", "runner_name": ""},
+                  [NEVER], "gh: HTTP 502", ""]
+        for answer in ran + unread:
+            with gh(answer):
+                self.assertFalse(stip.never_started(s, link), answer)
+        with gh(NEVER, code=1):
+            self.assertFalse(stip.never_started(s, link), "an answer gh failed on was trusted")
+        calls.clear()
+        with gh(NEVER):
+            for no_job in ("https://github.com/o/lab/actions/runs/7", "https://ci.example.invalid/build/1", ""):
+                self.assertFalse(stip.never_started(s, no_job), no_job)
+        self.assertEqual(calls, [], "a link that names no job was asked to GitHub")
+
+    def test_a_reading_sets_aside_the_counted_checks_that_never_started(self):
+        job = lambda run, n: f"https://github.com/o/lab/actions/runs/{run}/job/{n}"
+        listed = [{"name": "test", "bucket": "fail", "link": job(1, 10)},     # ran and failed, for the push
+                  {"name": "test", "bucket": "cancel", "link": job(2, 20)},   # never started, for the pull request
+                  {"name": "lint", "bucket": "cancel", "link": job(3, 30)},   # never started
+                  {"name": "docs", "bucket": "pass", "link": job(3, 31)},
+                  {"name": "mac", "bucket": "cancel", "link": job(4, 40)},    # never started, in a run that is not over
+                  {"name": "win", "bucket": "pending", "link": job(4, 41)},
+                  {"name": "scan", "bucket": "cancel", "link": job(5, 50)}]   # not required: nobody asks about it
+        required, asked = {"test", "lint", "docs", "mac"}, []
+
+        def checks(s, pr, required_only):
+            return [dict(c) for c in listed if not required_only or c["name"] in required], ""
+
+        def never(s, link):
+            asked.append(link)
+            return link in {job(2, 20), job(3, 30), job(4, 40)}
+
+        with mock.patch.object(stip, "gh_checks", lambda s, pr, required: checks(s, pr, required)), \
+                mock.patch.object(stip, "never_started", never):
+            ci = stip.read_ci(None, "https://github.com/o/lab/pull/1")
+        self.assertEqual({c["name"]: c["bucket"] for c in ci["checks"]},
+                         {"test": "fail", "lint": "pending", "docs": "pass", "mac": "pending", "win": "pending",
+                          "scan": "cancel"})
+        self.assertEqual(ci["no_machine"], ["lint", "mac"])
+        self.assertEqual(ci["red_runs"], ["1"], "a run without a machine has no failed log to show a builder")
+        self.assertEqual(ci["no_machine_runs"], ["2", "3"], "run 4 still has a job running: GitHub refuses to rerun it")
+        self.assertEqual(sorted(asked), [job(1, 10), job(2, 20), job(3, 30), job(4, 40)])
+        self.assertEqual(stip.ci_failed(ci), ["test"])
+        self.assertEqual(stip.checks_state(ci), "fail", "a real failure beside a job without a machine is still red")
+
+    def test_a_ci_that_only_waits_for_a_machine_is_pending(self):
+        check = lambda name, bucket: {"name": name, "bucket": bucket, "required": True, "link": ""}
+        ci = {"counted": "required", "no_machine": ["lint"], "checks": [check("lint", "pending"), check("test", "pass")]}
+        self.assertEqual(stip.checks_state(ci), "pending")
+        self.assertTrue(stip.no_machine_only(ci))
+        ci["checks"][1] = check("test", "pending")  # a check that runs: the engine waits for it, it reruns nothing yet
+        self.assertEqual(stip.checks_state(ci), "pending")
+        self.assertFalse(stip.no_machine_only(ci))
+        ci["checks"][1] = check("test", "fail")
+        self.assertEqual(stip.checks_state(ci), "fail")
+        self.assertFalse(stip.no_machine_only(ci))
+        self.assertFalse(stip.no_machine_only({"counted": "all", "checks": [check("test", "pending")]}))
+
+    def test_a_no_machine_run_of_the_commit_before_the_fix_is_not_this_commits(self):
+        ci = {"last_fix": {"kept": True, "head": "new"}, "red_runs": [], "no_machine_runs": ["9"]}
+        old = lambda cmd, cwd, **kw: stip.Result(0, json.dumps({"headSha": "old"}), "", False, 0.0)
+        with mock.patch.object(stip, "run", old):
+            self.assertTrue(stip.ci_stale(types.SimpleNamespace(root=self.tmp), ci, "new"))
+
+    def test_a_rerun_github_refuses_is_not_counted_and_the_ci_stays_pending(self):
+        lab = self.lab([{**RED, "bucket": "cancel"}], wait_s=0.6, jobs={"8": NEVER}, rerun_exit=1)
+        lab.spec("alpha")
+        out = lab.stip("run").stdout
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("pr", 1), "a builder was paid for a job GitHub never started")
+        self.assertEqual((st["ci"]["state"], st["ci"]["no_machine"], st["ci"]["reruns"]), ("pending", ["test"], 0))
+        self.assertGreaterEqual(len(self.gh_calls("run", "rerun")), 2, "a refused rerun was not asked again")
+        self.assertNotIn("GitHub had no machine for test: rerun", out, "a rerun GitHub refused was counted")
+        self.assertIn("alpha: GitHub has no machine for test and did not rerun it", out)
+        self.assertIn("CI pending: no machine for test", [h["event"] for h in st["history"]])
+        self.scenario([{**RED, "bucket": "pass"}])
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["ci"]["state"], lab.state("alpha")["ci"]["no_machine"]), ("pass", []))
 
 
 if __name__ == "__main__":
