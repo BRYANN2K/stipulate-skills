@@ -1858,16 +1858,20 @@ def chain_below(states: dict, sid: str) -> set[str]:
     return seen
 
 
-def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
+def schedule(s: Stip, running: set[str] = frozenset(),
+             refused: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
     its dependencies are proven and their CI is green, when it touches no file owned by another
-    unmerged branch, and when a slot is free."""
+    unmerged branch, and when a slot is free. A rejected build claims no file, whatever the status
+    of its spec since: the spec claims its files again when its new build starts. The specs this
+    run could not start (refused) are left out, so they hold neither a file nor a slot."""
     states = {st["id"]: st for st in s.all_states()}
     busy = {sid for sid, st in states.items() if st["status"] == "building"} | set(running)
     slots = s.max_parallel - len(busy)
     claimed = [(sid, st.get("files", [])) for sid, st in states.items()
-               if st.get("branch") and st["status"] not in {"merged", "rejected"}]
+               if st.get("branch") and st["status"] not in {"merged", "rejected"}
+               and not rejected_build(st, st["branch"])]
     resumed = [st for st in states.values() if st["status"] == "resume" and st["id"] not in running]
     approved = sorted((st for st in states.values() if st["status"] == "approved"),
                       key=lambda x: x.get("approved_at", ""))
@@ -1875,6 +1879,9 @@ def schedule(s: Stip, running: set[str] = frozenset()) -> tuple[list[str], dict[
     waiting: dict[str, str] = {}
     for st in resumed + approved:
         sid, deps = st["id"], st.get("depends_on", [])
+        if sid in refused:
+            waiting[sid] = "could not start: see the run's output"
+            continue
         if st["status"] == "approved":
             stale = s.stale_inputs(st)
             if stale:
@@ -2060,8 +2067,14 @@ def set_aside(s: Stip, sid: str, st: dict) -> None:
         raise StipError(stop + f"{holder[len('refs/heads/'):]} and origin/{branch} have diverged: each has commits "
                                f"the other does not have. Bring them together by hand (for example "
                                f"`git branch <name> {remote[:12]}`, then delete the remote branch), then run again.")
-    # 2. the local branch: the remote's commits, the worktree's work, then the new name
     live = (wt / ".git").exists()
+    if local and live:  # work committed off the branch would miss the kept branch, and be lost with the worktree
+        head = git(wt, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+        if head != branch:
+            raise StipError(stop + f"its worktree {wt} is on {head or 'a detached HEAD'}, not on {branch}. "
+                                   f"Finish or abort what is under way there, check out {branch} "
+                                   f"(`git -C {wt} switch {branch}`), then run again.")
+    # 2. the local branch: the remote's commits, the worktree's work, then the new name
     if behind and local and live:
         p = run(["git", "merge", "-q", "--ff-only", remote], wt)
         if p.code != 0:
@@ -3092,9 +3105,11 @@ def cmd_run(s: Stip, a) -> None:
                 if ci_open(st) and not (a.only and st["id"] not in a.only):
                     say(f"{st['id']}: reading the CI of {st['pr']}")
                     running[st["id"]] = pool.submit(safe_ci, s, st["id"])
+            refused: set[str] = set()  # could not start in this run: they do not keep the others waiting
             while True:
                 hold_changed_inputs(s, a.only)
-                ready, _ = schedule(s, set(running))
+                ready, _ = schedule(s, set(running), refused)
+                again = False
                 for sid in ready:
                     if a.only and sid not in a.only:
                         continue
@@ -3102,9 +3117,13 @@ def cmd_run(s: Stip, a) -> None:
                         start_spec(s, sid)
                     except StipError as e:
                         say(str(e))
+                        refused.add(sid)
+                        again = True
                         continue
                     say(f"{sid}: started")
                     running[sid] = pool.submit(safe_build, s, sid)
+                if again:
+                    continue  # schedule once more without them: each pass refuses at least one more spec
                 if not running:
                     break
                 done, _ = wait(list(running.values()), return_when=FIRST_COMPLETED)

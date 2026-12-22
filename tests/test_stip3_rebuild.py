@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -194,6 +195,75 @@ class RebuildUnitTest(unittest.TestCase):
         p = lab.stip("run", check=False)
         self.assertIn("already exists", p.stdout + p.stderr)
         self.assertEqual(lab.git("branch", "--list", "rejected/*"), "")
+
+    def rejected_pair(self, lab: Lab) -> None:
+        """alpha and beta own the same files; each was built, then rejected."""
+        for sid in ("alpha", "beta"):
+            lab.spec(sid, files=["src/"])
+            lab.stip("run")
+            self.assertEqual(lab.state(sid)["status"], "pr", lab.state(sid).get("history"))
+            lab.stip("reject", sid, REASON)
+
+    def test_two_rejected_specs_that_share_files_do_not_wait_for_each_other(self):
+        lab = self.lab()
+        self.rejected_pair(lab)
+        lab.stip("approve", "alpha")
+        time.sleep(1.1)  # approval order is by timestamp
+        lab.stip("approve", "beta")
+        lab.stip("run")
+        alpha, beta = lab.state("alpha"), lab.state("beta")
+        self.assertEqual((alpha["status"], alpha["proven"]), ("pr", True), alpha.get("history"))
+        self.assertEqual([b["branch"] for b in alpha["previous_builds"]], ["rejected/alpha-1"])
+        self.assertEqual(beta["status"], "approved")  # behind the new build of alpha, not behind its own old one
+        self.assertIn("beta: shares files with alpha", lab.stip("run", "--dry-run").stdout)
+
+    def test_a_refused_spec_does_not_hold_the_files_of_the_others(self):
+        lab = self.lab()
+        self.rejected_pair(lab)
+        lab.git("-C", lab.state("alpha")["worktree"], "checkout", "-q", "--detach")
+        lab.stip("approve", "alpha")
+        time.sleep(1.1)
+        lab.stip("approve", "beta")
+        p = lab.stip("run", check=False)
+        self.assertIn("alpha: not started", p.stdout + p.stderr)
+        self.assertEqual(lab.state("alpha")["status"], "approved")
+        beta = lab.state("beta")
+        self.assertEqual((beta["status"], beta["proven"]), ("pr", True), beta.get("history"))
+
+    def test_a_worktree_with_a_detached_head_is_left_alone(self):
+        lab = self.lab()
+        wt = Path(self.built(lab)["worktree"])
+        old = lab.git("rev-parse", "bot/alpha")
+        lab.git("-C", str(wt), "checkout", "-q", "--detach")
+        (wt / "left.txt").write_text("not committed\n")
+        self.again(lab)
+        p = lab.stip("run", check=False)
+        self.assertIn("detached HEAD", p.stdout + p.stderr)
+        self.assertEqual(lab.git("rev-parse", "bot/alpha"), old)
+        self.assertEqual(lab.git("-C", str(wt), "rev-parse", "HEAD"), old)  # nothing committed off the branch
+        self.assertTrue((wt / "left.txt").is_file())
+        self.assertEqual(lab.git("branch", "--list", "rejected/*"), "")
+        self.assertEqual(lab.state("alpha")["status"], "approved")
+        lab.git("-C", str(wt), "switch", "-q", "bot/alpha")  # put right by hand: the next run finishes
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"]), ("pr", True), st.get("history"))
+        self.assertIn("left.txt", lab.git("ls-tree", "-r", "--name-only", "rejected/alpha-1"))
+
+    def test_a_worktree_on_another_branch_is_left_alone(self):
+        lab = self.lab(github=True)
+        wt = Path(self.built(lab)["worktree"])
+        old, old_remote = lab.git("rev-parse", "bot/alpha"), self.remote_tip()
+        lab.git("-C", str(wt), "switch", "-q", "-c", "side")
+        (wt / "left.txt").write_text("not committed\n")
+        self.again(lab)
+        p = lab.stip("run", check=False)
+        self.assertIn("is on side, not on bot/alpha", p.stdout + p.stderr)
+        self.assertEqual((lab.git("rev-parse", "bot/alpha"), lab.git("rev-parse", "side")), (old, old))
+        self.assertEqual(self.remote_tip(), old_remote)
+        self.assertEqual(self.gh("pr", "close"), [])
+        self.assertEqual(lab.git("branch", "--list", "rejected/*"), "")
+        self.assertEqual(lab.state("alpha")["status"], "approved")
 
 
 if __name__ == "__main__":
