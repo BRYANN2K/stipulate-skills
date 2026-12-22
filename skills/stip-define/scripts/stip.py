@@ -3173,7 +3173,8 @@ def cmd_run(s: Stip, a) -> None:
                 write_json(beat_path, beat)
                 stop.wait(BEAT_SECONDS)
 
-        threading.Thread(target=heartbeat, daemon=True).start()
+        beating = threading.Thread(target=heartbeat, daemon=True)
+        beating.start()
         with ThreadPoolExecutor(max_workers=s.max_parallel) as pool:
             for st in s.all_states():  # the CI of the PRs an earlier run left pending or red
                 if ci_open(st) and not (a.only and st["id"] not in a.only):
@@ -3200,6 +3201,7 @@ def cmd_run(s: Stip, a) -> None:
                 for sid in [k for k, f in running.items() if f in done]:
                     running.pop(sid)
         stop.set()
+        beating.join()  # a beat still being written would share the last one's temporary file
         beat.update(beat=now(), running=[], ended=now())
         write_json(beat_path, beat)
     finally:
