@@ -570,7 +570,7 @@ python3 .stip/stip.py qa <id>
 
 ## Builders in a sandbox
 
-By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back. The acceptance tests and the repository checks, which run the code the builder wrote, run in a sandbox too. Nothing a builder wrote runs on your machine before you try it.
+By default a builder is `agents.builder` running on your machine with `--permission-mode auto`, and it runs there the code and the tests it writes. The deny rules stop it from deciding for you; they do not stop a bad install script. With `builder_sandbox`, each builder step runs in a disposable sbx-burner sandbox, and only a patch comes back. The acceptance tests and the repository checks, which run the code the builder wrote, run in a sandbox too. So the engine runs none of the builder's code on your machine, with one exception that is yours to close: tracked git hooks, below.
 
 **Setting it up.** `.stip/config.json` carries `builder_sandbox`, a burner recipe id:
 
@@ -591,6 +591,8 @@ By default a builder is `agents.builder` running on your machine with `--permiss
 | | The QA recipes and `try <id> --run`: burner already runs those in a sandbox of their own when it is installed (see [QA in burner](#qa-in-burner) and [Trying a PR](#trying-a-pr)). A try without a `port`, or with `--local`, runs on your machine. |
 
 `builder_sandbox` is the one switch for both: without it, the builders and the checks run on your machine as before.
+
+**One thing left to you: git hooks.** The engine's own `git commit` and `git push` run your repository's git hooks, on your machine. A builder cannot reach `.git/hooks`: `git apply` refuses a path under `.git`. It can reach a hook that is a tracked file, which is the case when `core.hooksPath` points into the repository (husky sets it up that way): its patch can then change a hook that the engine's next commit runs. Before an unattended run on such a repository, unset `core.hooksPath` in the checkout Stip runs from.
 
 **The refusal.** With `builder_sandbox` set and no `burner` on `PATH`, `run` exits 1 before it starts anything, with `builder_sandbox is set but burner is not found`. No spec starts and no branch is created. A builder never falls back to the host, and neither do the checks: `check <id>` on a started spec exits 1 with `the sandbox could not run the checks: builder_sandbox is set but burner is not found`. `run --dry-run`, which builds nothing, still answers.
 
@@ -682,7 +684,7 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 - **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR whose CI, if it has one, is green. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files runs alone.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, tokens, session).
-- **With `builder_sandbox`, a builder never runs on the host, and neither does what it wrote.** Its steps go through `burner run`, the acceptance tests and the checks through `burner exec`, and `run` refuses to start without `burner`. A sandbox that cannot run the checks parks the spec; the engine never runs them on the host instead. See [Builders in a sandbox](#builders-in-a-sandbox).
+- **With `builder_sandbox`, a builder never runs on the host, and the engine runs what it wrote only in a sandbox.** Its steps go through `burner run`, the acceptance tests and the checks through `burner exec`, and `run` refuses to start without `burner`. A sandbox that cannot run the checks parks the spec; the engine never runs them on the host instead. Git hooks kept in a tracked folder are the exception. See [Builders in a sandbox](#builders-in-a-sandbox).
 
 ## Configuration (`.stip/config.json`)
 
