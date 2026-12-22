@@ -3953,7 +3953,7 @@ def repo_relative(root: Path, path: str) -> str:
 def no_machine_path(root: Path, text: str) -> str:
     """A reason as a pull request shows it: a path under the repository is given from it, and
     the home folder is `~`. A folder that only starts or ends like the repository is left alone."""
-    for base in sorted({str(root), os.path.realpath(root)}, key=len, reverse=True):
+    for base in sorted({str(root), os.path.realpath(root)} - {os.sep}, key=len, reverse=True):
         text = re.sub(r"(?<![\w./~-])" + re.escape(base) + r"(/|(?![\w.-]))", lambda m: "" if m.group(1) else ".", text)
     home = os.path.expanduser("~")
     if home.count(os.sep) >= 2:  # a real home folder, not `/` or an unknown one

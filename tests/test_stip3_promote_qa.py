@@ -111,6 +111,7 @@ class PromoteQaPureTest(unittest.TestCase):
             self.assertEqual(stip.no_machine_path(real, f"kept: {real}-old/x and /backup{real}/x"),
                              f"kept: {real}-old/x and /backup{real}/x")  # another folder is not this repository
             self.assertEqual(stip.no_machine_path(real, "no scenario was played (3 blocked)"), "no scenario was played (3 blocked)")
+            self.assertEqual(stip.no_machine_path(Path(os.sep), "GET /health gave 500 / 3 times"), "GET /health gave 500 / 3 times")
             if home.count(os.sep) >= 2 and not str(real).startswith(home):
                 self.assertEqual(stip.no_machine_path(real, f"sbx: {home}/.sbx/login is missing"), "sbx: ~/.sbx/login is missing")
 
