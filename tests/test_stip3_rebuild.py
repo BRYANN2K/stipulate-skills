@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_stip3_engine import FAKE, Lab, stip  # noqa: E402
 
 # Logs its calls. FAKE_CLOSE_FAILS makes `pr close` fail, as an outage in the middle would; FAKE_ON_CLOSE is
-# a shell command it runs first, as somebody else at that moment. FAKE_STACKED is the URL of a PR on the branch.
+# a shell command it runs first, as somebody else at that moment, and FAKE_ON_CREATE the same for the first
+# `pr create`. FAKE_STACKED is the URL of a PR on the branch.
 # The CI is what the file <log>.ci says, green without it: a test changes it while a run reads it.
 FAKE_GH = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys
@@ -30,6 +31,8 @@ with log.open("a") as f:
 if a[:2] == ["repo", "view"]:
     print(json.dumps({"name": "lab"}))
 elif a[:2] == ["pr", "create"]:
+    if os.environ.get("FAKE_ON_CREATE") and not any(x[:2] == ["pr", "create"] for x in seen):
+        subprocess.run(os.environ["FAKE_ON_CREATE"], shell=True, check=True, stdout=2)
     print(f"https://github.com/o/lab/pull/{1 + sum(1 for x in seen if x[:2] == ['pr', 'create'])}")
 elif a[:2] == ["pr", "list"]:
     url = os.environ.get("FAKE_STACKED")
@@ -309,6 +312,45 @@ class RebuildUnitTest(unittest.TestCase):
         st = lab.state("alpha")
         self.assertEqual((st["status"], st["proven"]), ("pr", True), st.get("history"))
         self.assertIn("left.txt", lab.git("ls-tree", "-r", "--name-only", "rejected/alpha-1"))
+
+    def test_a_worktree_whose_branch_was_deleted_by_hand_is_left_alone(self):
+        lab = self.lab(github=True)
+        wt = Path(self.built(lab)["worktree"])
+        lab.git("-C", str(wt), "switch", "-q", "--detach")
+        (wt / "mine.txt").write_text("on no branch\n")
+        lab.git("-C", str(wt), "add", "-A")
+        lab.git("-C", str(wt), "commit", "-q", "-m", "mine")
+        lab.git("branch", "-D", "bot/alpha")
+        self.again(lab)
+        remote = self.remote_tip()
+        out = lab.stip("run", check=False).stdout
+        self.assertIn("the branch was deleted by hand", out)
+        self.assertEqual((self.gh("pr", "close"), self.remote_tip()), ([], remote))
+        self.assertEqual(lab.state("alpha")["status"], "approved")
+        lab.git("-C", str(wt), "switch", "-q", "-c", "bot/alpha")  # as the message says
+        self.rebuilt(lab)
+        self.assertEqual(lab.git("show", "rejected/alpha-1:mine.txt"), "on no branch")
+
+    def test_the_files_of_a_rejected_build_stay_taken_while_its_worker_runs(self):
+        lab = self.lab()
+        self.built(lab)
+        self.again(lab)
+        lab.spec("beta", files=["src/alpha.py"])
+        s = stip.Stip(lab.root)
+        ready, waiting = stip.schedule(s, {"alpha"})
+        self.assertEqual((ready, waiting["beta"]), ([], "shares files with alpha: starts once that is merged"))
+
+    def test_the_heartbeat_of_another_run_holds_nothing(self):
+        lab = self.lab()
+        s = stip.Stip(lab.root)
+        beat = {"pid": os.getpid(), "running": ["alpha"], "ended": None}
+        (lab.root / ".stip/run.lock").write_text(str(os.getpid()))
+        for changes, held in (({}, {"alpha"}), ({"pid": 1}, set()), ({"ended": "2026-12-22T04:00:00"}, set())):
+            (lab.root / ".stip/state/run.beat").write_text(json.dumps({**beat, **changes}))
+            self.assertEqual(stip.held_specs(s), held, changes)
+        (lab.root / ".stip/state/run.beat").write_text(json.dumps(beat))
+        (lab.root / ".stip/run.lock").unlink()
+        self.assertEqual(stip.held_specs(s), set())  # the run was killed
 
     def test_a_worktree_on_another_branch_is_left_alone(self):
         lab = self.lab(github=True)
