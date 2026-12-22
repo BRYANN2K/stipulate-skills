@@ -1,5 +1,7 @@
 """Unit tests for the daily budget: the edges the acceptance tests leave out."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -11,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_stip3_engine import CI_GH, ENGINE, RED, Lab  # noqa: E402  (its fake agent costs $0.01 a call)
+from test_stip3_engine import CI_GH, ENGINE, GIT_ENV, RED, Lab  # noqa: E402  (its fake agent costs $0.01 a call)
 
 _spec = importlib.util.spec_from_file_location("stip_engine_for_budget", ENGINE)
 stip = importlib.util.module_from_spec(_spec)
@@ -75,6 +77,47 @@ class BudgetPureTest(unittest.TestCase):
                        {"metrics": {"cost_usd": True}}, {"metrics": {"cost_usd": -1}},
                        {"metrics": {"cost_usd": float("inf")}}, {"metrics": {"cost_usd": float("nan")}}):
             self.assertEqual(stip.report_cost(report), 0.0, report)
+
+
+    def test_a_ci_fix_is_held_only_while_the_branch_stays_as_the_engine_left_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wt = Path(tmp)
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", *args], cwd=wt, env={**os.environ, **GIT_ENV}, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def commit(name: str) -> str:
+                (wt / f"{name}.txt").write_text(name)
+                git("add", "-A")
+                git("commit", "-q", "-m", name)
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q", "-b", "bot/alpha")
+            git("config", "commit.gpgsign", "false")
+            base, fix = commit("base"), commit("fix")
+            events: list[str] = []
+            s = types.SimpleNamespace(save=lambda sid, st, event: events.append(event))
+
+            def held():
+                st = {"worktree": str(wt), "branch": "bot/alpha",
+                      "ci": {"paused_fix": {"from": base, "head": fix, "attempt": 2}}}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return stip.held_fix(s, "alpha", st), st
+
+            fix_held, st = held()
+            self.assertEqual((fix_held["head"], events), (fix, []))
+            self.assertTrue(stip.budget_left({**st, "attempts": 2, "max_attempts": 2}), "a paid fix was reported as abandoned")
+            git("update-ref", "refs/remotes/origin/bot/alpha", fix)  # someone pushed the branch
+            fix_held, st = held()
+            self.assertEqual((fix_held, "paused_fix" in st["ci"]), (None, False))
+            git("update-ref", "-d", "refs/remotes/origin/bot/alpha")
+            commit("human")  # someone committed on top of the held fix
+            fix_held, st = held()
+            self.assertEqual((fix_held, "paused_fix" in st["ci"]), (None, False))
+            self.assertEqual(events, ["ci fix no longer held: the branch moved since the pause"] * 2)
+            self.assertTrue((wt / "human.txt").exists() and (wt / "fix.txt").exists(), "the worktree was reset")
+            self.assertFalse(stip.budget_left({**st, "attempts": 2, "max_attempts": 2}))
 
 
 class BudgetTest(unittest.TestCase):
@@ -359,6 +402,7 @@ class BudgetCiTest(unittest.TestCase):
         self.assertNotIn("# ci ok", self.on_origin(), "an unreviewed fix was pushed")
         self.assertIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text(), "the paid fix was dropped")
         self.assertEqual(self.reviews(lab), 1)
+        self.assertTrue(stip.budget_left(st), "the held fix used the last attempt: the next run still moves the spec")
 
         self.set_budget(lab, 1)
         lab.stip("run")

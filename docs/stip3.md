@@ -300,7 +300,7 @@ A fix that is green with no high or medium finding is pushed to the PR's branch,
 | `failed` | The names of the counted checks that are red. |
 | `reruns`, `fixes` | The runs rerun and the fixes pushed so far. |
 | `at` | When the checks were last read. Once the CI passed, it stays the time the engine first saw it pass, even when a later run reads it again. |
-| `budget_left` | Whether the spec still has attempts and cost for a fix. |
+| `budget_left` | Whether the spec still has attempts and cost for a fix, or a fix already paid for that waits for its review (see [The daily budget](#the-daily-budget)). |
 | `error` | What gh said when the checks could not be read, or why a fix was not pushed. |
 
 `ci.state` is `none` when the repository is not on GitHub, and when the PR shows no check at all two minutes after it was opened (a repository without CI, or a stacked PR whose base no workflow listens to): such a spec never waits and blocks no dependent. When gh cannot list the checks at all (a gh too old for `gh pr checks --json`, or logged out), the engine gives up after those two minutes, keeps `ci.state` `pending` with the reason in `ci.error`, and the next run tries again.
@@ -655,7 +655,7 @@ A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` to
 
 - **A spec in progress stops before that step.** It keeps its worktree, its branch, its attempts and its evidence. Its history gets `paused: the daily budget ($25) is spent`, and it waits with the status `resume`. `status` says where it stopped, for instance `paused before its review: the next run with daily budget left continues it`.
 - **A spec that has not started stays `approved`.**
-- **An open PR whose CI is red stays `pr`.** Its CI is still read, which costs nothing, and its history gets the same `paused:` line once; the fix waits. When the budget runs out between a CI fix and the review of that fix, the fix stays in the spec's worktree, tested and unpushed: nothing reaches the PR before it is reviewed.
+- **An open PR whose CI is red stays `pr`.** Its CI is still read, which costs nothing, and its history gets the same `paused:` line once; the fix waits. When the budget runs out between a CI fix and the review of that fix, the fix stays in the spec's worktree, tested and unpushed: nothing reaches the PR before it is reviewed. The engine holds it only while the branch stays as it left it. Once someone commits on that branch or pushes it, the branch is theirs: the engine resets nothing, the history says `ci fix no longer held: the branch moved since the pause`, and the CI is followed as for any other commit.
 - **The run ends as usual and exits 0.** After the status it prints `daily budget spent: $25.43 of $25 today`. A run started while the budget is spent prints the same line and starts no agent step. Amounts are written without trailing zeros.
 
 **The next run with budget left continues, it does not start over.** That is the next day's run, or the next run after you raise `daily_budget_usd`. Each paused spec goes on from the step it stopped before:
@@ -673,9 +673,9 @@ A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` to
 
 **Seeing it.** `run --dry-run` ends with `Daily budget: $3.2 of $25 spent today` when the key is set, and names each spec the budget holds back: `- <id>: the daily budget ($25) is spent`; the monitor shows the same reason on that spec. `status --json` has `budget` at the top level: `{"daily_usd": 25, "spent_today_usd": 3.2}`, or `null` without the key (and for a value `run` refuses).
 
-**A run can go over the budget by the steps already running.** A step's cost is known only when it ends. The steps that run when the budget is reached finish, so the day can end over the budget by at most what those steps cost: up to `max_parallel` of them. A QA recipe is one step here: when its first run fails, the second run that must reproduce the failure is not held back. Set the budget with that margin in mind.
+**A run can go over the budget by the steps already running.** A step's cost is known only when it ends. The steps that run when the budget is reached finish, so the day can end over the budget by at most what those steps cost: up to `max_parallel` of them. A QA recipe is one step here: when its first run fails, the second run that must reproduce the failure is not held back. Set the budget with that margin in mind. For the same reason, a spec that was starting when the budget ran out can pause before its first attempt: it then has its worktree and its branch, and waits as `resume` with 0 attempts instead of `approved`.
 
-**Turning it off.** Remove `daily_budget_usd` from the config. The next run continues the paused specs.
+**Turning it off.** Remove `daily_budget_usd` from the config. The next run continues the paused specs. To go back to an engine from before the daily budget, do that first and let one run finish: an older engine does not know the pause, so it would start a paused spec's attempts again, and push a held CI fix without its review.
 
 ## Project inputs
 
