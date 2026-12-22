@@ -27,6 +27,17 @@ FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
+# `burner exec APP --cmd CMD --json`, which runs the checks of a sandboxed spec: like the real one, CMD runs in a
+# copy of APP and the result is one JSON object. These calls are not logged: the tests count the `run` calls.
+if args[:1] == ["exec"]:
+    import shutil, subprocess, tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp) / "workspace"
+        shutil.copytree(args[1], ws, ignore=shutil.ignore_patterns(".git"))
+        p = subprocess.run(["sh", "-c", args[args.index("--cmd") + 1]], cwd=ws, capture_output=True, text=True, timeout=300)
+    print(json.dumps({"schema_version": "1", "exit_code": p.returncode, "timed_out": False,
+                      "output_tail": (p.stdout + p.stderr)[-4000:]}))
+    sys.exit(0)
 # like the public burner CLI: --events is not one of its flags, and a machine run needs --yes and --json
 if "--events" in args or "--json" not in args or "--yes" not in args:
     print("flag provided but not defined: -events" if "--events" in args else "usage: burner run <recipe> [flags]", file=sys.stderr)

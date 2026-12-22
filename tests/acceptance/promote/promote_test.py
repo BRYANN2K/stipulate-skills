@@ -58,6 +58,7 @@ class PromoteTest(unittest.TestCase):
         lab.plan(alpha=["right"], beta=["right"], gamma=["right"])
         lab.stip("run")
         lab.stip("try", "alpha", "--run")
+        lab.stip("try", "alpha", "--ok", "1")
         lab.stip("accept", "alpha")
         lab.stip("accept", "beta", "--untried", "a one-line change")
         bin_dir = self.tmp / "bin"
