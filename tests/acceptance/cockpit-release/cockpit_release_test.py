@@ -114,7 +114,7 @@ class InstallDocsTest(unittest.TestCase):
         self.assertIn("## Install a signed binary", text)
         section = text.split("## Install a signed binary", 1)[1].split("\n## ", 1)[0]
         for needle in ("cosign verify-blob", "--bundle", "checksums.txt.sigstore.json", "--certificate-identity-regexp",
-                       "BRYANN2K/stipulate-skills", "cockpit-release.yml",
+                       "BRYANN2K/stip/", "cockpit-release.yml",
                        "--certificate-oidc-issuer https://token.actions.githubusercontent.com", "git tag cockpit-v"):
             self.assertIn(needle, section, needle)
         self.assertTrue("sha256sum -c" in section or "shasum -a 256 -c" in section)

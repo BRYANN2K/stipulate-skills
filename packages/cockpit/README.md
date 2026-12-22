@@ -32,7 +32,7 @@ No Go toolchain needed. Each release holds one archive per platform (`darwin` an
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
 
-   It must print `Verified OK`. Stop if it does not. The repository was `BRYANN2K/stipulate-skills` until December 2026, and no binary was released under that name.
+   It must print `Verified OK`. Stop if it does not.
 
 3. Check your archive against the verified checksums:
 
