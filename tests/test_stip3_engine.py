@@ -121,7 +121,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(st["status"], "pr")
         self.assertTrue(st["proven"])
         self.assertEqual(st["attempts"], 2)
-        self.assertEqual([e["acceptance"]["code"] == 0 for e in st["evidence"]], [False, True, True])
+        self.assertEqual([e["acceptance"]["code"] == 0 for e in st["evidence"]], [False, True])
         self.assertEqual(st["decisions"][0]["decision"], "answer() returns 42")
         self.assertAlmostEqual(st["cost_usd"], 0.03)
         steps = sorted(p.name for p in (lab.root / ".stip/state/alpha/steps").iterdir())
@@ -989,7 +989,7 @@ class CiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             saved = []
             s = types.SimpleNamespace(cfg={"ci_poll_s": 0.05, "ci_wait_s": 0.2}, state_path=lambda sid: Path(tmp) / f"{sid}.json",
-                                      save=lambda sid, st, event: saved.append(event))
+                                      save=lambda sid, st, event: saved.append(event), write=lambda sid, st: None)
             st = {"id": "alpha", "pr": "https://github.com/o/lab/pull/1",
                   "ci": {"state": "pending", "checks": [], "at": None}}
             green = {"checks": [{"name": "test", "bucket": "pass", "required": True, "link": ""}], "counted": "required"}
@@ -1086,6 +1086,23 @@ class CiTest(unittest.TestCase):
         last = [c for c in lab.calls() if c["role"] == "builder"][-1]
         self.assertTrue(last["ci_fix"])
         self.assertEqual(len(self.gh_calls("run", "rerun")), 1, "the same commit was rerun twice")
+
+    def test_the_answer_to_a_parked_ci_fix_waits_until_a_builder_gets_it(self):
+        lab = self.lab([RED], wait_s=2)
+        lab.spec("alpha")
+        lab.plan(alpha=["right", "cipark", "cifix"])
+        lab.stip("run")
+        lab.stip("answer", "alpha", "The secret is set now.")
+        self.scenario([{**RED, "bucket": "pending"}])
+        lab.stip("run")  # it stops before any fix: the checks still run
+        self.assertEqual((lab.state("alpha")["status"], lab.state("alpha")["attempts"]), ("pr", 2))
+        self.scenario([RED])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["attempts"], st["ci"]["state"]), (3, "pass"))
+        fix = [c for c in lab.calls() if c["role"] == "builder"][-1]
+        self.assertTrue(fix["ci_fix"] and fix["prompt_has_answer"], fix)
+        self.assertNotIn("answered", st["ci"], "a later red CI has nothing to do with this answer")
 
     def test_a_red_ci_the_human_fixed_is_read_green_by_the_next_run(self):
         lab = self.lab([RED])

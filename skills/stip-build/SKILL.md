@@ -33,4 +33,6 @@ Then offer the try kit of the PR worth trying first (`python3 .stip/stip.py try 
 
 Every decision is the user's. When the user says in the chat that they send back a spec they name, run `python3 .stip/stip.py reject <id> "<reason>" --said "<their words>"` for exactly that spec, quoting their message as written; the same holds for approving a named spec with `python3 .stip/stip.py approve <id> --said "<their words>"`. Do not do either on inference, on silence or on your own judgment. The cockpit and the terminal remain possible.
 
+A rejected spec that the user approves again is built again from the base branch by the next run. The engine keeps the rejected build as the local branch `rejected/<id>-<n>`, closes its pull request with the reason and deletes the remote `bot/<id>`: never delete these branches yourself. When the run says it left the rejected build as it is (a diverged remote branch, a merged or a stacked pull request), report its message as written.
+
 Answering and merging are the user's own commands. Never run `answer`, `accept` or `gh pr merge`, even when the user asks in the chat: give them the command to type.
