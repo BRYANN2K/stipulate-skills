@@ -13,7 +13,7 @@ The engine runs the build, not you. `python3 .stip/stip.py run` takes every appr
 
 ## Start a run
 
-1. Run `python3 .stip/stip.py run --dry-run`. It shows what starts now and why each other spec waits. If nothing is ready, say why and stop.
+1. Run `python3 .stip/stip.py run --dry-run`. It shows what starts now and why each other spec waits. If nothing is ready, say why and stop. With `daily_budget_usd` in `.stip/config.json`, it ends with `Daily budget: $<spent> of $<budget> spent today`; when specs wait because `the daily budget ($<budget>) is spent`, a run would start no agent step: say so and stop. The budget is the user's number: never raise or remove it yourself.
 2. Start `python3 .stip/stip.py run`. It can take hours, so run it in the background or in a terminal the user can watch, and do not wait in the foreground. To run it later, schedule that same command (cron, launchd, a CI job, or a cloud task).
 3. Tell the user what started and where the output goes. Tell them they can watch the run live in another terminal with `python3 .stip/stip.py tui`: specs, project progress, criteria passing, each agent's current action and the cost. Each step also leaves a record under `.stip/state/<id>/steps/` (prompt, command, output, duration, cost).
 
@@ -25,6 +25,7 @@ When the run ends, read `python3 .stip/stip.py status`. Present each spec in one
 
 - **PR**: link, title, attempts, cost, diff size, whether it is proven, and its CI (`CI pass`, `CI pending`, or `CI fail` with the red checks). For a NOT PROVEN or oversized PR, or a red CI, say so first. A red CI with the budget spent is the user's: they fix it on the PR's branch or send the spec back, and the next run reads the CI again. Do not rerun or fix the CI yourself.
 - **Parked**: the question and the builder's recommended answer. The user answers with `! python3 .stip/stip.py answer <id> "<answer>"`, and the next run resumes the spec.
+- **Paused** (`resume`, `paused before its ...`): the day's agent budget was spent, and the run printed `daily budget spent: $<spent> of $<budget> today`. Nothing is lost: the next run with budget left, the next day or once the user raises `daily_budget_usd`, continues the spec from the step it stopped before.
 - **Waiting or error**: the reason the engine gives. A spec that waits for the CI of its dependency starts on a later run, once that CI is green.
 
 The PR's description is public: why, what changes, how to test and the risk. The engine's own notes on the spec (evidence, decisions made without the user and their why, the fresh review, cost) are in `.stip/state/<id>/notes.md`, which `status --json` gives as `notes_path`: read them there, and tell the user the decisions and the review findings that matter.
