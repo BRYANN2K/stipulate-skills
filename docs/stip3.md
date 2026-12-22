@@ -88,7 +88,7 @@ The curses monitor (`tui`) stays, with no dependency, for machines without the c
 
 ## For tools and bots
 
-- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)). At the top level, `builder_sandbox` is the burner recipe the builders run in, or `null` (see [Builders in a sandbox](#builders-in-a-sandbox)). A field only changes meaning or goes away with a new `schema_version`.
+- `python3 .stip/stip.py status --json` prints the whole model the monitor draws, as JSON with a `schema_version` (1 today). It holds the run, the project's progress, every spec (status, criteria, evidence, review, cited inputs, contract and test paths, try kit, recent history), the drafts waiting for approval, and `needs_you`: what waits for the tech lead, most urgent first (`question`, `ci`, `review`, `unproven`, `changed`, `approve`, `error`, `warning`), each with the commands that settle it. Every spec also carries `ci`, the CI of its PR (see [CI on the PR](#ci-on-the-pr)), and `qa`, the results of its QA recipes, `[]` without QA (see [QA in burner](#qa-in-burner)), and `previous_builds`, its rejected builds that were set aside, `[]` without one (see [After a rejection](#after-a-rejection)). At the top level, `builder_sandbox` is the burner recipe the builders run in, or `null` (see [Builders in a sandbox](#builders-in-a-sandbox)). A field only changes meaning or goes away with a new `schema_version`.
 - `status --json` gives `tokens` next to `cost`, on every spec and at the top level: what the agent steps used, as three integers. The engine reads them from the `usage` of each agent's result (Claude Code's `--output-format json` or `stream-json`):
 
   | Key | Counts | From `usage` |
@@ -391,7 +391,7 @@ python3 .stip/stip.py promote staging --qa             # run the QA, then open o
   config.json      # base branch, runners, budgets, agent commands (commit it)
   specs/<id>/      # the approved contract, committed on the spec's branch
   drafts/<id>/     # contracts being written (ignored by git)
-  state/<id>.json  # status, attempts, cost, tokens, evidence, decisions (ignored)
+  state/<id>.json  # status, attempts, cost, tokens, evidence, decisions, previous_builds (ignored)
   state/<id>/      # PR.md (the PR's description), notes.md (the engine's notes), live.json (the agent's current action), one record per step (ignored)
   state/run.beat   # the running engine's heartbeat (ignored)
   state/events.ndjson  # the event stream, one line per state change (ignored)
@@ -416,7 +416,7 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
    - opens a draft PR with a conventional title and a public description, or writes `.stip/state/<id>/PR.md` when the repository is not on GitHub, and keeps its own notes in `.stip/state/<id>/notes.md` (see [The PR](#the-pr));
    - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget (see [CI on the PR](#ci-on-the-pr)).
-4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered.
+4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered. A rejected spec that you approve again is built again from the base branch, and its old build is kept as `rejected/<id>-<n>` (see [After a rejection](#after-a-rejection)).
 
 ## Revising a draft
 
@@ -511,6 +511,49 @@ The marks live in the spec's state (`try_checks`), and each one adds a history e
 
 `reject <id> "<why>"` adds each failed scenario and its note to the rejection it records, under your reason, then clears the marks: the next build is other code, so its scenarios are untried again.
 
+## After a rejection
+
+`reject <id> "<why>"` sends a spec back to its contract. Correct the draft (or leave it as it is), `approve <id>` again, and the next run builds the spec again, from the base branch, on a new `bot/<id>` with a new pull request. It does not continue the rejected build.
+
+**The rejected build is kept, then set aside.** Before the new build starts, the engine:
+
+1. commits the uncommitted work of the old worktree on the old branch (`chore(<id>): uncommitted work from the rejected build`);
+2. renames the old branch to the local branch `rejected/<id>-<n>`, where n is the first free number from 1, and removes its worktree;
+3. on GitHub, closes the old pull request with a comment that gives your reason, then deletes the remote `bot/<id>`.
+
+Nothing is lost: `rejected/<id>-<n>` holds every commit of the build. When the remote branch has commits the local one does not have (someone pushed to the PR's branch), the engine fetches them into the kept branch first. The kept branch is local only: it is never pushed. The build's step records, `PR.md` and `notes.md` move to `.stip/state/<id>/previous/<k>/`.
+
+**When it changes nothing.** Every check comes before the first change. The spec stays `approved`, no branch moves, nothing is closed, and the run says why, when:
+
+| The run says | What to do |
+|---|---|
+| `... have diverged` | The local and the remote `bot/<id>` each have commits the other lacks. Keep the remote's commits under a name of your own (`git fetch origin bot/<id> && git branch <name> FETCH_HEAD`), delete the remote branch, then run again. |
+| `its pull request <url> was merged` | A merged build cannot be rejected. Write a new spec for what is wrong. |
+| `an open pull request is based on it: <url>`, or `<other id> is built on it` | Another spec is stacked on the branch. Merge it, close it or reject it first. |
+| `it was pushed to GitHub, and gh cannot reach GitHub now` | Run again once `gh` works. |
+| `... the uncommitted work in <worktree> is in their way` | The remote has new commits and the worktree has changes to the same files. Commit or remove them in the worktree, then run again. |
+
+A run that stops in the middle (an outage while the pull request is closed, for example) loses nothing either: the branch is renamed before anything is touched on GitHub, and the next run finishes the job.
+
+**The state.** The spec's state gets `previous_builds`, one entry for each build set aside, oldest first, which `status --json` shows on every spec (`[]` without one):
+
+```json
+{"branch": "rejected/<id>-1", "pr": "https://github.com/<owner>/<repo>/pull/12", "rejection": "<your reason>", "at": "2026-12-22T02:14:07"}
+```
+
+`pr` is the closed pull request, or the path of the old `PR.md` when the repository is not on GitHub. `evidence`, `decisions` and `review` start empty for the new build, like its attempts and its cost: what you read in the morning is about the new build only.
+
+**Reading or deleting a rejected build.** The engine never deletes a `rejected/*` branch.
+
+```sh
+git branch --list 'rejected/*'             # the builds that were set aside
+git log <base>..rejected/<id>-1            # the commits of one
+git branch bot/<id> rejected/<id>-1        # give a build its branch back (while no bot/<id> exists)
+git branch -D rejected/<id>-1              # delete one for good: its commits are nowhere else
+```
+
+**A branch nobody rejected.** A `bot/<id>` that no rejected build explains (made by hand, or left by a state file that was deleted) is still refused: `branch bot/<id> already exists. Delete it or reject the spec.`
+
 ## QA in burner
 
 Most try scenarios of a web app are mechanical. sbx-burner has a recipe, `qa/scenarios`, that plays them in a real browser inside a sandbox and gives one verdict per scenario. A spec that asks for it gets this first pass before its PR opens, so you try by hand only what it could not settle.
@@ -524,7 +567,7 @@ Most try scenarios of a web app are mechanical. sbx-burner has a recipe, `qa/sce
 
 A recipe id is `<category>/<name>`, in lowercase letters, digits and dashes. `"qa"` absent or empty means no QA, and the spec behaves as before. `approve` exits 1, with the reason, when `qa` is not such a list, or when it is not empty and the try has no `command` or no `port`: QA needs a web app to start.
 
-**What the engine runs.** When a build is proven (green, reviewed, and green again on its final commit), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try's `command` and `scenarios` to `.stip/state/<id>/qa/try.json`, then runs:
+**What the engine runs.** When a build is proven (green, reviewed, and green on its final commit: the checks run again when the review's fix changed it), and before its PR opens, the engine runs each recipe, in order. A build that is not proven runs no QA. For one run, it writes the try's `command` and `scenarios` to `.stip/state/<id>/qa/try.json`, then runs:
 
 ```sh
 burner run <recipe> --target-app <worktree> --app-cmd <try.command> --app-port <try.port> [--app-health <try.health>] --prompt-file .stip/state/<id>/qa/try.json --runs-dir .stip/state/<id>/qa/runs --yes --json
@@ -697,6 +740,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
   - builders in a sandbox (`tests/test_stip3_builder_sandbox.py`, `tests/acceptance/builder-sandbox/`): `burner run` called through a fake `burner` for a build, a review fix and a CI fix, the patch applied, the reply and the cost, a patch that does not apply, no report, a timeout, a missing or empty patch, a park, the refusal without burner or with a malformed value, `status --json`. The files are read from the layout of a recorded real `burner run dev/agent-dev` (`tests/acceptance/sandbox-artifacts/`): the patch and the reply under `workspace/evidence/artifacts/`, a reported patch that is missing, a linked reply, patch, summary or folder. Not observed yet: a whole build through the real sbx-burner and its `dev/agent-dev` recipe with this layout;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
+  - a rejected spec built again (`tests/test_stip3_rebuild.py`, `tests/acceptance/rebuild-after-reject/`): the kept branch with the worktree's work and the remote's commits, a second rejection, the pull request closed through a fake `gh` and the remote branch deleted on a bare origin, a diverged remote, a merged pull request, a stacked one, `gh` down, a stop in the middle that the next run finishes, `previous_builds`. Not observed yet: a pull request closed on GitHub itself;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
