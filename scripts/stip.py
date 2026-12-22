@@ -2078,12 +2078,23 @@ def clean_tree(wt: Path) -> None:
 SANDBOX_NO_CHECKS = "the sandbox could not run the checks"
 # On top of the command's own time limit: the sandbox is created, the dependencies installed, the sandbox removed.
 BURNER_EXEC_SLACK_S = 600
+BURNER_NOT_READY = 3  # burner's exit code when the machine is not ready: no sbx, no login
 BURNER_EXEC_RECORD = "burner-exec.txt"  # in the runs folder: all that the last burner without a result said
 
 
 class ChecksNotRun(StipError):
     """burner gave no result for a check command. Nothing is known about the code, so the attempt
-    is neither green nor red, and another one would meet the same sandbox: the spec parks."""
+    is neither green nor red, and another one would meet the same sandbox: the spec parks.
+    `not_ready`: burner says this machine is the cause, so no builder can repair it. Otherwise the
+    builder's own change can be (dependencies that do not install). `said` is what burner printed."""
+
+    def __init__(self, why: str, not_ready: bool = False) -> None:
+        super().__init__(why)
+        self.not_ready, self.said = not_ready, ""
+
+    def for_builder(self) -> str:
+        """The reason with burner's output: a builder in a sandbox cannot open the file the reason names."""
+        return f"{self}\n```\n{self.said or '(burner printed nothing)'}\n```"
 
 
 def burner_result(out: str) -> dict | None:
@@ -2114,7 +2125,7 @@ def sandbox_check(r: Result, minutes: int) -> tuple[int, str]:
     if r.code != 0:
         # burner's own exit code, never the command's: that one is in the result
         line = burner_error_line(r.err)[0] or burner_error_line(r.out)[0] or "burner gave no message"
-        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS} (burner exec exit {r.code}): {line}")
+        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS} (burner exec exit {r.code}): {line}", r.code == BURNER_NOT_READY)
     found = burner_result(r.out) or {}
     code, timed_out = found.get("exit_code"), found.get("timed_out") is True
     known = isinstance(code, int) and not isinstance(code, bool)
@@ -2138,7 +2149,7 @@ def run_check(s: Stip, sid: str, cmd: str, wt: Path) -> tuple[dict, str]:
         return {"cmd": cmd, "code": r.code, "tail": tail(r.out + r.err), "where": "host"}, r.out + r.err
     burner = shutil.which("burner")
     if not burner:
-        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS}: {BUILDER_SANDBOX_NO_BURNER}")
+        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS}: {BUILDER_SANDBOX_NO_BURNER}", not_ready=True)
     runs_dir = s.state_dir / sid / "checks"
     minutes = max(1, math.ceil(timeout / 60))  # burner counts in whole minutes: rounded up, never less time
     line = [burner, "exec", str(wt), "--cmd", cmd, "--runs-dir", str(runs_dir), "--timeout-min", str(minutes), "--json"]
@@ -2148,6 +2159,7 @@ def run_check(s: Stip, sid: str, cmd: str, wt: Path) -> tuple[dict, str]:
     try:
         code, text = sandbox_check(r, minutes)
     except ChecksNotRun as e:
+        e.said = tail(r.err.strip() or r.out.strip())
         record = runs_dir / BURNER_EXEC_RECORD
         try:
             runs_dir.mkdir(parents=True, exist_ok=True)
@@ -2155,7 +2167,8 @@ def run_check(s: Stip, sid: str, cmd: str, wt: Path) -> tuple[dict, str]:
                               f"{now()}\n--- stdout ---\n{r.out}\n--- stderr ---\n{r.err}")
         except (OSError, ValueError):  # a folder that cannot be written, a text that cannot be encoded
             raise e from None  # the record is a help, never a second failure
-        raise ChecksNotRun(f"{e}. Full output: {os.path.relpath(record, s.root)}") from None
+        e.args = (f"{e}. Full output: {os.path.relpath(record, s.root)}",)
+        raise
     return {"cmd": cmd, "code": code, "tail": tail(text), "where": "sandbox"}, text
 
 
@@ -2260,12 +2273,28 @@ def build_to_pr(s: Stip, sid: str, st: dict) -> None:
     if st.pop("checks_pending", None):
         # parked because the sandbox could not run the checks: the work of the last attempt is
         # still there, unjudged. Its checks run before any builder is asked for more.
-        ok, ev = evaluate(s, sid, st)
-        st.setdefault("evidence", []).append(ev)
-        s.save(sid, st, f"attempt {st['attempts']}: {'green' if ok else 'red'}")
-        if not ok:
-            situation = (f"This is attempt {st['attempts'] + 1} of {st['max_attempts']}. After your last attempt "
-                         + failed_checks_note(ev))
+        situation = (f"This is attempt {st['attempts'] + 1} of {st['max_attempts']}. The engine parked this spec because "
+                     "the sandbox could not run the checks, and the tech lead answered:\n- " + "\n- ".join(answers) + "\n")
+        try:
+            ok, ev = evaluate(s, sid, st)
+        except ChecksNotRun as e:
+            # Still no verdict. One attempt per answer: a builder may repair what its own change broke,
+            # and if the checks cannot run after it either, the spec parks again.
+            if e.not_ready:
+                raise
+            if not budget_left(st):
+                e.args = (f"{e}. No builder can look into it: the spec's budget is spent",)
+                raise
+            s.save(sid, st, f"{SANDBOX_NO_CHECKS} again: a builder gets the reason")
+            situation += (f"The engine then tried the checks again on your last attempt: {e.for_builder()}\n"
+                          "burner copies the worktree into a new sandbox and installs its dependencies before it runs a "
+                          "command. If something in the worktree stops that (a lock file out of sync, a dependency that "
+                          "does not install, a link that leaves the repository), fix it. If nothing in it does, park and say why.")
+        else:
+            st.setdefault("evidence", []).append(ev)
+            s.save(sid, st, f"attempt {st['attempts']}: {'green' if ok else 'red'}")
+            if not ok:
+                situation += "The checks could run this time. After your last attempt " + failed_checks_note(ev)
     while not ok:
         if st["attempts"] >= st["max_attempts"]:
             reason = f"the attempt budget ({st['max_attempts']}) ran out"
@@ -2891,6 +2920,9 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
         extra += "\nThe tech lead answered the question parked earlier:\n- " + "\n- ".join(answers) + "\n"
     if note:
         extra += f"\nYour last CI fix was undone: {note}\n"
+    unchecked = ci.pop("unchecked", None)
+    if unchecked:
+        extra += f"\nYour CI fix before that answer was undone, because it could not be checked: {unchecked}\n"
     situation = CI_SITUATION.format(
         pr=st["pr"], n=n, max=st["max_attempts"], logs=ci_logs(s, ci.get("red_runs") or []), note=extra,
         checks="\n".join(f"- {c['name']}" + (f" ({c['link']})" if c["link"] else "") for c in red))
@@ -2940,7 +2972,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
     try:
         ok, ev = evaluate(s, sid, st)
     except ChecksNotRun as e:  # no verdict on the fix, and the next one would meet the same sandbox
-        st["question"] = str(e)
+        st["question"], ci["unchecked"] = str(e), e.for_builder()  # the next fix is told, with the answer
         ci["parked"] = True  # the answer resumes the CI fix, not the build
         back("parked", f"parked: {SANDBOX_NO_CHECKS}")
         say(f"{sid}: parked: {st['question']}")

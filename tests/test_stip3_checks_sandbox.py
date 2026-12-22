@@ -250,6 +250,58 @@ class ChecksSandboxUnitTest(SandboxLab):
         prompt = (self.step(lab, "build-2") / "prompt.md").read_text()
         self.assertIn("This is attempt 2 of 4.", prompt)
         self.assertIn("AssertionError", prompt)
+        self.assertIn("- sbx login done", prompt, "the tech lead's words reach the builder with the red checks")
+
+    def test_an_install_the_builder_broke_goes_to_a_builder_after_the_answer(self):
+        # burner exits 4 while the builder's change does not install: no answer can repair that, only a builder
+        lab = self.lab("wrong,repair", execs="lockfile")
+        lab.spec("alpha", max_attempts=4)
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], len(self.runs())), ("parked", 1, 1), st.get("history"))
+        self.assertIn("not in sync", st["question"])
+        lab.stip("answer", "alpha", "regenerate the lock file")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 2), st.get("history"))
+        prompt = (self.step(lab, "build-2") / "prompt.md").read_text()
+        self.assertIn("This is attempt 2 of 4.", prompt)
+        self.assertIn("npm ci: package.json and package-lock.json are not in sync", prompt)
+        self.assertIn("- regenerate the lock file", prompt)
+        self.assertEqual([e["acceptance"]["code"] for e in st["evidence"]], [0, 0], "no evidence for what never ran")
+
+    def test_each_answer_buys_one_attempt_while_the_checks_cannot_run(self):
+        lab = self.lab("wrong,nopatch", execs="install")
+        lab.spec("alpha", max_attempts=2)
+        lab.stip("run", check=False)
+        self.assertEqual((lab.state("alpha")["status"], len(self.runs())), ("parked", 1))
+        lab.stip("answer", "alpha", "try again")
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], len(self.runs())), ("parked", 2, 2), st.get("history"))
+        self.assertTrue(st["question"].startswith(f"{NO_CHECKS} (burner exec exit 4): "), st["question"])
+        # no attempt is left: it parks and says so, never a PR whose checks did not run
+        lab.stip("answer", "alpha", "and again")
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], len(self.runs())), ("parked", 2, 2), st.get("history"))
+        self.assertTrue(st["question"].startswith(NO_CHECKS), st["question"])
+        self.assertIn("budget", st["question"])
+
+    def test_a_sandbox_that_is_still_not_ready_spends_no_attempt(self):
+        # exit 3 is burner's "not ready": the machine, never the code
+        lab = self.lab(execs="fail,fail,ok")
+        lab.spec("alpha", max_attempts=4)
+        lab.stip("run", check=False)
+        lab.stip("answer", "alpha", "sbx login done")
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], len(self.runs())), ("parked", 1, 1), st.get("history"))
+        self.assertIn("sbx: not logged in", st["question"])
+        lab.stip("answer", "alpha", "logged in for real")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["proven"], st["attempts"]), (True, 1), st.get("history"))
 
     def test_a_spec_approved_again_starts_from_a_builder_not_from_old_checks(self):
         lab = self.lab(execs="fail,ok")
@@ -293,6 +345,14 @@ class ChecksSandboxUnitTest(SandboxLab):
                                    capture_output=True, text=True).stdout
         self.assertIn("return 42", on_origin)
         self.assertNotIn("# ci ok", on_origin)
+        # the next fix knows what became of the last one
+        lab.env["FAKE_EXEC_MODES"] = "ok"
+        lab.stip("answer", "alpha", "sbx login done")
+        lab.stip("run")
+        prompt = (self.step(lab, "ci-fix-3") / "prompt.md").read_text()
+        self.assertIn("- sbx login done", prompt)
+        self.assertIn("sbx: not logged in", prompt)
+        self.assertNotIn("unchecked", lab.state("alpha")["ci"])
 
     def test_check_runs_in_the_sandbox_and_says_when_it_cannot(self):
         lab = self.lab(execs="ok,ok,ok,fail")

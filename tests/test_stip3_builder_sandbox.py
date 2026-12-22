@@ -40,7 +40,9 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 # FAKE_EXEC_MODES is a comma-separated list, one mode per `exec` call (the last one repeats):
 #   ok        run the command and print its result
 #   pretty    the same result on several lines, after a line that is not JSON
-#   fail      burner cannot start a sandbox: a note and the error on stderr, exit 3
+#   fail      burner cannot start a sandbox: a note and the error on stderr, exit 3 (not ready)
+#   install   the dependencies of the copy do not install: the error on stderr, exit 4 (run failed)
+#   lockfile  `install` while the copy's src/ holds the wrong answer, else `ok`: the builder's own change is the cause
 #   noexec    an old burner without `exec`: the error, its usage listing, exit 2
 #   nojson    exit 0 and no result
 #   nocode    a result without an exit code
@@ -61,6 +63,12 @@ if args[:1] == ["exec"]:
         print("recipe catalog updated: a \u2192 b", file=sys.stderr)
         print("sbx: not logged in", file=sys.stderr)
         sys.exit(3)
+    if emode == "lockfile":
+        src = "".join(p.read_text() for p in Path(args[1], "src").glob("*.py"))
+        emode = "install" if "return 0" in src else "ok"
+    if emode == "install":
+        print("npm ci: package.json and package-lock.json are not in sync", file=sys.stderr)
+        sys.exit(4)
     if emode == "noexec":
         print("burner: unknown command \"exec\"", file=sys.stderr)
         print("usage: burner <command> [flags]", file=sys.stderr)
