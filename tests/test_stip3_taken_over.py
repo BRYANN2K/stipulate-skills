@@ -1,4 +1,6 @@
 """The tech lead's commands typed while a run works on the same spec: what they wrote stays."""
+import contextlib
+import io
 import json
 import shlex
 import subprocess
@@ -86,6 +88,13 @@ class TakenOverTest(unittest.TestCase):
     def typed(self, lab: Lab, *args: str) -> str:
         """The shell command of the tech lead, for a hook of the fake gh or of git."""
         return shlex.join([sys.executable, str(lab.root / ".stip/stip.py"), *args])
+
+    def once(self, lab: Lab, hook: str, command: str) -> None:
+        """A git hook of the lab that types a command of the tech lead, the first time only."""
+        path = lab.root / ".git/hooks" / hook
+        path.write_text(f"#!/bin/sh\nrm -f {shlex.quote(str(path))}\ncd {shlex.quote(str(lab.root))}\n"
+                        f"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n{{ {command}\n}} >&2\n")
+        path.chmod(0o755)
 
     def sandbox_try(self, lab: Lab) -> subprocess.Popen:
         """`try --run --sandbox` of alpha, which has read its state and waits for burner."""
@@ -235,23 +244,85 @@ if n == 3:  # after the attempt, after the review's fix, and on the final commit
         lab.stip("run")
         st = lab.state("alpha")
         self.assertEqual((st["status"], st["proven"]), ("pr", True), st["history"])
-        self.assertEqual([b["branch"] for b in st["previous_builds"]], ["rejected/alpha-1"])
+        self.assertEqual([(b["branch"], b["rejection"]) for b in st["previous_builds"]], [("rejected/alpha-1", "wrong unit")])
 
     def test_a_spec_rejected_while_its_worktree_is_made_leaves_no_branch(self):
         lab = self.lab()
         self.ci("pass")
         lab.spec("alpha")
         self.let("alpha")
-        hook = lab.root / ".git/hooks/post-checkout"
-        hook.write_text(f"#!/bin/sh\nrm -f {shlex.quote(str(hook))}\ncd {shlex.quote(str(lab.root))}\n"
-                        f"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n{self.typed(lab, 'reject', 'alpha', 'not now')} >&2\n")
-        hook.chmod(0o755)
+        self.once(lab, "post-checkout", self.typed(lab, "reject", "alpha", "not now"))
         self.assertIn("alpha: rejected by the tech lead: this run lets it go", lab.stip("run").stdout)
         self.assertEqual((lab.state("alpha")["status"], lab.calls()), ("rejected", []))
         self.assertEqual(lab.git("branch", "--list", "bot/*"), "")
         lab.stip("approve", "alpha")
         lab.stip("run")
         self.assertEqual(lab.state("alpha")["status"], "pr")
+
+    def test_a_spec_rejected_while_the_one_before_it_starts_is_not_built(self):
+        lab = self.lab()
+        self.ci("pass")
+        for sid in ("alpha", "beta"):
+            lab.spec(sid)
+            self.let(sid)
+        self.once(lab, "post-checkout", self.typed(lab, "reject", "beta", "not now"))  # alpha's worktree is being made
+        self.assertIn("beta: rejected by the tech lead: this run lets it go", lab.stip("run").stdout)
+        st = lab.state("beta")
+        self.assertEqual((st["status"], st["rejection"], st["cost_usd"], st.get("pr")), ("rejected", "not now", 0.0, None))
+        self.assertEqual((lab.state("alpha")["status"], lab.git("branch", "--list", "bot/beta")), ("pr", ""))
+
+    def test_a_spec_approved_again_while_it_starts_is_built_from_the_new_contract(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.spec("alpha")
+        self.let("alpha")
+        contract = lab.root / ".stip/drafts/alpha/contract.md"
+        self.once(lab, "post-commit", f"echo '- Decide alone: names.' >> {shlex.quote(str(contract))}\n"
+                  + self.typed(lab, "approve", "alpha"))  # the old contract was just committed in the worktree
+        self.assertIn("alpha: approved by the tech lead: this run lets it go", lab.stip("run").stdout)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 1), st["history"])
+        self.assertIn("Decide alone: names.", lab.git("show", "bot/alpha:.stip/specs/alpha/contract.md"))
+
+    def test_an_approval_that_takes_its_time_is_not_lost(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.spec("alpha")
+        self.let("alpha")
+        test = lab.root / ".stip/drafts/alpha/tests/alpha_test.py"  # the draft is edited, and its tests are slow
+        test.write_text(f"import pathlib, time\npathlib.Path({str(self.tmp / 'approve.at')!r}).write_text('')\n"
+                        f"deadline = time.time() + 60\nwhile not pathlib.Path({str(self.tmp / 'approve.go')!r}).exists() "
+                        f"and time.time() < deadline:\n    time.sleep(0.05)\n" + test.read_text())
+        approving = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "approve", "alpha"], cwd=lab.root,
+                                     env=lab.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(lambda: (approving.kill(), approving.communicate()) if approving.poll() is None else None)
+        self.wait_for((self.tmp / "approve.at").exists, "the draft tests did not start")
+        self.assertIn("the draft changed since approval", lab.stip("run").stdout)
+        self.assertEqual(lab.state("alpha")["status"], "changed")
+        (self.tmp / "approve.go").write_text("")
+        self.assertIn("Contract alpha approved.", approving.communicate(timeout=60)[0])
+        self.assertEqual((lab.state("alpha")["status"], self.events(lab)[-1]), ("approved", "approved"))
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["status"], "pr")
+
+    def test_a_review_that_ends_after_a_rejection_was_paid_for(self):
+        lab = self.lab()
+        reviewer = self.tmp / "reviewer.py"
+        reviewer.write_text(f"import os, subprocess, sys\n"
+                            f"done = subprocess.run([sys.executable, {str(FAKE)!r}, 'reviewer']).returncode\n"
+                            f"env = {{k: v for k, v in os.environ.items() if k != 'STIP_AGENT'}}\n"
+                            f"subprocess.run({self.typed(lab, 'reject', 'alpha', 'no')!r}, shell=True, check=True, stdout=2, "
+                            f"env=env, cwd={str(lab.root)!r})\nsys.exit(done)\n")
+        config = lab.root / ".stip/config.json"
+        cfg = json.loads(config.read_text())
+        cfg["agents"]["reviewer"] = [sys.executable, str(reviewer)]
+        config.write_text(json.dumps(cfg))
+        lab.spec("alpha")
+        self.let("alpha")
+        self.assertIn("alpha: rejected by the tech lead: this run lets it go", lab.stip("run").stdout)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["cost_usd"], len(lab.calls())), ("rejected", 0.02, 2))  # the build and the review
+        self.assertEqual(self.events(lab)[-1], "review: ended after the spec was rejected")
 
     def test_a_sandbox_try_started_during_the_build_keeps_the_pull_request(self):
         lab = self.lab()
@@ -379,6 +450,62 @@ class CatchUpTest(unittest.TestCase):
         disk = self.lab.state("alpha")
         self.assertEqual((disk["status"], disk["rejection"], disk["cost_usd"]), ("rejected", "wrong unit", 1.5))
         self.assertEqual([h["event"] for h in disk["history"]][-2:], ["theirs", "paid"])
+
+    def test_a_last_write_that_fails_does_not_hide_the_decision(self):
+        def disk_full(path, data):
+            raise OSError("disk full")
+
+        real = stip.write_json
+        self.addCleanup(setattr, stip, "write_json", real)
+        with self.assertRaises(stip.TakenOver), contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.s.hold("alpha", "pr"):
+                st = self.s.load("alpha")
+                self.beside(status="rejected")
+                stip.write_json = disk_full
+                stip.save_paid(self.s, "alpha", st, "a step", "a step", lambda late: None)
+        self.assertIn("alpha: not written in its state: a step: ended after the spec was rejected: disk full", out.getvalue())
+        self.assertEqual(self.lab.state("alpha")["status"], "rejected")
+
+    def test_an_approval_ends_the_hold_even_with_the_same_status(self):
+        self.beside(status="approved", hash="one", approved_at="1")
+        for again in ({"hash": "two"}, {"approved_at": "2"}):
+            with self.assertRaises(stip.TakenOver), self.s.hold("alpha", "approved"):
+                st = self.s.load("alpha")
+                self.beside(**again)
+                self.s.save("alpha", st, "started")
+        read = self.s.load("alpha")
+        self.beside(approved_at="3")
+        with self.assertRaises(stip.TakenOver), self.s.hold("alpha", "approved", read):
+            self.fail("held on a state read before the approval")
+
+    def test_the_results_of_two_qa_at_the_same_time_are_not_added_up(self):
+        with self.s.hold("alpha", "pr"):
+            st = self.s.load("alpha")
+            st["qa"].append({"recipe": "qa/scenarios", "state": "passed"})
+            self.beside(qa=[{"recipe": "qa/scenarios", "state": "failed"}])
+            self.s.save("alpha", st, "qa qa/scenarios: passed")
+        self.assertEqual(self.lab.state("alpha")["qa"], [{"recipe": "qa/scenarios", "state": "passed"}])
+
+    def test_the_tokens_of_two_steps_at_the_same_time_are_added_up(self):
+        st = self.s.load("alpha")
+        self.beside(cost_usd=1.5, tokens={"in": 100, "out": 10, "cache": 0})
+        stip.charge(st, {"cost": 0.25, "tokens": {"in": 50, "out": 5, "cache": 1}})
+        self.s.save("alpha", st, "ours")
+        disk = self.lab.state("alpha")
+        self.assertEqual((disk["cost_usd"], disk["tokens"]), (1.75, {"in": 150, "out": 15, "cache": 1}))
+
+    def test_a_changed_citation_is_not_written_over_a_decision(self):
+        self.beside(status="approved", hash="one", approved_at="1")
+        for decided in ({"status": "rejected", "rejection": "no"}, {"status": "approved", "approved_at": "2"}):
+            def stale(st, decided=decided):
+                self.beside(**decided)
+                return ["docs/x.md"]
+
+            self.s.stale_inputs = stale
+            with contextlib.redirect_stdout(io.StringIO()):
+                stip.hold_changed_inputs(self.s)
+            self.assertEqual({k: self.lab.state("alpha")[k] for k in decided}, decided)
+            self.beside(status="approved")
 
     def test_writes_at_the_same_time_are_all_kept(self):
         def answers(who: int) -> None:
