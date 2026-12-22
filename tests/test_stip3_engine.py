@@ -121,7 +121,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(st["status"], "pr")
         self.assertTrue(st["proven"])
         self.assertEqual(st["attempts"], 2)
-        self.assertEqual([e["acceptance"]["code"] == 0 for e in st["evidence"]], [False, True, True])
+        self.assertEqual([e["acceptance"]["code"] == 0 for e in st["evidence"]], [False, True])
         self.assertEqual(st["decisions"][0]["decision"], "answer() returns 42")
         self.assertAlmostEqual(st["cost_usd"], 0.03)
         steps = sorted(p.name for p in (lab.root / ".stip/state/alpha/steps").iterdir())

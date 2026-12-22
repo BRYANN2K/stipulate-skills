@@ -1956,6 +1956,165 @@ End your reply with this JSON object, alone on the last lines:
 """
 
 
+# ---------- a rejected build is set aside ------------------------------------------
+# A spec that was built, rejected and approved again is built again from the base branch. Its old
+# build is kept first: the branch bot/<id> becomes the local branch rejected/<id>-<n>, with the
+# uncommitted work of its worktree and the commits of the remote branch; then its pull request is
+# closed and the remote branch deleted. Every check comes before the first change, and each step
+# can be done again: a run that stops in the middle loses nothing, and the next run finishes.
+
+# What a build leaves in a spec's state: the next build starts without it.
+BUILD_KEYS = ("branch", "worktree", "base", "base_commit", "spec_commit", "started_at", "finished_at",
+              "evidence", "decisions", "review", "pr", "pr_error", "pr_title", "proven", "unproven_reason",
+              "diff_lines", "question", "answers", "error", "notes_error", "last_try", "try_checks", "ci", "qa",
+              "rejection", "set_aside")
+BUILD_FILES = ("steps", "PR.md", "notes.md")  # the build's records under .stip/state/<id>/
+
+
+def rejected_build(st: dict, branch: str) -> bool:
+    """True when the state explains the branch: the spec was built on it, then rejected."""
+    return bool(st.get("rejection")) and st.get("branch") == branch
+
+
+def ref_tip(s: Stip, ref: str) -> str:
+    return git(s.root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
+
+
+def contains(s: Stip, tip: str, ancestor: str) -> bool:
+    return run(["git", "merge-base", "--is-ancestor", ancestor, tip], s.root).code == 0
+
+
+def has_origin(s: Stip) -> bool:
+    return run(["git", "remote", "get-url", "origin"], s.root).code == 0
+
+
+def remote_tip(s: Stip, branch: str) -> str:
+    """The commit of the branch on origin, fetched so it can be compared and kept; '' without one."""
+    p = run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], s.root, timeout=GH_TIMEOUT)
+    if p.code != 0:
+        raise StipError(f"git ls-remote origin {branch} failed:\n{p.err.strip()}")
+    tip = p.out.split()[0] if p.out.strip() else ""
+    if tip:
+        f = run(["git", "fetch", "-q", "--no-tags", "origin", f"refs/heads/{branch}"], s.root, timeout=GH_TIMEOUT)
+        if f.code != 0:
+            raise StipError(f"git fetch origin {branch} failed:\n{f.err.strip()}")
+    return tip
+
+
+def pr_state(s: Stip, pr: str) -> str:
+    """OPEN, CLOSED or MERGED."""
+    p = run(["gh", "pr", "view", pr, "--json", "state,mergedAt"], s.root, timeout=GH_TIMEOUT)
+    if p.code != 0:
+        raise StipError(f"gh pr view {pr} failed:\n{p.err.strip()}")
+    try:
+        data = json.loads(p.out)
+        return "MERGED" if data.get("mergedAt") else str(data["state"]).upper()
+    except (ValueError, TypeError, KeyError, AttributeError) as e:
+        raise StipError(f"gh pr view {pr} gave unreadable output: {e}") from e
+
+
+def free_name(taken, name) -> tuple[int, str]:
+    """The first n from 1 whose name is not taken."""
+    n = 1
+    while taken(name(n)):
+        n += 1
+    return n, name(n)
+
+
+def set_aside(s: Stip, sid: str, st: dict) -> None:
+    """Keep the rejected build of a spec that was approved again, and clear it from the state.
+    Raises, with nothing changed, when the build cannot be kept whole or is still in use."""
+    branch, rejection = st["branch"], st["rejection"]
+    wt = Path(st.get("worktree") or s.worktree(sid))
+    stop = f"{sid}: not started, its rejected build on {branch} stays as it is: "
+    pr = str(st.get("pr") or "")
+    online, github = pr.startswith("http"), on_github(s)
+    if not github and (online or ref_tip(s, f"refs/remotes/origin/{branch}")):
+        raise StipError(stop + "it was pushed to GitHub, and gh cannot reach GitHub now.")
+    # 1. the checks: nothing is changed before the last one
+    state = ""
+    if github:
+        state = pr_state(s, pr) if online else ""
+        if state == "MERGED":
+            raise StipError(stop + f"its pull request {pr} was merged. A merged build cannot be rejected: "
+                                   "write a new spec for what is wrong.")
+        based = prs_based_on(s, branch)
+        if based:
+            raise StipError(stop + f"an open pull request is based on it: {', '.join(based)}. "
+                                   "Merge or close it first.")
+    stacked = [x["id"] for x in s.all_states() if x.get("base") == branch and x["id"] != sid
+               and x.get("status") not in {"merged", "rejected"} and not rejected_build(x, x.get("branch", ""))]
+    if stacked:
+        raise StipError(stop + f"{', '.join(stacked)} is built on it. Merge or reject it first.")
+    remote = remote_tip(s, branch) if github and has_origin(s) else ""
+    kept = str((st.get("set_aside") or {}).get("branch") or "")
+    local = ref_tip(s, f"refs/heads/{branch}")
+    if local and kept and ref_tip(s, f"refs/heads/{kept}"):
+        kept = ""  # the name went to another branch since: take the next one
+    if not local and not (kept and ref_tip(s, f"refs/heads/{kept}")):
+        kept = ""  # the branch was deleted by hand: only the remote one, if any, is left to keep
+    holder = f"refs/heads/{branch}" if local else f"refs/heads/{kept}" if kept else ""
+    held = ref_tip(s, holder) if holder else ""
+    behind = bool(remote and held and remote != held and not contains(s, held, remote))
+    if behind and not contains(s, remote, held):
+        raise StipError(stop + f"{holder[len('refs/heads/'):]} and origin/{branch} have diverged: each has commits "
+                               f"the other does not have. Bring them together by hand (for example "
+                               f"`git branch <name> {remote[:12]}`, then delete the remote branch), then run again.")
+    # 2. the local branch: the remote's commits, the worktree's work, then the new name
+    live = (wt / ".git").exists()
+    if behind and local and live:
+        p = run(["git", "merge", "-q", "--ff-only", remote], wt)
+        if p.code != 0:
+            raise StipError(stop + f"origin/{branch} has commits the local branch does not have, and the uncommitted "
+                                   f"work in {wt} is in their way:\n{tail(p.err.strip(), 500)}")
+    elif behind:
+        git(s.root, "update-ref", holder, remote, held)
+    if local and live:
+        commit_leftovers(wt, sid, "the rejected build")
+    if local or (remote and not holder):
+        if not kept:
+            _, kept = free_name(lambda b: bool(ref_tip(s, f"refs/heads/{b}")), lambda n: f"rejected/{sid}-{n}")
+            st["set_aside"] = {"branch": kept}
+            s.save(sid, st, f"setting the rejected build aside as {kept}")
+        if local and live:
+            git(s.root, "worktree", "remove", "--force", str(wt))
+        git(s.root, "worktree", "prune")
+        if local:
+            git(s.root, "branch", "-m", branch, kept)
+        else:
+            git(s.root, "branch", kept, remote)
+    # 3. GitHub: only now that every commit is on the kept branch
+    if github and state == "OPEN":
+        where = f"the local branch `{kept}` of the tech lead's repository" if kept else "no branch: it was deleted by hand"
+        comment = (f"Stip closed this pull request: the tech lead rejected this build, then approved the spec "
+                   f"again, so `{sid}` is built again from `{st.get('base') or s.base}` in a new pull request.\n\n"
+                   f"**Reason of the rejection**\n\n{rejection}\n\nThe commits of this build are kept on {where}.")
+        p = run(["gh", "pr", "close", pr, "--comment", comment], s.root, timeout=GH_TIMEOUT)
+        if p.code != 0:
+            raise StipError(stop + f"gh pr close {pr} failed:\n{tail(p.err.strip(), 500)}")
+    if remote:
+        if not (kept and contains(s, ref_tip(s, f"refs/heads/{kept}"), remote)):
+            raise StipError(stop + f"origin/{branch} is not held by {kept or 'a kept branch'}.")
+        p = run(["git", "push", "-q", "origin", "--delete", branch], s.root, timeout=GH_TIMEOUT)
+        if p.code != 0:
+            raise StipError(stop + f"git push origin --delete {branch} failed:\n{tail(p.err.strip(), 500)}")
+    # 4. the state: the build's records move aside, the new build starts empty
+    records = s.state_dir / sid
+    old = [records / name for name in BUILD_FILES if (records / name).exists()]
+    if old:
+        _, name = free_name(lambda d: (records / "previous" / d).exists(), str)
+        (records / "previous" / name).mkdir(parents=True)
+        for path in old:
+            path.rename(records / "previous" / name / path.name)
+        if pr and not online and (records / "previous" / name / Path(pr).name).is_file():
+            pr = str((records / "previous" / name / Path(pr).name).relative_to(s.root))
+    st.setdefault("previous_builds", []).append({"branch": kept, "pr": pr, "rejection": rejection, "at": now()})
+    for key in BUILD_KEYS:
+        st.pop(key, None)
+    s.save(sid, st, f"rejected build kept as {kept}" if kept else "rejected build cleared: its branch was gone")
+    say(f"{sid}: the rejected build is kept as {kept}" if kept else f"{sid}: the rejected build had no branch left")
+
+
 def start_spec(s: Stip, sid: str) -> dict:
     """Create the spec's branch and worktree with the approved contract and
     tests committed, or reopen a resumed spec. Runs in the main thread."""
@@ -1972,6 +2131,9 @@ def start_spec(s: Stip, sid: str) -> dict:
     unmerged = [d for d in st.get("depends_on", []) if states.get(d, {}).get("status") != "merged"]
     base = f"bot/{unmerged[0]}" if unmerged else s.base
     branch, wt = f"bot/{sid}", s.worktree(sid)
+    if rejected_build(st, branch):
+        set_aside(s, sid, st)
+    st.pop("rejection", None)  # of a draft that was never built: it is not about the build that starts now
     if git(s.root, "branch", "--list", branch):
         raise StipError(f"{sid}: branch {branch} already exists. Delete it or reject the spec.")
     git(s.root, "worktree", "add", "-q", "-b", branch, str(wt), base)
@@ -2183,7 +2345,7 @@ def build_spec(s: Stip, sid: str) -> None:
         say(f"{sid}: not proven: {reason}")
         st["unproven_reason"] = reason
     review_spec(s, sid, st, proven=ok)
-    if ok:
+    if ok and git(wt, "rev-parse", "HEAD") != ev["head"]:  # the review's fix moved the branch
         ok, ev = evaluate(s, sid, st)  # evidence on the final commit
         st.setdefault("evidence", []).append(ev)
         if not ok:
