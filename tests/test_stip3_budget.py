@@ -78,8 +78,7 @@ class BudgetPureTest(unittest.TestCase):
                        {"metrics": {"cost_usd": float("inf")}}, {"metrics": {"cost_usd": float("nan")}}):
             self.assertEqual(stip.report_cost(report), 0.0, report)
 
-
-    def test_a_ci_fix_is_held_only_while_the_branch_stays_as_the_engine_left_it(self):
+    def test_a_held_ci_fix_waits_while_someone_works_in_the_worktree_and_ends_once_they_committed(self):
         with tempfile.TemporaryDirectory() as tmp:
             wt = Path(tmp)
 
@@ -96,28 +95,34 @@ class BudgetPureTest(unittest.TestCase):
             git("init", "-q", "-b", "bot/alpha")
             git("config", "commit.gpgsign", "false")
             base, fix = commit("base"), commit("fix")
+            git("update-ref", stip.held_ref("alpha"), fix)
+            git("reset", "-q", "--hard", base)
             events: list[str] = []
-            s = types.SimpleNamespace(save=lambda sid, st, event: events.append(event))
+            s = types.SimpleNamespace(root=wt, state_dir=wt / ".git/state", save=lambda sid, st, event: events.append(event))
+            st = {"id": "alpha", "worktree": str(wt), "branch": "bot/alpha", "attempts": 2, "max_attempts": 2,
+                  "ci": {"state": "fail", "paused_fix": {"from": base, "head": fix, "attempt": 2}}}
 
-            def held():
-                st = {"worktree": str(wt), "branch": "bot/alpha",
-                      "ci": {"paused_fix": {"from": base, "head": fix, "attempt": 2}}}
-                with contextlib.redirect_stdout(io.StringIO()):
-                    return stip.held_fix(s, "alpha", st), st
+            def held() -> dict | None:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    return stip.held_fix(s, "alpha", st)
 
-            fix_held, st = held()
-            self.assertEqual((fix_held["head"], events), (fix, []))
-            self.assertTrue(stip.budget_left({**st, "attempts": 2, "max_attempts": 2}), "a paid fix was reported as abandoned")
-            git("update-ref", "refs/remotes/origin/bot/alpha", fix)  # someone pushed the branch
-            fix_held, st = held()
-            self.assertEqual((fix_held, "paused_fix" in st["ci"]), (None, False))
-            git("update-ref", "-d", "refs/remotes/origin/bot/alpha")
-            commit("human")  # someone committed on top of the held fix
-            fix_held, st = held()
-            self.assertEqual((fix_held, "paused_fix" in st["ci"]), (None, False))
-            self.assertEqual(events, ["ci fix no longer held: the branch moved since the pause"] * 2)
-            self.assertTrue((wt / "human.txt").exists() and (wt / "fix.txt").exists(), "the worktree was reset")
-            self.assertFalse(stip.budget_left({**st, "attempts": 2, "max_attempts": 2}))
+            self.assertEqual((held()["head"], stip.worktree_in_use(st), events), (fix, "", []))
+            self.assertTrue(stip.budget_left(st), "a paid fix was reported as abandoned")
+            self.assertIn("a tested fix waits for its review", stip.ci_label(st))
+            git("switch", "-q", "-c", "mine")
+            self.assertEqual((held()["head"], stip.worktree_in_use(st)), (fix, "mine is checked out there"))
+            git("switch", "-q", "bot/alpha")
+            commit("human")
+            (wt / "more.txt").write_text("not committed yet")
+            self.assertEqual((held()["head"], stip.worktree_in_use(st)), (fix, "1 uncommitted change(s) there"))
+            commit("more")  # the branch is theirs now: the hold ends, and nothing of theirs is touched
+            self.assertIsNone(held())
+            self.assertNotIn("paused_fix", st["ci"])
+            self.assertEqual(events, ["ci fix dropped: the branch moved since the pause"])
+            self.assertEqual(git("for-each-ref", "refs/stip"), "")
+            self.assertEqual(sorted(x.name for x in wt.glob("*.txt")), ["base.txt", "human.txt", "more.txt"])
+            self.assertFalse(stip.budget_left(st))
+            self.assertNotIn("waits for its review", stip.ci_label(st))
 
 
 class BudgetTest(unittest.TestCase):
@@ -378,6 +383,12 @@ class BudgetCiTest(unittest.TestCase):
         return subprocess.run(["git", "--git-dir", str(self.gh_dir / "origin.git"), "show", "bot/alpha:src/alpha.py"],
                               capture_output=True, text=True).stdout
 
+    def head(self, lab: Lab) -> str:
+        return lab.git("-C", lab.state("alpha")["worktree"], "rev-parse", "HEAD")
+
+    def held_refs(self, lab: Lab) -> str:
+        return lab.git("for-each-ref", "--format=%(refname)", "refs/stip")
+
     def fixes(self, lab: Lab) -> int:
         return len([c for c in lab.calls() if c["role"] == "builder" and c["ci_fix"]])
 
@@ -400,7 +411,10 @@ class BudgetCiTest(unittest.TestCase):
         self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], self.fixes(lab)), ("pr", 2, "fail", 1))
         self.assertEqual(self.events(lab)[-1], PAUSED.format("0.025"))
         self.assertNotIn("# ci ok", self.on_origin(), "an unreviewed fix was pushed")
-        self.assertIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text(), "the paid fix was dropped")
+        self.assertIn("# ci ok", lab.git("show", "refs/stip/held/alpha:src/alpha.py"), "the paid fix was dropped")
+        self.assertEqual(self.head(lab), lab.git("rev-parse", "origin/bot/alpha"),
+                         "try, qa and check would run a commit that is not the PR's")
+        self.assertIn("CI fail: test (a tested fix waits for its review)", lab.stip("status").stdout)
         self.assertEqual(self.reviews(lab), 1)
         self.assertTrue(stip.budget_left(st), "the held fix used the last attempt: the next run still moves the spec")
 
@@ -413,21 +427,49 @@ class BudgetCiTest(unittest.TestCase):
         self.assertEqual(self.reruns(), 1, "a commit got a second rerun, or the held fix a rerun of the old result")
         self.assertNotIn("paused_fix", st["ci"])
         self.assertEqual(st["ci"]["last_fix"]["review"]["verdict"], "ok")
+        self.assertEqual((self.head(lab), self.held_refs(lab)), (lab.git("rev-parse", "origin/bot/alpha"), ""))
 
-    def test_a_held_ci_fix_is_dropped_when_the_ci_passes_without_it(self):
+    def test_a_held_ci_fix_never_touches_what_someone_changes_in_the_worktree(self):
         lab = self.lab(0.025)
         lab.stip("run")
         self.assertIn("paused_fix", lab.state("alpha")["ci"])
-        self.scenario([{**RED, "bucket": "pass"}])  # the tech lead turned the CI green meanwhile
+        wt = Path(lab.state("alpha")["worktree"])
+        mine = {wt / "src/alpha.py": "def answer():\n    return 42  # mine\n", wt / "notes.txt": "mine\n"}
+        for path, text in mine.items():  # the tech lead fixes the CI there: a tracked edit and a new file
+            path.write_text(text)
         self.set_budget(lab, 1)
+        waits = "ci fix waits: someone works in its worktree"
+        for _ in range(2):  # the CI is still red: the fix waits for them, and the history says it once
+            self.assertIn("alpha: the tested CI fix still waits for its review: 2 uncommitted change(s) there",
+                          lab.stip("run").stdout)
+            self.assertEqual({p: p.read_text() for p in mine}, mine)
+            self.assertEqual((self.events(lab).count(waits), self.fixes(lab), self.reviews(lab)), (1, 1, 1))
+            self.assertEqual(self.held_refs(lab), "refs/stip/held/alpha")
+        self.scenario([{**RED, "bucket": "pass"}])  # then the CI passes without the fix
         lab.stip("run")
         st = lab.state("alpha")
         self.assertEqual((st["status"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", "pass", 0))
         self.assertNotIn("paused_fix", st["ci"])
-        self.assertNotIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text(), "an unreviewed fix stayed")
+        self.assertEqual({p: p.read_text() for p in mine}, mine)
+        self.assertEqual((self.head(lab), self.held_refs(lab)), (lab.git("rev-parse", "origin/bot/alpha"), ""))
         self.assertNotIn("# ci ok", self.on_origin())
         self.assertEqual(self.reviews(lab), 1)
         self.assertIn("ci fix dropped: the CI passed without it", self.events(lab))
+
+    def test_a_held_ci_fix_is_not_in_the_merge_and_accept_says_so(self):
+        lab = self.lab(0.025)
+        lab.stip("run")
+        gh = self.gh_dir / "bin" / "gh"  # this gh also merges
+        gh.write_text(gh.read_text().replace('elif a[:2] == ["pr", "create"]:', '''elif a[:2] in (["pr", "view"], ["pr", "list"]):
+    print("{}" if a[1] == "view" else "[]")
+elif a[:2] in (["pr", "ready"], ["pr", "merge"], ["pr", "edit"]):
+    pass
+elif a[:2] == ["pr", "create"]:'''))
+        self.assertEqual(self.held_refs(lab), "refs/stip/held/alpha")
+        p = lab.stip("accept", "alpha")
+        self.assertIn("Warning: a CI fix of alpha still waits for its review: the merge goes without it.", p.stderr)
+        self.assertEqual((lab.state("alpha")["status"], self.held_refs(lab)), ("merged", ""))
+        self.assertNotIn("paused_fix", lab.state("alpha")["ci"])
 
 
 if __name__ == "__main__":

@@ -1347,6 +1347,7 @@ def cmd_approve(s: Stip, a) -> None:
                "criteria": contract_criteria(contract), "group": spec.get("group") or a.id,
                "inputs": recorded})
     st.pop("changed_inputs", None)
+    release_held_fix(s, a.id, st)
     st.pop("ci", None)  # a spec approved again starts over: the CI of its old PR is not its CI
     st.pop("qa", None)  # nor is the QA of its old build
     st.pop("paused", None)  # nor does it continue where the daily budget paused its old build
@@ -2660,7 +2661,8 @@ def ci_failed(ci: dict) -> list[str]:
 
 def ci_label(st: dict) -> str:
     red = ci_failed(st.get("ci") or {})
-    return f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
+    return (f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
+            + (" (a tested fix waits for its review)" if (st.get("ci") or {}).get("paused_fix") else ""))
 
 
 def ci_open(st: dict) -> bool:
@@ -2775,8 +2777,8 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
     while True:
         state = wait_ci(s, sid, st)
         if state != "fail":
-            if state in {"pass", "none"} and held_fix(s, sid, st):
-                drop_held_fix(s, sid, st)
+            if state in {"pass", "none"}:
+                drop_held_fix(s, sid, st, "the CI passed without it")
             return
         names = ", ".join(ci_failed(ci))
         head = git(wt, "rev-parse", "HEAD")
@@ -2815,6 +2817,12 @@ def follow_ci(s: Stip, sid: str, st: dict, answers: list[str] | None = None) -> 
             if answers and not held:  # no builder got the tech lead's answer yet: the next run still owes it
                 ci["parked"] = True
                 write_json(s.state_path(sid), st)
+            return
+        busy = worktree_in_use(st) if held else ""
+        if busy:
+            save_once(s, sid, st, "ci fix waits: someone works in its worktree")
+            say(f"{sid}: the tested CI fix still waits for its review: {busy} ({st['worktree']}). "
+                f"Commit or undo it on {st['branch']}, and the next run goes on")
             return
         outcome, note = ci_fix(s, sid, st, note, answers)
         if outcome in {"parked", "stop"}:
@@ -2906,6 +2914,12 @@ def review_fix(s: Stip, sid: str, st: dict, before: str, names: str) -> dict:
     return review
 
 
+def save_once(s: Stip, sid: str, st: dict, event: str) -> None:
+    """Save the state with `event`, unless it is already the last one: a wait that many runs find is told once."""
+    if ((st.get("history") or [{}])[-1]).get("event") != event:
+        s.save(sid, st, event)
+
+
 def pause_ci(s: Stip, sid: str, st: dict, what: str) -> bool:
     """Called before an agent step on an open PR. True when the daily budget is spent: the
     spec stays `pr`, and the next run with budget left reads its CI and goes on from there.
@@ -2914,62 +2928,76 @@ def pause_ci(s: Stip, sid: str, st: dict, what: str) -> bool:
     if not hit:
         return False
     s.budget_hit = hit
-    event = paused_event(hit[1])
-    if ((st.get("history") or [{}])[-1]).get("event") != event:
-        s.save(sid, st, event)
+    save_once(s, sid, st, paused_event(hit[1]))
     say(f"{sid}: {what}: the daily budget (${usd(hit[1])}) is spent")
     return True
 
 
-def held_fix(s: Stip, sid: str, st: dict) -> dict | None:
-    """The CI fix that waits for its review, while the worktree still ends on it and it was
-    not pushed. Once someone committed on the branch or pushed it, the hold is over: the
-    branch is theirs, so nothing is reset and the CI is followed as for any other commit."""
-    ci = st.get("ci") or {}
-    held = ci.get("paused_fix")
-    if not held:
-        return None
+# A CI fix that the daily budget stopped before its review is paid for, green and unreviewed. It
+# waits on a private ref, never pushed, and the worktree goes back to the PR's commit: `try`, `qa`
+# and `check` run what the PR holds, and a tech lead can work there. `ci.paused_fix` says which
+# commit waits and on which one it stands.
+
+def held_ref(sid: str) -> str:
+    return f"refs/stip/held/{sid}"
+
+
+def worktree_in_use(st: dict) -> str:
+    """What someone is doing in the spec's worktree, so that the engine leaves it alone; empty when
+    it is as the engine left it. Only asked while a fix is held: the engine left the tree clean then."""
     wt = Path(st["worktree"])
-    head = str(held.get("head") or "")
-    pushed = run(["git", "merge-base", "--is-ancestor", head, f"refs/remotes/origin/{st['branch']}"], wt).code == 0
-    if head and git(wt, "rev-parse", "HEAD") == head and not pushed:
-        return held
-    ci.pop("paused_fix")
-    s.save(sid, st, "ci fix no longer held: the branch moved since the pause")
-    say(f"{sid}: the CI fix that waited for its review is no longer held: the branch moved since the pause")
-    return None
+    branch = git(wt, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch != st["branch"]:
+        return f"{'a detached commit' if branch == 'HEAD' else branch} is checked out there"
+    changed = git(wt, "status", "--porcelain").splitlines()
+    return f"{len(changed)} uncommitted change(s) there" if changed else ""
 
 
-def drop_held_fix(s: Stip, sid: str, st: dict) -> None:
-    """The CI passed without the fix that waited for its review: the fix goes, so that no
-    unreviewed commit stays in the worktree for a later push to carry. Call it only for a
-    fix `held_fix` still gives."""
+def held_fix(s: Stip, sid: str, st: dict) -> dict | None:
+    """The CI fix that waits for its review. It lasts while its branch stays on the PR's commit, or
+    while someone works in the worktree. Once they committed there, the fix no longer fits: it is
+    dropped, and the CI is followed as for any other commit."""
+    held = (st.get("ci") or {}).get("paused_fix")
+    if held and not worktree_in_use(st) and git(Path(st["worktree"]), "rev-parse", "HEAD") != held["from"]:
+        drop_held_fix(s, sid, st, "the branch moved since the pause")
+        return None
+    return held
+
+
+def release_held_fix(s: Stip, sid: str, st: dict) -> dict | None:
+    """End the hold, if there is one, and return it. The worktree is not touched."""
     held = (st.get("ci") or {}).pop("paused_fix", None)
+    if held:
+        git(s.root, "update-ref", "-d", held_ref(sid), check=False)
+    return held
+
+
+def drop_held_fix(s: Stip, sid: str, st: dict, why: str) -> None:
+    """Give up the fix that waited for its review, if there is one, and say why."""
+    held = release_held_fix(s, sid, st)
     if not held:
         return
-    wt = Path(st["worktree"])
-    git(wt, "reset", "-q", "--hard", held["from"])
-    git(wt, "clean", "-q", "-fd")
-    st["ci"]["last_fix"] = {"at": now(), "attempt": held.get("attempt"), "kept": False,
-                            "why": "the CI passed without it"}
+    st["ci"]["last_fix"] = {"at": now(), "attempt": held["attempt"], "kept": False, "head": held["head"], "why": why}
     write_notes(s, sid, st, (st.get("evidence") or [None])[-1], bool(st.get("proven")))
-    s.save(sid, st, "ci fix dropped: the CI passed without it")
-    say(f"{sid}: CI fix dropped: the CI passed without it")
+    s.save(sid, st, f"ci fix dropped: {why}")
+    say(f"{sid}: CI fix dropped ({held['head'][:10]}): {why}")
 
 
 def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) -> tuple[str, str]:
     """One builder attempt at the red CI. Returns (outcome, why): `pushed`,
     `undone` (with the reason, for the next attempt), `parked`, or `stop`
     when the fix could not be pushed, or waits for the daily budget before its
-    review. A fix that waited that way is taken up again at its checks."""
+    review. A fix that waited that way is taken up again at its checks: the
+    caller made sure that nobody works in the worktree (`worktree_in_use`)."""
     ci, wt = st["ci"], Path(st["worktree"])
     red = [c for c in ci["checks"] if c["bucket"] in CI_RED and ci_counts(ci, c)]
     names = ", ".join(c["name"] for c in red)
-    held = ci.pop("paused_fix", None)
+    held = release_held_fix(s, sid, st)
     if held:
         before, n, outside = held["from"], held["attempt"], list(held.get("outside") or [])
         st["status"], ci["fix_from"] = "building", before  # interrupted, it restarts from this commit too
         s.save(sid, st, f"ci fix, attempt {n}: continued at its review")
+        git(wt, "reset", "-q", "--keep", held["head"])
         say(f"{sid}: CI red ({names}): the fix of attempt {n} goes to its review")
     else:
         before = git(wt, "rev-parse", "HEAD")
@@ -3035,13 +3063,12 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
         return undo(f"the engine ran the checks after it and they failed:\n```\n{failure_text(ev)}\n```")
     hit = budget_spent(s)
     if hit:
-        # The builder's fix is paid for and green: it stays in the worktree, unpushed, and the
-        # next run with budget left has it reviewed before anything reaches the PR.
+        # The builder's fix is paid for and green: it is kept aside, unpushed, and the next run
+        # with budget left has it reviewed before anything reaches the PR.
         s.budget_hit = hit
-        ci.pop("fix_from", None)
+        git(wt, "update-ref", held_ref(sid), ev["head"])
         ci["paused_fix"] = {"at": now(), "from": before, "head": ev["head"], "attempt": n, "outside": outside}
-        st["status"] = "pr"
-        s.save(sid, st, paused_event(hit[1]))
+        back("pr", paused_event(hit[1]))
         say(f"{sid}: the review of the CI fix waits: the daily budget (${usd(hit[1])}) is spent")
         return "stop", ""
     review = review_fix(s, sid, st, before, names)
@@ -3705,6 +3732,8 @@ def cmd_accept(s: Stip, a) -> None:
         target = st["base"] = s.base
     if not st.get("proven"):
         print(f"Warning: {a.id} is NOT PROVEN. You are merging it on your own judgement.", file=sys.stderr)
+    if (st.get("ci") or {}).get("paused_fix"):
+        print(f"Warning: a CI fix of {a.id} still waits for its review: the merge goes without it.", file=sys.stderr)
     for q in st.get("qa") or []:
         if isinstance(q, dict) and q.get("state") in ("unavailable", "error"):
             print(f"Warning: QA {q.get('recipe')} gave no verdict on {a.id} ({q['state']}: "
@@ -3738,6 +3767,7 @@ def cmd_accept(s: Stip, a) -> None:
         git(s.root, "merge", "--no-ff", "-q", st["branch"], "-m", title, *(["-m", why] if why else []))
         git(s.root, "worktree", "remove", "--force", st["worktree"], check=False)
     git(s.root, "branch", "-D", st["branch"], check=False)
+    release_held_fix(s, a.id, st)
     st["status"] = "merged"
     if failed_qa:  # only with a reason
         s.save(a.id, st, f"merged with a failed QA ({', '.join(q['recipe'] for q in failed_qa)}): {reason}")

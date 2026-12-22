@@ -655,7 +655,7 @@ A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` to
 
 - **A spec in progress stops before that step.** It keeps its worktree, its branch, its attempts and its evidence. Its history gets `paused: the daily budget ($25) is spent`, and it waits with the status `resume`. `status` says where it stopped, for instance `paused before its review: the next run with daily budget left continues it`.
 - **A spec that has not started stays `approved`.**
-- **An open PR whose CI is red stays `pr`.** Its CI is still read, which costs nothing, and its history gets the same `paused:` line once; the fix waits. When the budget runs out between a CI fix and the review of that fix, the fix stays in the spec's worktree, tested and unpushed: nothing reaches the PR before it is reviewed. The engine holds it only while the branch stays as it left it. Once someone commits on that branch or pushes it, the branch is theirs: the engine resets nothing, the history says `ci fix no longer held: the branch moved since the pause`, and the CI is followed as for any other commit.
+- **An open PR whose CI is red stays `pr`.** Its CI is still read, which costs nothing, and its history gets the same `paused:` line once; the fix waits. The budget can also run out between a CI fix and the review of that fix: see [A CI fix held before its review](#a-ci-fix-held-before-its-review).
 - **The run ends as usual and exits 0.** After the status it prints `daily budget spent: $25.43 of $25 today`. A run started while the budget is spent prints the same line and starts no agent step. Amounts are written without trailing zeros.
 
 **The next run with budget left continues, it does not start over.** That is the next day's run, or the next run after you raise `daily_budget_usd`. Each paused spec goes on from the step it stopped before:
@@ -667,7 +667,7 @@ A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` to
 | The fix round of the review | Gives the review's findings their fix round, without a second review. |
 | A QA recipe | Plays that recipe and the ones after it, keeps the results of the ones already played, then opens the PR. No builder runs again. |
 | A CI fix | Reads the CI again and starts the fix if it is still red. |
-| The review of a CI fix | Tests the fix again, has it reviewed, then pushes it. If the CI passed meanwhile without it, the fix is dropped: its history says `ci fix dropped: the CI passed without it`. |
+| The review of a CI fix | Reads the CI again and, if it is still red, tests the held fix again, has it reviewed, then pushes it. |
 
 **What you start yourself runs anyway.** `qa <id>`, `promote <target> --qa` and `revise <id>` are started by a person: they run whatever the budget says, and their cost counts in today's spend.
 
@@ -675,7 +675,21 @@ A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` to
 
 **A run can go over the budget by the steps already running.** A step's cost is known only when it ends. The steps that run when the budget is reached finish, so the day can end over the budget by at most what those steps cost: up to `max_parallel` of them. A QA recipe is one step here: when its first run fails, the second run that must reproduce the failure is not held back. Set the budget with that margin in mind. For the same reason, a spec that was starting when the budget ran out can pause before its first attempt: it then has its worktree and its branch, and waits as `resume` with 0 attempts instead of `approved`.
 
-**Turning it off.** Remove `daily_budget_usd` from the config. The next run continues the paused specs. To go back to an engine from before the daily budget, do that first and let one run finish: an older engine does not know the pause, so it would start a paused spec's attempts again, and push a held CI fix without its review.
+**Turning it off.** Remove `daily_budget_usd` from the config. The next run continues the paused specs. To go back to an engine from before the daily budget, do that first and let one run finish: an older engine does not know the pause, so it would start a paused spec's attempts again, and pay for a new CI fix where one is held.
+
+### A CI fix held before its review
+
+Nothing reaches the PR before it is reviewed. When the budget runs out once a CI fix is made and tested, the fix waits outside the worktree, on the ref `refs/stip/held/<id>` of your repository, which is never pushed. The worktree goes back to the PR's commit, so `try`, `check` and `qa <id>` run what the PR holds. `status` shows `CI fail: <check> (a tested fix waits for its review)`, and `git show refs/stip/held/<id>` shows the fix.
+
+You can work in the worktree meanwhile, for instance to fix the CI yourself. The engine resets and cleans nothing there while a fix is held:
+
+| What the next run with budget left finds | What it does |
+|---|---|
+| The CI passes. | Drops the held fix. The history says `ci fix dropped: the CI passed without it`. |
+| The CI is red, and the worktree has uncommitted changes or another branch checked out. | Leaves the worktree and the held fix as they are, prints why, and exits as usual. The history says `ci fix waits: someone works in its worktree`, once. Commit or undo your changes, and the run after that goes on. A file that `check` or `try` left there counts as a change too, unless git ignores it. |
+| The CI is red, and you committed in the worktree. | Drops the held fix, since the branch is no longer the one it was made for. The history says `ci fix dropped: the branch moved since the pause`, and the CI is followed as for any other commit. |
+
+`accept` merges the PR as it is on GitHub: it warns that the held fix is not in the merge, then drops it. The commit of a dropped fix is in the spec's state, as `ci.last_fix.head`.
 
 ## Project inputs
 
@@ -749,7 +763,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - QA at promotion (`tests/test_stip3_promote_qa.py`, `tests/acceptance/promote-qa/`): `promote --qa` through a fake `burner`, the frozen commit and its removal, the project inputs given as prompt files, a failure that reproduces, burner absent, the refusals, the body and `promote --json`. Not observed yet: a promotion QA through the real sbx-burner and its `ux/` and `qa/a11y` recipes;
   - builders in a sandbox (`tests/test_stip3_builder_sandbox.py`, `tests/acceptance/builder-sandbox/`): `burner run` called through a fake `burner` for a build, a review fix and a CI fix, the patch applied, the reply and the cost, a patch that does not apply, no report, a timeout, a missing or empty patch, a park, the refusal without burner or with a malformed value, `status --json`. The files are read from the layout of a recorded real `burner run dev/agent-dev` (`tests/acceptance/sandbox-artifacts/`): the patch and the reply under `workspace/evidence/artifacts/`, a reported patch that is missing, a linked reply, patch, summary or folder. Not observed yet: a whole build through the real sbx-burner and its `dev/agent-dev` recipe with this layout;
   - the revision of a draft (`tests/acceptance/revise/`, `ReviseTest` in `tests/test_stip3_engine.py`): comments and their place, a deleted comment, a revision by a scripted define agent and by the builder, the diff, a second revision, the undo, an approved spec that needs a new approval, the failures that change nothing, files outside the draft restored with a copy kept and the human's own left, a comment added while a revision runs, a second revision, an undo and a delete refused meanwhile, an agent and a started spec refused. Not observed yet: a revision by the real Claude Code agent;
-  - the daily budget (`tests/test_stip3_budget.py`, `tests/acceptance/daily-budget/`): the spend read from the step records and the QA costs of the day, a run that starts nothing, a pause before an attempt, the review, its fix round, a QA recipe, a CI fix and the review of a CI fix, each continued by the next run without starting over, a held CI fix dropped when the CI passed without it, `qa <id>`, `promote --qa` and `revise` that run anyway and count, a budget that is not a number, `run --dry-run` and `status --json`. All with the scripted agent, a fake `burner` and a fake `gh`. Not observed yet: a real night stopped by the budget and continued the next day;
+  - the daily budget (`tests/test_stip3_budget.py`, `tests/acceptance/daily-budget/`): the spend read from the step records and the QA costs of the day, a run that starts nothing, a pause before an attempt, the review, its fix round, a QA recipe, a CI fix and the review of a CI fix, each continued by the next run without starting over, a held CI fix kept off the worktree, left waiting while someone works there, and dropped when the CI passed without it, the branch moved or the PR was accepted, `qa <id>`, `promote --qa` and `revise` that run anyway and count, a budget that is not a number, `run --dry-run` and `status --json`. All with the scripted agent, a fake `burner` and a fake `gh`. Not observed yet: a real night stopped by the budget and continued the next day;
   - project inputs (`tests/test_stip3_inputs.py`): citations recorded at approval, cited texts in the prompts, the lock, and a changed citation that stops a spec;
   - the CI on the PR (`tests/acceptance/ci-fix/`, `CiTest` in `tests/test_stip3_engine.py`): the wait, the required checks, the rerun, a fix pushed to the same PR and reviewed on its own diff, changes outside the spec undone, a fix undone for red tests or a finding, a park and its answer, a spent budget, a dependent that waits, a later run. All through a fake `gh` and a bare origin. Not observed yet: the loop against a real GitHub repository, in particular how soon GitHub lists the checks of a new commit and replaces the result of a rerun;
   - the monitor: live activity and cost from a streaming agent, the snapshot, and the full screen in a pseudo-terminal.
