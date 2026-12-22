@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 var ansiTestRE = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
@@ -259,5 +260,57 @@ func TestTheCostRowShowsTheAgentsTimeAndTheTotal(t *testing.T) {
 	view := plain(m)
 	if want := "COST      $2.56 · try 1/6 · agents 41 min · total 1 h 05 min"; !strings.Contains(view, want) {
 		t.Errorf("the detail lacks %q:\n%s", want, view)
+	}
+}
+
+// highlighted is what a view's cursor line shows on the selection background.
+func highlighted(t *testing.T, view string) string {
+	t.Helper()
+	for _, line := range strings.Split(view, "\n") {
+		if !strings.Contains(line, "❯") {
+			continue
+		}
+		var on strings.Builder
+		bg, at := "", 0
+		for _, m := range append(ansiTestRE.FindAllStringIndex(line, -1), []int{len(line), len(line)}) {
+			if bg == "36;36;36" {
+				on.WriteString(line[at:m[0]])
+			}
+			code := line[m[0]:m[1]]
+			if _, rgb, ok := strings.Cut(code, "48;2;"); ok {
+				bg = strings.TrimSuffix(rgb, "m")
+			} else if code == "\x1b[0m" {
+				bg = ""
+			}
+			at = m[1]
+		}
+		return on.String()
+	}
+	t.Fatalf("no row under the cursor:\n%s", view)
+	return ""
+}
+
+// The colours of a row (its mark, its reason, its PR number) once cut the
+// highlight after two cells.
+func TestTheRowUnderTheCursorIsHighlightedAcrossItsList(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+
+	home := v2(t, "")
+	live := v2(t, "")
+	live.scr = scrLive
+	live.live = &liveModel{id: "beta", sel: -1, steps: []stepInfo{{name: "01-build-1", seconds: 274}, {name: "02-review-1", seconds: 61}}}
+	for name, c := range map[string]struct {
+		view string
+		row  string
+		w    int
+	}{
+		"home": {home.View(), "❯ ◆ beta     review", lipgloss.Width(home.homeList(40, 0)[1])},
+		"live": {live.View(), "❯ ✓ 02-review-1    1:01", 26},
+	} {
+		got := highlighted(t, c.view)
+		if !strings.HasPrefix(got, c.row) || lipgloss.Width(got) < c.w {
+			t.Errorf("%s highlights %q, want %q over %d cells or more", name, got, c.row, c.w)
+		}
 	}
 }

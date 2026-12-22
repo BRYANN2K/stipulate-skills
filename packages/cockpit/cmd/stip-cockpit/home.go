@@ -437,12 +437,13 @@ func (m model) homeList(w, h int) []string {
 		}
 		for _, it := range g.items {
 			mark, note := m.rowMark(it)
-			row := mark + " " + padRight(truncate(it.id, nameW), nameW) + " " + ellipsis(note, w-nameW-5)
+			name := padRight(truncate(it.id, nameW), nameW)
+			note = ellipsis(note, w-nameW-5)
 			if n == m.home.row {
 				at = len(lines)
-				lines = append(lines, sel(w, "❯ "+row))
+				lines = append(lines, sel(w, mark+" "+sBold.Render(name)+" "+note))
 			} else {
-				lines = append(lines, "  "+row)
+				lines = append(lines, "  "+mark+" "+name+" "+note)
 			}
 			n++
 		}

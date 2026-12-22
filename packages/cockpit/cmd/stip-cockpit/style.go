@@ -63,14 +63,9 @@ func box(width int, body string) string {
 	return sBox.Width(width - 2).Render(body)
 }
 
-// sel renders the highlighted row of a list across the given width.
-func sel(width int, s string) string {
-	pad := width - lipgloss.Width(s)
-	if pad > 0 {
-		s += strings.Repeat(" ", pad)
-	}
-	return sSel.Render(s)
-}
+// sel renders the row under a list's cursor, "❯", highlighted across the
+// given width.
+func sel(width int, row string) string { return selRow(sText.Render("❯ ")+row, width) }
 
 var resetRE = regexp.MustCompile(`\x1b\[0?m`)
 

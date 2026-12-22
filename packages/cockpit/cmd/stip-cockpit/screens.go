@@ -177,7 +177,7 @@ func (m model) viewLive() string {
 		}
 		row := mark + " " + padRight(truncate(st.name, 14), 14) + " " + sDim.Render(meta)
 		if i == shown && l.focus == 0 {
-			sl = append(sl, sel(stepsW-4, "❯ "+row))
+			sl = append(sl, sel(stepsW-4, row))
 		} else if i == shown {
 			sl = append(sl, sText.Render("› ")+row)
 		} else {
