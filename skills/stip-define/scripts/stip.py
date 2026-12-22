@@ -2077,7 +2077,7 @@ def burner_result(out: str) -> dict | None:
             return found
         try:
             obj, end = dec.raw_decode(out, i)
-        except ValueError:
+        except (ValueError, RecursionError):  # not JSON from here, or nested too deep to be a result
             i += 1
             continue
         if isinstance(obj, dict) and "exit_code" in obj:
@@ -2133,7 +2133,7 @@ def run_check(s: Stip, sid: str, cmd: str, wt: Path) -> tuple[dict, str]:
             runs_dir.mkdir(parents=True, exist_ok=True)
             record.write_text(f"$ {shlex.join(line)}\nexit {r.code}{' (stopped by the engine)' if r.timed_out else ''}, "
                               f"{now()}\n--- stdout ---\n{r.out}\n--- stderr ---\n{r.err}")
-        except OSError:
+        except (OSError, ValueError):  # a folder that cannot be written, a text that cannot be encoded
             raise e from None  # the record is a help, never a second failure
         raise ChecksNotRun(f"{e}. Full output: {os.path.relpath(record, s.root)}") from None
     return {"cmd": cmd, "code": code, "tail": tail(text), "where": "sandbox"}, text

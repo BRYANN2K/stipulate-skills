@@ -41,6 +41,10 @@ class SandboxResultTest(unittest.TestCase):
         with self.assertRaises(stip.ChecksNotRun):
             stip.sandbox_check(burner_said(out=result(output_tail="x", install={"exit_code": 0})), 10)
 
+    def test_output_nested_too_deep_to_read_is_passed_over(self):
+        out = '{"a":' * 3000 + "\n" + result(exit_code=1, output_tail="real")
+        self.assertEqual(stip.sandbox_check(burner_said(out=out), 10), (1, "real"))
+
     def test_the_last_result_on_stdout_is_burners(self):
         out = result(exit_code=0, output_tail="printed by the command") + "\n" + result(exit_code=1, output_tail="real")
         self.assertEqual(stip.sandbox_check(burner_said(out=out), 10), (1, "real"))

@@ -45,8 +45,6 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 #   nojson    exit 0 and no result
 #   nocode    a result without an exit code
 #   timeout   a result that says the command was stopped at its time limit, with no exit code
-#   timeout0  the same, with exit code 0
-#   mirror    the result, and burner's own exit code is the command's
 FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
@@ -99,12 +97,12 @@ if args[:1] == ["exec"]:
               "seconds": 0.1, "output_tail": (p.stdout + p.stderr)[-4000:]}
     if emode == "nocode":
         del result["exit_code"]
-    if emode in ("timeout", "timeout0"):
-        result.update(exit_code=0 if emode == "timeout0" else None, timed_out=True)
+    if emode == "timeout":
+        result.update(exit_code=None, timed_out=True)
     if emode == "pretty":
         print("recipe catalog updated: a \u2192 b")
     print(json.dumps(result, indent=2 if emode == "pretty" else None))
-    sys.exit(p.returncode if emode == "mirror" else 0)
+    sys.exit(0)
 log = Path(os.environ["FAKE_BURNER_LOG"])
 calls = len(log.read_text().splitlines()) if log.exists() else 0
 with log.open("a") as f:
