@@ -12,6 +12,7 @@ import tempfile
 import time
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -129,7 +130,8 @@ class BudgetPureTest(unittest.TestCase):
             git("update-ref", stip.held_ref("alpha"), fix)
             git("reset", "-q", "--hard", base)
             events: list[str] = []
-            s = types.SimpleNamespace(root=wt, state_dir=wt / ".git/state", save=lambda sid, st, event: events.append(event))
+            s = types.SimpleNamespace(root=wt, state_dir=wt / ".git/state", save=lambda sid, st, event: events.append(event),
+                                      spec_json=lambda sid, folder: {"files": ["src/"], "docs": ["more.txt"]})
             st = {"id": "alpha", "worktree": str(wt), "branch": "bot/alpha", "attempts": 2, "max_attempts": 2,
                   "ci": {"state": "fail", "paused_fix": {"from": base, "head": fix, "attempt": 2}}}
 
@@ -137,15 +139,17 @@ class BudgetPureTest(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     return stip.held_fix(s, "alpha", st)
 
-            self.assertEqual((held()["head"], stip.worktree_in_use(st), events), (fix, "", []))
+            (wt / "app.log").write_text("of a try\n")  # no file of the spec: it is nobody's work
+            self.assertEqual((held()["head"], stip.worktree_in_use(s, "alpha", st), events), (fix, "", []))
+            (wt / "app.log").unlink()
             self.assertTrue(stip.budget_left(st), "a paid fix was reported as abandoned")
             self.assertIn("a tested fix waits for its review", stip.ci_label(st))
             git("switch", "-q", "-c", "mine")
-            self.assertEqual((held()["head"], stip.worktree_in_use(st)), (fix, "mine is checked out there"))
+            self.assertEqual((held()["head"], stip.worktree_in_use(s, "alpha", st)), (fix, "mine is checked out there"))
             git("switch", "-q", "bot/alpha")
             commit("human")
             (wt / "more.txt").write_text("not committed yet")
-            self.assertEqual((held()["head"], stip.worktree_in_use(st)), (fix, "1 uncommitted change(s) there"))
+            self.assertEqual((held()["head"], stip.worktree_in_use(s, "alpha", st)), (fix, "1 uncommitted change(s) there"))
             commit("more")  # the branch is theirs now: the hold ends, and nothing of theirs is touched
             self.assertIsNone(held())
             self.assertNotIn("paused_fix", st["ci"])
@@ -159,9 +163,9 @@ class BudgetPureTest(unittest.TestCase):
     def repo(self, wt: Path, *steps: list[str]):
         """A worktree of alpha, and `git` in it, after these git commands."""
         def git(*args: str) -> str:
-            return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=wt, env={**os.environ, **GIT_ENV},
-                                  capture_output=True, text=True, check=True).stdout.strip()
-        for args in (["init", "-q", "-b", "bot/alpha"], ["commit", "-q", "--allow-empty", "-m", "build"], *steps):
+            return subprocess.run(["git", *args], cwd=wt, capture_output=True, text=True, check=True).stdout.strip()
+        for args in (["init", "-q", "-b", "bot/alpha"], ["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"],
+                     ["config", "commit.gpgsign", "false"], ["commit", "-q", "--allow-empty", "-m", "build"], *steps):
             git(*args)
         return types.SimpleNamespace(root=wt), {"id": "alpha", "worktree": str(wt), "branch": "bot/alpha"}, git
 
@@ -178,6 +182,38 @@ class BudgetPureTest(unittest.TestCase):
             self.assertEqual(stip.settle(s, "alpha", st, True, proven), (True, proven), "its branch did not move")
             self.assertEqual((git("rev-parse", "mine"), (wt / "mine.txt").exists()), (head, True), "the engine touched another branch")
 
+    def test_what_changed_inside_a_submodule_is_nobodys_work_and_no_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib, wt = Path(tmp) / "lib", Path(tmp) / "wt"
+            lib.mkdir()
+            wt.mkdir()
+            (lib / "cache").write_text("empty\n")
+            self.repo(lib, ["add", "-A"], ["commit", "-q", "-m", "cache"])
+            s, st, git = self.repo(wt, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "lib"], ["commit", "-q", "-m", "lib"])
+            s.spec_json = lambda sid, folder: {"files": ["lib"]}
+            (wt / "lib/cache").write_text("by the checks\n")
+            head = git("rev-parse", "HEAD")
+            self.assertTrue(git("status", "--porcelain"))
+            self.assertEqual(stip.worktree_in_use(s, "alpha", st), "")
+            stip.commit_leftovers(wt, "alpha", "attempt 1")
+            self.assertEqual(git("rev-parse", "HEAD"), head)
+
+    def test_a_merge_leaves_the_worktree_when_nothing_can_be_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, wt = Path(tmp) / "repo", Path(tmp) / "wt"
+            root.mkdir()
+            s, st, git = self.repo(root, ["switch", "-q", "-c", "dev"], ["worktree", "add", "-q", str(wt), "bot/alpha"])
+            st["worktree"] = str(wt)
+            (wt / "mine.txt").write_text("notes\n")
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                with unittest.mock.patch.object(stip, "keep_swept", side_effect=stip.StipError("no space left")):
+                    stip.remove_worktree(s, "alpha", st)
+                self.assertEqual((wt / "mine.txt").read_text(), "notes\n")
+                stip.remove_worktree(s, "alpha", st)
+            self.assertIn("is not removed: no space left", err.getvalue())
+            self.assertEqual((wt.exists(), git("show", "refs/stip/swept/alpha:mine.txt")), (False, "notes"))
+
     def test_what_git_cannot_add_stops_no_sweep(self):
         with tempfile.TemporaryDirectory() as tmp:
             wt = Path(tmp)
@@ -185,7 +221,7 @@ class BudgetPureTest(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(wt / "nested")], check=True)  # with no commit, git refuses to add it
             (wt / "typed.txt").write_text("notes\n")
             with contextlib.redirect_stdout(io.StringIO()):
-                stip.sweep(s, "alpha", wt, "the checks")
+                stip.sweep(s, "alpha", wt, "after the checks")
             self.assertEqual(git("show", "refs/stip/swept/alpha:typed.txt"), "notes")
             self.assertEqual(((wt / "typed.txt").exists(), (wt / "nested/.git").exists()), (False, True))
 
@@ -379,7 +415,7 @@ class BudgetTest(unittest.TestCase):
         code.write_text(code.read_text() + "# an hour of the tech lead\n")
         (wt / "mine.txt").write_text("notes\n")
         self.set_budget(lab, 1)
-        why = "paused before its review, and someone works in its worktree: 2 uncommitted change(s) there"
+        why = "paused before its review, and someone works in its worktree: 1 uncommitted change(s) there"
         self.assertIn(why, lab.stip("run").stdout)
         self.assertEqual((lab.state("alpha")["status"], self.roles(lab)), ("resume", ["builder"]))
         self.assertIn("an hour of the tech lead", code.read_text(), "the review cleaned the tech lead's work")
@@ -392,6 +428,19 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "bot/alpha"), "the evidence is on another commit")
         self.assertIn("an hour of the tech lead", lab.git("show", "bot/alpha:src/alpha.py"))
         self.assertIn("checked again, its branch moved during the pause: green", self.events(lab, "alpha"))
+
+    def test_a_log_left_during_a_pause_is_not_reviewed(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        log = Path(lab.state("alpha")["worktree"]) / "app.log"
+        log.write_text("of a try\n")
+        reviewer_that_also(lab, self.tmp, f"assert not pathlib.Path({str(log)!r}).exists(), 'the reviewer sees it'")
+        self.set_budget(lab, 1)
+        self.assertIn("1 uncommitted change(s) swept out of its worktree after the pause", lab.stip("run").stdout)
+        self.assertEqual((lab.state("alpha")["status"], lab.state("alpha")["review"]["verdict"]), ("pr", "ok"))
+        self.assertEqual(self.swept(lab, "app.log"), "of a try")
 
     def test_a_red_commit_made_during_a_pause_goes_back_to_a_builder(self):
         lab = Lab(self.tmp, daily_budget_usd=0.015)
@@ -529,6 +578,29 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual((st["status"], st["proven"], len(st["qa"])), ("pr", True, 2), st["history"])
         self.assertNotIn("app.db", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
         self.assertEqual(len(st["evidence"]), 1, "the build was checked again for a file of its QA")
+
+    def test_a_commit_made_during_the_checks_is_not_the_one_they_checked(self):
+        lab = Lab(self.tmp, check=f"[ -e {self.tmp / 'once'} ] || {{ touch {self.tmp / 'once'}; "
+                                  "echo 'def answer(): return 0' > src/alpha.py; git commit -qam 'by hand'; }")
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["unproven_reason"]), ("pr", False, "the final commit failed the checks"))
+        self.assertEqual([e["acceptance"]["code"] for e in st["evidence"]], [0, 1])
+
+    def test_a_repository_the_checks_make_is_neither_in_the_pr_nor_an_error(self):
+        for commit in ("", " && git -C fixture commit -q --allow-empty -m x"):
+            with self.subTest(commit=bool(commit)), tempfile.TemporaryDirectory(dir=self.tmp) as tmp:
+                lab = Lab(Path(tmp), check=f"[ -e fixture ] || {{ git init -q fixture{commit}; }}")
+                lab.spec("alpha")
+                lab.plan(alpha=["right"])
+                out = lab.stip("run").stdout
+                st = lab.state("alpha")
+                self.assertEqual((st["status"], st["proven"], len(st["evidence"])), ("pr", True, 1), st.get("error"))
+                self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "bot/alpha"))
+                self.assertNotIn("fixture", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
+                self.assertNotIn("swept", out, "nothing left the worktree")
 
     def test_a_commit_made_during_the_qa_is_checked_before_the_pr(self):
         for code, proven in (("alpha.py", False), ("other.py", True)):
@@ -783,7 +855,7 @@ class BudgetCiTest(unittest.TestCase):
         self.assertEqual((self.events(lab).count(PAUSED.format("0.015")), self.fixes(lab)), (1, 0))
 
         self.set_budget(lab, 0.025)  # enough for the fix, not for its review
-        lab.stip("run")
+        self.assertNotIn("swept", lab.stip("run").stdout, "the fix that waits has its own ref")
         st = lab.state("alpha")
         self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], self.fixes(lab)), ("pr", 2, "fail", 1))
         self.assertEqual(self.events(lab)[-1], PAUSED.format("0.025"))
@@ -859,13 +931,44 @@ class BudgetCiTest(unittest.TestCase):
         (wt / "docs/alpha.md").write_text("an hour of the tech lead\n")
         (wt / "mine.txt").write_text("notes\n")
         self.set_budget(lab, 1)
-        self.assertIn("alpha: CI red (test), its fix waits: 2 uncommitted change(s) there", lab.stip("run").stdout)
+        for _ in range(2):
+            self.assertIn("alpha: CI red (test), its fix waits: 1 uncommitted change(s) there", lab.stip("run").stdout)
+            self.assertIn("CI fail: test (its fix waits: someone works in its worktree: 1 uncommitted change(s) there)", lab.stip("status").stdout)
         self.assertEqual((self.fixes(lab), lab.state("alpha")["attempts"]), (0, 1))
         self.assertEqual(((wt / "mine.txt").read_text(), (wt / "docs/alpha.md").read_text()), ("notes\n", "an hour of the tech lead\n"))
-        lab.git("-C", str(wt), "checkout", "-q", "docs/alpha.md")
-        (wt / "mine.txt").unlink()
-        lab.stip("run")
-        self.assertEqual((lab.state("alpha")["ci"]["state"], self.fixes(lab)), ("pass", 1))
+        lab.git("-C", str(wt), "checkout", "-q", "docs/alpha.md")  # what is left is none of the spec's files
+        self.assertIn("1 uncommitted change(s) swept out of its worktree before its CI fix", lab.stip("run").stdout)
+        st = lab.state("alpha")
+        self.assertEqual((st["ci"]["state"], self.fixes(lab), "waits" in st["ci"]), ("pass", 1, False))
+        self.assertEqual(lab.git("show", "refs/stip/swept/alpha:mine.txt"), "notes")
+        self.assertNotIn("mine.txt", lab.git("ls-tree", "-r", "--name-only", "origin/bot/alpha"))
+
+    def committed_during_the_ci_review(self, answer: int) -> tuple[Lab, str]:
+        """A run whose first CI fix is under review when someone commits code that answers `answer`."""
+        lab, seen = self.lab(1), self.tmp / "reviews"
+        code = f"def answer():\n    return {answer}  # by hand\n# ci ok\n"
+        reviewer_that_also(lab, self.tmp, f"""
+seen = pathlib.Path({str(seen)!r})
+seen.write_text((seen.read_text() if seen.exists() else '') + 'x')
+if seen.read_text() == 'xx':  # the first review was the build's
+    pathlib.Path('src/alpha.py').write_text({code!r})
+    subprocess.run(['git', 'commit', '-qam', 'by hand, during the review'], check=True)""")
+        out = lab.stip("run").stdout
+        st = lab.state("alpha")
+        self.assertEqual((st["ci"]["state"], st["proven"]), ("pass", True), st["history"])
+        self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "origin/bot/alpha"))
+        return lab, out
+
+    def test_a_red_commit_made_during_the_review_of_a_ci_fix_is_not_pushed(self):
+        lab, out = self.committed_during_the_ci_review(0)
+        self.assertEqual((self.fixes(lab), "by hand" in self.on_origin()), (2, False))
+        self.assertIn("alpha: 2 commit(s) swept out of its worktree after its CI fix, attempt 2, kept on refs/stip/swept/alpha", out)
+        self.assertIn("ci fix undone: someone committed on the branch meanwhile, and the checks failed after that:", self.events(lab))
+
+    def test_a_green_commit_made_during_the_review_of_a_ci_fix_goes_with_it(self):
+        lab, _ = self.committed_during_the_ci_review(42)
+        self.assertEqual((self.fixes(lab), "by hand" in self.on_origin()), (1, True))
+        self.assertEqual(lab.state("alpha")["ci"]["last_fix"]["head"], lab.git("rev-parse", "bot/alpha"))
 
     def test_a_spec_waits_while_another_branch_is_checked_out_in_its_worktree(self):
         lab = self.lab(0.005)
@@ -984,7 +1087,7 @@ class BudgetCiTest(unittest.TestCase):
         self.set_budget(lab, 1)
         waits = "ci fix waits: someone works in its worktree"
         for _ in range(2):  # the CI is still red: the fix waits for them, and the history says it once
-            self.assertIn("alpha: the tested CI fix still waits for its review: 2 uncommitted change(s) there",
+            self.assertIn("alpha: the tested CI fix still waits for its review: 1 uncommitted change(s) there",
                           lab.stip("run").stdout)
             self.assertEqual({p: p.read_text() for p in mine}, mine)
             self.assertEqual((self.events(lab).count(waits), self.fixes(lab), self.reviews(lab)), (1, 1, 1))
