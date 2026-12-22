@@ -7,7 +7,8 @@ then runs the build itself. Each spec gets its own branch and worktree. Each
 attempt is one fresh agent process. The engine runs the tests and counts the
 attempts, has a fresh reviewer read the diff, and opens a draft pull request
 with the evidence. On GitHub it then follows the PR's CI: it reruns a red
-check once, then has a builder fix it within the spec's budget.
+check once, then has a builder fix it within the spec's budget. A job GitHub
+never gave a machine is rerun until it runs: it is not a red check.
 Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
 
@@ -79,6 +80,7 @@ DEFAULT_CONFIG = {
     "test_timeout_s": 600,
     "ci_poll_s": 60,
     "ci_wait_s": 1800,
+    "ci_no_machine_reruns": 8,
     "qa_timeout_minutes": 60,
     "agents": {"builder": CLAUDE, "reviewer": CLAUDE + ["--model", "sonnet"]},
 }
@@ -657,6 +659,7 @@ class Stip:
             self.state_dir.mkdir(parents=True, exist_ok=True)
         self.events_path = self.state_dir / "events.ndjson"
         self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
+        self.no_machine_reruns: dict[str, int] = {}  # per spec, for this command: see follow_ci
         self.held = threading.local()  # the spec this thread works on, and the status it left it with: see hold
 
     def draft(self, sid: str) -> Path:
@@ -2292,6 +2295,7 @@ def set_aside(s: Stip, sid: str, st: dict, base: str) -> None:
         if pr and not online and (records / "previous" / name / Path(pr).name).is_file():
             pr = str((records / "previous" / name / Path(pr).name).relative_to(s.root))
     st.setdefault("previous_builds", []).append({"branch": kept, "pr": pr, "rejection": rejection, "at": now()})
+    s.no_machine_reruns.pop(sid, None)  # they were for the closed pull request
     for key in BUILD_KEYS:
         st.pop(key, None)
     s.save(sid, st, f"rejected build kept as {kept}" if kept else "rejected build cleared: its branch was gone")
@@ -2804,7 +2808,9 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
 # ---------- the PR's CI ---------------------------------------------------------------
 # After the draft PR, the spec's worker follows its checks on GitHub: it waits
 # for them, reruns a red one once, then has a builder fix it within the spec's
-# budget. Only `gh pr checks`, `gh run rerun` and `gh run view` are used.
+# budget. A job GitHub never gave a machine has no verdict: its run is rerun
+# until it gets one. Only `gh pr checks`, `gh run rerun`, `gh run view` and
+# `gh api repos/<owner>/<repo>/actions/jobs/<job>` are used.
 
 CI_FIELDS = "name,state,bucket,link,workflow"  # only name, bucket and link are relied on
 CI_RED = {"fail", "cancel"}
@@ -2813,6 +2819,7 @@ CI_LOG_TAIL = 6000  # characters of each failed run's log that go into the fix p
 CI_LOG_RUNS = 3
 GH_TIMEOUT = 120
 RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+JOB_LINK = re.compile(r"//[^/]+/([\w.-]+)/([\w.-]+)/actions/runs/\d+/job/(\d+)")
 
 CI_SITUATION = """This spec is built and its draft PR is open ({pr}), but the PR's CI is red. This is attempt {n} of {max}: a CI fix counts in the spec's budget.
 
@@ -2864,6 +2871,30 @@ def ci_label(st: dict) -> str:
     return f"CI {ci_state(st)}" + (f": {', '.join(red)}" if ci_state(st) == "fail" and red else "")
 
 
+def never_started(s: Stip, link: str) -> bool:
+    """True when the job a check's link names ended without a machine: GitHub
+    says it is completed, with no runner name and no step. False when the link
+    names no job, or when GitHub's answer cannot be read: the check stays red."""
+    m = JOB_LINK.search(link)
+    if not m:
+        return False
+    r = run(["gh", "api", f"repos/{m.group(1)}/{m.group(2)}/actions/jobs/{m.group(3)}"], s.root, timeout=GH_TIMEOUT)
+    try:
+        job = json.loads(r.out) if r.code == 0 else None
+    except ValueError:
+        return False
+    return (isinstance(job, dict) and job.get("status") == "completed"
+            and "runner_name" in job and not job["runner_name"] and job.get("steps") == [])
+
+
+def no_machine_only(ci: dict) -> bool:
+    """True when the counted checks wait for nothing but a machine: none runs, none is really red."""
+    waiting = ci.get("no_machine") or []
+    return bool(waiting) and not any(
+        ci_counts(ci, c) and (c["bucket"] in CI_RED or (c["bucket"] == "pending" and c["name"] not in waiting))
+        for c in ci["checks"])
+
+
 def ci_open(st: dict) -> bool:
     """A PR whose CI a run still has to read: pending, or red (a fix needs budget, a read does not)."""
     return (st.get("status") == "pr" and str(st.get("pr", "")).startswith("http")
@@ -2904,32 +2935,54 @@ def merge_checks(listed: list[dict], required: set[str]) -> tuple[list[dict], li
 
 
 def read_ci(s: Stip, pr: str) -> dict | str:
-    """The PR's checks now: {"checks", "counted", "red_runs"}, or what gh said when it could not be read."""
+    """The PR's checks now: {"checks", "counted", "red_runs", "no_machine", "no_machine_runs"},
+    or what gh said when it could not be read. A counted red check whose job never
+    started is `pending` and named in `no_machine`; `no_machine_runs` are the runs
+    of such jobs that are over, so that GitHub accepts to rerun them."""
     listed, err = gh_checks(s, pr, required=False)
     if listed is None:
         if "no checks reported" not in err.lower():
             return err
         listed = []
     if not listed:
-        return {"checks": [], "counted": "all", "red_runs": []}
+        return {"checks": [], "counted": "all", "red_runs": [], "no_machine": [], "no_machine_runs": []}
     needed, err = gh_checks(s, pr, required=True)
     if needed is None and "no required checks" not in err.lower():
         return err
     required = {str(c["name"]) for c in needed or []}
+    asked: dict[str, bool] = {}  # link -> its job never started; each job is read once per reading
+    for c in listed:
+        link = str(c.get("link") or "")
+        if c.get("bucket") in CI_RED and (not required or str(c["name"]) in required):
+            if link not in asked:
+                asked[link] = never_started(s, link)
+            if asked[link]:
+                c["bucket"] = "pending"  # no verdict yet: it is not red
+    idle = [link for link, never in asked.items() if never]
+    busy = {m.group(1) for c in listed if c.get("bucket") == "pending" and c.get("link") not in idle
+            and (m := RUN_ID.search(str(c.get("link") or "")))}
     checks, runs = merge_checks(listed, required)
-    return {"checks": checks, "counted": "required" if required else "all", "red_runs": runs}
+    return {"checks": checks, "counted": "required" if required else "all", "red_runs": runs,
+            "no_machine": [c["name"] for c in checks if c["link"] in idle],
+            "no_machine_runs": [i for i in dict.fromkeys(RUN_ID.search(link).group(1) for link in idle) if i not in busy]}
 
 
 def checks_state(ci: dict) -> str:
+    """`pending` while a counted check runs, then `fail` when one is really red. A CI
+    whose only open checks wait for a machine is `pending` too: it has no verdict."""
     counted = [c for c in ci["checks"] if ci_counts(ci, c)]
-    if any(c["bucket"] == "pending" for c in counted):
+    waiting = ci.get("no_machine") or []
+    if any(c["bucket"] == "pending" and c["name"] not in waiting for c in counted):
         return "pending"
-    return "fail" if any(c["bucket"] in CI_RED for c in counted) else "pass"
+    if any(c["bucket"] in CI_RED for c in counted):
+        return "fail"
+    return "pending" if waiting else "pass"
 
 
 def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
-    """Read the PR's checks every `ci_poll_s` until no counted check is pending
-    or `ci_wait_s` runs out. Returns the state, or None when gh never answered."""
+    """Read the PR's checks every `ci_poll_s` until no counted check runs
+    or `ci_wait_s` runs out. Returns the state, or None when gh never answered.
+    `pending` comes back at once when the checks only wait for a machine."""
     ci = st["ci"]
     poll, limit = max(0.05, float(s.cfg["ci_poll_s"])), float(s.cfg["ci_wait_s"])
     grace = min(CI_GRACE_S, limit)
@@ -2937,7 +2990,8 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
     while True:
         got = read_ci(s, st["pr"])
         waited = time.time() - start
-        before = json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True)
+        seen = lambda: json.dumps([ci.get("state"), ci.get("checks"), ci.get("error"), ci.get("no_machine")], sort_keys=True)
+        before = seen()
         if isinstance(got, str):
             ci["error"] = tail(got, 500)
         else:
@@ -2949,11 +3003,13 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
             ci["state"] = checks_state(ci) if ci["checks"] else ("pending" if waited < grace else "none")
             if passed_at and ci["state"] == "pass":
                 ci["at"] = passed_at  # still green: `at` stays the time it was first seen passing (time.total)
-        if json.dumps([ci.get("state"), ci.get("checks"), ci.get("error")], sort_keys=True) != before:
-            s.save(sid, st, ci_label(st) if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
+        if seen() != before:
+            idle = ci.get("no_machine") if ci["state"] == "pending" else None
+            label = ci_label(st) + (f": no machine for {', '.join(idle)}" if idle else "")
+            s.save(sid, st, label if not ci.get("error") else f"ci not read: {ci['error'].splitlines()[0][:120]}")
         else:
             s.write(sid, st)  # only the time of the reading moved: no event
-        if answered and ci["state"] != "pending":
+        if answered and (ci["state"] != "pending" or no_machine_only(ci)):
             return ci["state"]
         if waited >= limit or (not answered and waited >= grace):
             say(f"{sid}: {'CI still pending' if answered else 'CI not read: ' + ci.get('error', '')[:200]}"
@@ -2964,19 +3020,23 @@ def wait_ci(s: Stip, sid: str, st: dict) -> str | None:
 
 def follow_ci(s: Stip, sid: str, st: dict) -> None:
     """Follow the CI of the spec's PR: wait, rerun a red check once per pushed
-    commit, then fix it with a builder while the spec has budget left."""
+    commit, then fix it with a builder while the spec has budget left. A job
+    GitHub never gave a machine is rerun too, at most `ci_no_machine_reruns`
+    times per spec in one `run`: that costs no free rerun, no attempt, no builder."""
     ci = st.setdefault("ci", {})
-    for key, default in (("state", "pending"), ("checks", []), ("reruns", 0), ("fixes", 0), ("at", None)):
+    for key, default in (("state", "pending"), ("checks", []), ("reruns", 0), ("fixes", 0), ("at", None),
+                         ("no_machine", [])):
         ci.setdefault(key, default)
     wt, poll, note = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"])), ""
-    stale_since = None
+    stale_since = refused_since = None
     while True:
         state = wait_ci(s, sid, st)
-        if state != "fail":
+        idle = state == "pending" and no_machine_only(ci)
+        if state != "fail" and not idle:
             if state in {"pass", "none"} and ci.pop("answered", None):
                 s.write(sid, st)
             return
-        names = ", ".join(ci_failed(ci))
+        names = ", ".join(ci["no_machine"] if idle else ci_failed(ci))
         head = git(wt, "rev-parse", "HEAD")
         if ci_stale(s, ci, head):  # the previous commit's red result: neither a rerun nor a fix answers it
             stale_since = stale_since or time.time()
@@ -2988,6 +3048,26 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
             say(f"{sid}: GitHub still shows the checks of the commit before the fix: a later run reads the CI again")
             return
         stale_since = None
+        if idle:  # no verdict to answer: GitHub is asked again
+            used = s.no_machine_reruns.get(sid, 0)
+            if used >= int(s.cfg["ci_no_machine_reruns"]):
+                s.save(sid, st, f"ci still without a machine: {names}")
+                say(f"{sid}: GitHub still has no machine for {names}")
+                return
+            if [i for i in ci.get("no_machine_runs") or []
+                    if run(["gh", "run", "rerun", i, "--failed"], s.root, timeout=GH_TIMEOUT).code == 0]:
+                s.no_machine_reruns[sid], refused_since = used + 1, None
+                s.save(sid, st, f"ci no machine: {names}: rerun {used + 1}")
+                say(f"{sid}: GitHub had no machine for {names}: rerun {used + 1}")
+            else:  # the run is not over, or GitHub refused: nothing is counted
+                refused_since = refused_since or time.time()
+                if time.time() - refused_since >= float(s.cfg["ci_wait_s"]):
+                    s.save(sid, st, f"ci no machine, not rerun: {names}")
+                    say(f"{sid}: GitHub has no machine for {names} and did not rerun it: a later run asks again")
+                    return
+            time.sleep(poll)  # let GitHub replace the old result before the next reading
+            continue
+        refused_since = None
         if ci.get("rerun_head") != head:  # the free rerun, before any paid fix
             ci["rerun_head"] = head
             done = [i for i in ci.get("red_runs") or []
@@ -3017,12 +3097,12 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
 
 
 def ci_stale(s: Stip, ci: dict, head: str) -> bool:
-    """True when a red run tested another commit than the fix the engine just
-    pushed: GitHub has not replaced the previous commit's result yet. Only
-    asked after a pushed fix; a run gh cannot describe is taken as current."""
+    """True when a red run, or one without a machine, tested another commit than
+    the fix the engine just pushed: GitHub has not replaced the previous commit's
+    result yet. Only asked after a pushed fix; a run gh cannot describe is taken as current."""
     if not ((ci.get("last_fix") or {}).get("kept") and ci["last_fix"].get("head") == head):
         return False
-    for i in ci.get("red_runs") or []:
+    for i in [*(ci.get("red_runs") or []), *(ci.get("no_machine_runs") or [])]:
         r = run(["gh", "run", "view", i, "--json", "headSha"], s.root, timeout=GH_TIMEOUT)
         try:
             sha = json.loads(r.out).get("headSha")

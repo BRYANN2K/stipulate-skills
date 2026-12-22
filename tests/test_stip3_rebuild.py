@@ -555,6 +555,16 @@ class RebuildUnitTest(unittest.TestCase):
         self.assertEqual(lab.git("rev-parse", "rejected/alpha-1"), by_hand)
         self.assertIn("# not committed", lab.git("show", "stash@{0}:src/alpha.py"))
 
+    def test_the_reruns_for_the_closed_pull_request_do_not_count_for_the_next_one(self):
+        lab = self.lab()
+        self.built(lab)
+        self.again(lab)
+        s = stip.Stip(lab.root)
+        s.no_machine_reruns.update(alpha=8, beta=3)
+        with mock.patch.dict(os.environ, lab.env), contextlib.redirect_stdout(io.StringIO()):
+            stip.set_aside(s, "alpha", s.load("alpha"), "dev")
+        self.assertEqual(s.no_machine_reruns, {"beta": 3})
+
     def test_the_heartbeat_ends_before_the_last_write_of_the_run(self):
         lab = self.lab()
         real, last, order = stip.write_json, threading.Event(), []

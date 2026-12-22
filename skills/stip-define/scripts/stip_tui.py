@@ -198,7 +198,8 @@ def ci_view(engine, st: dict) -> dict:
               for c in ci.get("checks") or [] if isinstance(c, dict)]
     return {"state": engine.ci_state(st), "checks": checks, "reruns": int(ci.get("reruns") or 0),
             "fixes": int(ci.get("fixes") or 0), "at": ci.get("at"), "counted": ci.get("counted", "required"),
-            "failed": engine.ci_failed(ci), "budget_left": engine.budget_left(st), "error": ci.get("error", "")}
+            "failed": engine.ci_failed(ci), "no_machine": [str(n) for n in ci.get("no_machine") or []],
+            "budget_left": engine.budget_left(st), "error": ci.get("error", "")}
 
 
 def contract_dir(s, sid: str, st: dict) -> Path:
