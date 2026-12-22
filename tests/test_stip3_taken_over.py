@@ -271,6 +271,64 @@ if n == 3:  # after the attempt, after the review's fix, and on the final commit
         self.assertEqual((st["status"], st["rejection"], st["cost_usd"], st.get("pr")), ("rejected", "not now", 0.0, None))
         self.assertEqual((lab.state("alpha")["status"], lab.git("branch", "--list", "bot/beta")), ("pr", ""))
 
+    def test_a_spec_refused_then_approved_again_starts_in_the_same_run(self):
+        lab = self.lab()
+        for sid in ("alpha", "beta"):
+            lab.spec(sid)
+            self.let(sid)
+        contract = lab.root / ".stip/drafts/beta/contract.md"
+        contract.write_text(contract.read_text() + "- Decide alone: names.\n")
+        self.start(lab)
+        self.wait_for(lambda: (lab.state("alpha").get("ci") or {}).get("checks"), "the CI was not read")
+        self.assertEqual(lab.state("beta")["status"], "changed")
+        lab.stip("approve", "beta")  # the run still follows the CI of alpha
+        self.wait_for(lambda: lab.state("beta")["status"] == "pr", "beta was not built by the run that refused it")
+        self.ci("pass")
+        self.assertEqual(self.end().count("beta: the draft changed since approval"), 1)
+
+    def test_a_refusal_that_lasts_is_told_once(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.git("branch", "bot/beta")  # made by hand: beta is refused each time it is tried
+        for sid in ("beta", "alpha"):
+            lab.spec(sid)
+            self.let(sid)
+        out = lab.stip("run").stdout
+        self.assertEqual((lab.state("alpha")["status"], lab.state("beta")["status"]), ("pr", "approved"))
+        self.assertEqual(out.count("beta: branch bot/beta already exists"), 1, out)
+
+    def test_a_spec_whose_dependency_is_rejected_before_it_starts_is_not_built(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.spec("alpha")
+        for sid in ("alpha", "beta", "gamma"):
+            self.let(sid)
+        lab.stip("run")
+        lab.spec("gamma")
+        lab.spec("beta", depends_on=["alpha"])
+        lab.plan(gamma=["right"])
+        self.once(lab, "post-checkout", self.typed(lab, "reject", "alpha", "wrong unit"))  # gamma's worktree is being made
+        self.assertIn("beta: not started, it waits for alpha (rejected)", lab.stip("run").stdout)
+        beta = lab.state("beta")
+        self.assertEqual((beta["status"], beta["cost_usd"], lab.git("branch", "--list", "bot/beta")), ("approved", 0.0, ""))
+        self.assertEqual(lab.state("gamma")["status"], "pr")
+
+    def test_a_dependency_rejected_while_the_worktree_is_made_leaves_no_branch(self):
+        lab = self.lab()
+        self.ci("pass")
+        lab.spec("alpha")
+        for sid in ("alpha", "beta"):
+            self.let(sid)
+        lab.stip("run")
+        lab.spec("beta", depends_on=["alpha"])
+        self.once(lab, "post-checkout", self.typed(lab, "reject", "alpha", "wrong unit"))
+        self.assertIn("beta: not started, it waits for alpha (rejected)", lab.stip("run").stdout)
+        self.assertEqual((lab.state("beta")["status"], lab.git("branch", "--list", "bot/beta")), ("approved", ""))
+        self.assertFalse((lab.root / ".stip/worktrees/beta").exists())
+        lab.stip("approve", "alpha")
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["status"], lab.state("beta")["status"]), ("pr", "pr"))
+
     def test_a_spec_approved_again_while_it_starts_is_built_from_the_new_contract(self):
         lab = self.lab()
         self.ci("pass")

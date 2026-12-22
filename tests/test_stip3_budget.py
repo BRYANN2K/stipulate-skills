@@ -4,6 +4,8 @@ import importlib.util
 import io
 import json
 import os
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -296,6 +298,164 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(self.roles(lab), ["builder", "reviewer", "builder"], "the review ran twice, or its fix never ran")
         self.assertIn("review fix kept", self.events(lab, "alpha"))
 
+    # ----- what happens in the worktree during a pause
+
+    def commit_all(self, lab: Lab, wt: Path, message: str) -> None:
+        lab.git("-C", str(wt), "add", "-A")
+        lab.git("-C", str(wt), "commit", "-q", "-m", message)
+
+    def test_a_spec_paused_after_its_build_waits_while_someone_works_in_its_worktree(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["paused"]["stage"]), ("resume", "review"))
+        wt = Path(st["worktree"])
+        code = wt / "src/alpha.py"
+        code.write_text(code.read_text() + "# an hour of the tech lead\n")
+        (wt / "mine.txt").write_text("notes\n")
+        self.set_budget(lab, 1)
+        why = "paused before its review, and someone works in its worktree: 2 uncommitted change(s) there"
+        self.assertIn(why, lab.stip("run").stdout)
+        self.assertEqual((lab.state("alpha")["status"], self.roles(lab)), ("resume", ["builder"]))
+        self.assertIn("an hour of the tech lead", code.read_text(), "the review cleaned the tech lead's work")
+        self.assertTrue((wt / "mine.txt").exists())
+        self.assertIn(f"- alpha: {why}", lab.stip("run", "--dry-run").stdout)
+        self.commit_all(lab, wt, "fix: by hand")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], self.roles(lab)), ("pr", True, ["builder", "reviewer"]))
+        self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "bot/alpha"), "the evidence is on another commit")
+        self.assertIn("an hour of the tech lead", lab.git("show", "bot/alpha:src/alpha.py"))
+        self.assertIn("checked again, its branch moved during the pause: green", self.events(lab, "alpha"))
+
+    def test_a_red_commit_made_during_a_pause_goes_back_to_a_builder(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.015)
+        self.with_burner(lab)
+        self.qa_spec(lab)
+        lab.plan(alpha=["right", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["paused"]["stage"], st["paused"]["proven"]), ("resume", "qa", True))
+        wt = Path(st["worktree"])
+        (wt / "src/alpha.py").write_text("def answer():\n    return 0\n")
+        (wt / "tests/acceptance/alpha/alpha_test.py").write_text("print('AC-1 ok')\n")  # the approved tests judge it, not these
+        self.commit_all(lab, wt, "wip: half an idea")
+        self.set_budget(lab, 10)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 2), st["history"])
+        self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "bot/alpha"), "a pull request was proven on another commit")
+        self.assertIn("checked again, its branch moved during the pause: red", self.events(lab, "alpha"))
+        self.assertEqual(self.roles(lab), ["builder", "reviewer", "builder", "reviewer"], "the new code was not reviewed")
+        prompt = next((lab.root / ".stip/state/alpha/steps").glob("*-build-2")) / "prompt.md"
+        self.assertIn("This is attempt 2 of", prompt.read_text())
+        self.assertIn("Someone committed on the branch while the spec was paused", prompt.read_text())
+
+    def test_the_qa_recipes_played_before_a_commit_are_played_again(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.4)
+        self.with_burner(lab)
+        self.qa_spec(lab, qa=("qa/scenarios", "qa/smoke"))
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["paused"]["stage"], [q["recipe"] for q in st["qa"]]), ("qa", ["qa/scenarios"]))
+        (Path(st["worktree"]) / "NOTES.md").write_text("by hand\n")
+        self.commit_all(lab, Path(st["worktree"]), "docs: by hand")
+        self.set_budget(lab, 5)
+        lab.stip("run")
+        self.assertEqual([c[1] for c in self.burner_calls()], ["qa/scenarios", "qa/scenarios", "qa/smoke"])
+        self.assertEqual([q["recipe"] for q in lab.state("alpha")["qa"]], ["qa/scenarios", "qa/smoke"])
+
+    def test_what_an_interrupted_step_left_does_not_stop_the_next_run(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.015)
+        lab.spec("alpha")
+        lab.plan(alpha=["right"], **{"review:alpha": "changes"})
+        lab.stip("run")
+        path = lab.root / ".stip/state/alpha.json"
+        st = json.loads(path.read_text())
+        self.assertEqual((st["status"], st["paused"]["stage"]), ("resume", "fix"))
+        path.write_text(json.dumps({**st, "status": "building"}))  # the next run had gone on, and died during the fix
+        (Path(st["worktree"]) / "half.txt").write_text("written by the builder that was cut\n")
+        self.set_budget(lab, 1)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"], st["review"]["fixed"]), ("pr", True, True), st["history"])
+        self.assertEqual(self.roles(lab), ["builder", "reviewer", "builder"])
+        self.assertIn("written by the builder", lab.git("show", "bot/alpha:half.txt"))
+        self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "bot/alpha"))
+
+    def test_what_the_checks_write_in_the_worktree_is_nobodys_work(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005, check="echo junk > report.txt")
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        wt = Path(lab.state("alpha")["worktree"])
+        self.assertEqual(lab.git("-C", str(wt), "status", "--porcelain"), "")
+        self.set_budget(lab, 1)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["proven"]), ("pr", True), st["history"])
+        self.assertNotIn("report.txt", lab.git("ls-tree", "-r", "--name-only", "bot/alpha"))
+        self.assertEqual(st["evidence"][-1]["head"], lab.git("rev-parse", "bot/alpha"))
+        lab.stip("check", "alpha")  # what the tech lead runs leaves its report for them to read
+        self.assertTrue((wt / "report.txt").exists())
+
+    def test_an_answer_typed_during_a_pause_reaches_the_next_attempt(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha")
+        lab.plan(alpha=["wrong", "right"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["paused"]["stage"], st["attempts"]), ("resume", "build", 1))
+        lab.stip("answer", "alpha", "Use metres.")
+        self.set_budget(lab, 1)
+        lab.stip("run")
+        prompt = (next((lab.root / ".stip/state/alpha/steps").glob("*-build-2")) / "prompt.md").read_text()
+        self.assertIn("After your last attempt the engine ran the checks and they failed", prompt)
+        self.assertIn("Since then, the tech lead added:\n- Use metres.", prompt)
+
+    def test_a_build_under_way_is_sent_back_before_its_spec_is_approved_again(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha")
+        lab.plan(alpha=["right", "right", "right"])
+        lab.stip("run")
+        paused = lab.state("alpha")
+        p = lab.stip("approve", "alpha", check=False)
+        self.assertEqual((p.returncode, lab.state("alpha")), (1, paused), "the pause and the cost were wiped")
+        self.assertIn("alpha has a build under way on bot/alpha (status resume)", p.stderr)
+        self.assertIn("stip.py reject alpha", p.stderr)
+        self.set_budget(lab, 1)
+        lab.stip("reject", "alpha", "wrong unit")
+        lab.stip("approve", "alpha")
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["status"], lab.git("branch", "--list", "rejected/*").strip()),
+                         ("pr", "rejected/alpha-1"))
+
+    def test_a_spec_whose_branch_was_deleted_by_hand_is_approved_again(self):
+        lab = Lab(self.tmp, daily_budget_usd=0.005)
+        lab.spec("alpha")
+        lab.plan(alpha=["right", "right"])
+        lab.stip("run")
+        lab.git("worktree", "remove", "--force", lab.state("alpha")["worktree"])
+        lab.git("branch", "-D", "bot/alpha")
+        lab.stip("approve", "alpha")
+        self.set_budget(lab, 1)
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["status"], lab.state("alpha")["proven"]), ("pr", True))
+
+    def test_what_the_tech_lead_left_in_a_parked_worktree_is_not_dropped_by_the_review(self):
+        lab = Lab(self.tmp)
+        lab.spec("alpha", max_attempts=1)
+        lab.plan(alpha=["park"])
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("parked", 1))
+        (Path(st["worktree"]) / "mine.txt").write_text("notes\n")
+        lab.stip("answer", "alpha", "I did it by hand.")
+        lab.stip("run")  # no attempt is left: the review comes next, and it cleans the worktree
+        self.assertEqual((lab.state("alpha")["status"], lab.git("show", "bot/alpha:mine.txt")), ("pr", "notes"))
+
     # ----- the QA
 
     def test_a_qa_paused_between_two_recipes_continues_at_the_second(self):
@@ -452,6 +612,72 @@ class BudgetCiTest(unittest.TestCase):
         self.assertNotIn("paused_fix", st["ci"])
         self.assertEqual(st["ci"]["last_fix"]["review"]["verdict"], "ok")
         self.assertEqual((self.head(lab), self.held_refs(lab)), (lab.git("rev-parse", "origin/bot/alpha"), ""))
+
+    def test_a_held_fix_outlives_a_run_that_dies_during_its_review(self):
+        lab = self.lab(0.025, max_attempts=2)  # the fix used the last attempt: lost, nothing could replace it
+        lab.stip("run")
+        self.assertEqual(self.held_refs(lab), "refs/stip/held/alpha")
+        agents = json.loads((lab.root / ".stip/config.json").read_text())["agents"]
+        slow, at = self.tmp / "slow.py", self.tmp / "review.at"
+        slow.write_text(f"import pathlib, time\npathlib.Path({str(at)!r}).write_text('')\ntime.sleep(60)\n")
+        self.configure(lab, daily_budget_usd=1, agents={**agents, "reviewer": [sys.executable, str(slow)]})
+        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "run"], cwd=lab.root, env=lab.env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            self.wait_for(at.exists, "the held fix was not reviewed")
+        finally:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        self.configure(lab, agents=agents)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pass", 1), st["history"])
+        self.assertEqual((self.fixes(lab), self.held_refs(lab), "paused_fix" in st["ci"]), (1, "", False))
+        self.assertIn("# ci ok", self.on_origin())
+
+    def test_a_held_fix_that_its_review_refuses_is_undone_for_good(self):
+        lab = self.lab(0.025, max_attempts=2)
+        lab.plan(alpha=["right", "cifix"], **{"ci-review:alpha": "changes"})
+        lab.stip("run")
+        self.assertEqual(self.held_refs(lab), "refs/stip/held/alpha")
+        self.set_budget(lab, 1)
+        out = lab.stip("run").stdout
+        st = lab.state("alpha")
+        self.assertIn("CI fix undone: a fresh reviewer found 1 medium in it", out)
+        self.assertEqual((st["status"], st["ci"]["state"], st["ci"]["last_fix"]["kept"]), ("pr", "fail", False), st["history"])
+        self.assertEqual((self.fixes(lab), self.reviews(lab), self.held_refs(lab), "paused_fix" in st["ci"]), (1, 2, "", False))
+        self.assertNotIn("# ci ok", self.on_origin())
+
+    def test_a_rejection_typed_as_a_fix_is_put_aside_leaves_no_ref_behind_the_next_approval(self):
+        lab = self.lab(0.025)
+        hook = lab.root / ".git/hooks/reference-transaction"
+        reject = shlex.join([sys.executable, str(lab.root / ".stip/stip.py"), "reject", "alpha", "wrong unit"])
+        hook.write_text(f"#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/stip/held || exit 0\n"
+                        f"rm -f {shlex.quote(str(hook))}\ncd {shlex.quote(str(lab.root))}\n"
+                        f"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n{reject} >&2\n")
+        hook.chmod(0o755)
+        lab.stip("run")
+        self.assertEqual((lab.state("alpha")["status"], self.held_refs(lab)), ("rejected", "refs/stip/held/alpha"))
+        lab.stip("approve", "alpha")
+        self.assertEqual(self.held_refs(lab), "")
+
+    def test_no_ci_fix_is_paid_for_on_a_rejected_build(self):
+        lab = self.lab(1)
+        self.scenario([{**RED, "bucket": "pass"}])
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["ci"]["state"], "pass")
+        self.scenario([RED])
+        self.set_budget(lab, 0.035)
+        lab.spec("beta", depends_on=["alpha"])
+        lab.plan(beta=["right", "cifix"])
+        lab.stip("run")
+        beta = lab.state("beta")
+        self.assertEqual((beta["status"], beta["base"], beta["attempts"], beta["ci"]["state"]), ("pr", "bot/alpha", 1, "fail"))
+        lab.stip("reject", "alpha", "wrong unit")
+        self.set_budget(lab, 1)
+        out = lab.stip("run").stdout
+        self.assertIn("beta: CI red (test) and built on the rejected build of alpha: reject beta too, then approve it again", out)
+        self.assertEqual((lab.state("beta")["attempts"], lab.state("beta")["cost_usd"]), (1, beta["cost_usd"]))
 
     def test_a_held_fix_on_the_last_attempt_is_not_left_to_the_tech_lead(self):
         lab = self.lab(0.025, max_attempts=2)

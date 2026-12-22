@@ -354,6 +354,39 @@ class ChecksSandboxUnitTest(SandboxLab):
         self.assertIn("sbx: not logged in", prompt)
         self.assertNotIn("unchecked", lab.state("alpha")["ci"])
 
+    def test_a_held_ci_fix_the_sandbox_cannot_check_waits_for_the_answer(self):
+        lab = self.lab("right,cifix", ci_poll_s=0.1, ci_wait_s=20, daily_budget_usd=0.3)
+        gh_dir = self.with_ci(lab)
+        lab.spec("alpha", max_attempts=2)
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], "paused_fix" in st["ci"]), ("pr", 2, True), st["history"])
+        config = lab.root / ".stip/config.json"
+        config.write_text(json.dumps({**json.loads(config.read_text()), "daily_budget_usd": 100}))
+        lab.env["FAKE_EXEC_MODES"] = "fail"  # signed out overnight: the fix was green, and nothing says otherwise
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], "paused_fix" in st["ci"], "unchecked" in st["ci"]), ("parked", True, False))
+        self.assertIn(stip.SANDBOX_NO_CHECKS, st["question"])
+        lab.env["FAKE_EXEC_MODES"] = "ok"
+        lab.stip("answer", "alpha", "sbx login done")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pass", 1), st["history"])
+        self.assertEqual(len(self.runs()), 2, "a second builder was paid for the same fix")
+        self.assertIn("# ci ok", lab.git("--git-dir", str(gh_dir / "origin.git"), "show", "bot/alpha:src/alpha.py"))
+        self.assertEqual(lab.git("for-each-ref", "refs/stip"), "")
+
+    def test_a_sandboxed_ci_fix_is_not_asked_for_a_commit(self):
+        lab = self.lab("right,cifix", ci_poll_s=0.1, ci_wait_s=20)
+        self.with_ci(lab)
+        lab.spec("alpha")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["ci"]["state"], "pass")
+        prompt = (self.step(lab, "ci-fix-2") / "prompt.md").read_text()
+        self.assertNotIn("Commit your fix", prompt)
+        self.assertIn("The engine commits your fix, tests it, has it reviewed, and pushes it to the PR itself.", prompt)
+
     def test_check_runs_in_the_sandbox_and_says_when_it_cannot(self):
         lab = self.lab(execs="ok,ok,fail")
         lab.spec("alpha")
