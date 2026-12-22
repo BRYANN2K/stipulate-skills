@@ -48,14 +48,18 @@ class PromoteQaPureTest(unittest.TestCase):
     def test_a_sound_kit(self):
         recipes, app = stip.qa_promote_kit(Cfg({**QA_PROMOTE, "health": "/up", "recipes": ["qa/a11y", "qa/a11y", "ux/x"]}))
         self.assertEqual(recipes, ["qa/a11y", "ux/x"])
-        self.assertEqual(app, {"command": QA_PROMOTE["command"], "port": 8000, "health": "/up"})
+        self.assertEqual(app, {"command": QA_PROMOTE["command"], "port": 8000, "health": "/up", "pages": []})
+        self.assertEqual(stip.qa_promote_kit(Cfg({**QA_PROMOTE, "pages": ["/b", "/", "/b"]}))[1]["pages"], ["/b", "/"])
+        self.assertEqual(stip.qa_promote_kit(Cfg({**QA_PROMOTE, "pages": []}))[1]["pages"], [])
 
     def test_each_unusable_kit_says_why(self):
         for patch, needle in ((None, "has none"), ("nope", "an object"), ({"recipes": "qa/a11y"}, "no recipe"),
                               ({"recipes": ["QA/a11y"]}, '"QA/a11y"'), ({"recipes": ["qa/a11y", 3]}, "3"),
                               ({"command": " "}, "no command"), ({"port": None}, "no port"),
                               ({"port": "8000"}, "port"), ({"port": True}, "port"), ({"port": 0}, "port"),
-                              ({"health": "up"}, "health")):
+                              ({"health": "up"}, "health"), ({"pages": "/"}, 'its pages are "/"'),
+                              ({"pages": ["/", "stats"]}, 'its pages are ["/", "stats"]'), ({"pages": [1]}, "pages"),
+                              ({"pages": {"/": 1}}, "pages")):
             cfg = {**QA_PROMOTE, **patch} if isinstance(patch, dict) else patch
             with self.assertRaises(stip.StipError, msg=patch) as ctx:
                 stip.qa_promote_kit(Cfg(cfg))
@@ -160,6 +164,16 @@ class PromoteQaLabTest(unittest.TestCase):
         data = json.loads(p.stdout)
         self.assertEqual((data["commits"], data["qa"], data["qa_commit"]), (0, [], None))
         self.assertEqual(self.calls(), [])
+
+    def test_bad_pages_are_refused_before_the_branches_are_looked_at(self):
+        self.configure({**QA_PROMOTE, "pages": ["about"]})
+        self.lab.git("branch", "-D", "staging")
+        p = self.lab.stip("promote", "staging", "--qa", "--dry-run", check=False, env=self.env)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('qa_promote cannot run: its pages are ["about"]', p.stderr)
+        self.assertEqual(self.calls(), [])
+        p = self.lab.stip("promote", "staging", "--dry-run", check=False, env=self.env)  # without --qa, nothing reads them
+        self.assertIn("staging does not exist", p.stderr)
 
     def test_an_unusable_kit_is_refused_before_the_branches_are_looked_at(self):
         self.configure({**QA_PROMOTE, "command": ""})

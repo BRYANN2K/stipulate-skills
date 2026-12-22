@@ -3158,12 +3158,23 @@ QA_NO_BURNER = "burner not found"
 QA_NOT_PLAYED = "no scenario was played"
 QA_NOT_CHECKED = "burner reports nothing checked"
 QA_SCENARIO_METRICS = ("scenarios_passed", "scenarios_failed", "scenarios_blocked")
+QA_PAGES_RULE = 'a list of paths starting with /, such as ["/", "/stats"]'
 
 
 def qa_recipes(spec: dict) -> list[str]:
     """The QA recipes of a spec, or nothing when `qa` is absent or not shaped as a list of ids."""
     qa = spec.get("qa") if isinstance(spec, dict) else None
     return [r for r in qa if isinstance(r, str) and QA_RECIPE.match(r)] if isinstance(qa, list) else []
+
+
+def qa_pages_sound(pages: object) -> bool:
+    """Whether a `pages` (of a spec's `try`, or of `qa_promote`) is absent or a list of paths starting with `/`."""
+    return pages is None or (isinstance(pages, list) and all(isinstance(x, str) and x.startswith("/") for x in pages))
+
+
+def qa_pages(pages: object) -> list[str]:
+    """The pages a `pages` names, each one once; nothing when it is absent, empty or not sound."""
+    return list(dict.fromkeys(pages)) if pages and qa_pages_sound(pages) else []
 
 
 def qa_problems(spec: dict) -> list[str]:
@@ -3177,11 +3188,16 @@ def qa_problems(spec: dict) -> list[str]:
     if bad:
         return ["qa holds " + ", ".join(json.dumps(r) for r in bad) + ": a recipe id is <category>/<name>, "
                 "in lowercase letters, digits and dashes"]
+    if not qa:
+        return []
     t = spec.get("try") if isinstance(spec.get("try"), dict) else {}
     missing = [k for k in ("command", "port") if not t.get(k)]
-    if qa and missing:
-        return ["qa needs a web app to run: set " + " and ".join(f"try.{k}" for k in missing) + " in spec.json"]
-    return []
+    problems = []
+    if missing:
+        problems.append("qa needs a web app to run: set " + " and ".join(f"try.{k}" for k in missing) + " in spec.json")
+    if not qa_pages_sound(t.get("pages")):
+        problems.append(f"try.pages is {json.dumps(t['pages'])}: it must be {QA_PAGES_RULE}")
+    return problems
 
 
 def qa_item(recipe: str, state: str, reason: str = "", runs: int = 0, counts: dict | None = None,
@@ -3264,6 +3280,11 @@ def qa_once(s: Stip, burner: str, recipe: str, wt: Path, t: dict, prompts: list[
     return counts, report, qa_unchecked(data, counts)
 
 
+def write_qa_try(path: Path, block: dict) -> None:
+    """The try block a recipe reads as a `--prompt-file`: the command, the scenarios and the pages."""
+    path.write_text(json.dumps(block, ensure_ascii=False, indent=1) + "\n")
+
+
 def qa_recipe(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
     """Run one recipe, and once more when it fails: a failure counts only when it reproduces."""
     burner = shutil.which("burner")
@@ -3274,8 +3295,8 @@ def qa_recipe(s: Stip, sid: str, recipe: str, wt: Path, t: dict) -> dict:
     qa_dir = s.state_dir / sid / "qa"
     (qa_dir / "runs").mkdir(parents=True, exist_ok=True)
     scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
-    (qa_dir / "try.json").write_text(json.dumps({"command": t["command"], "scenarios": scenarios},
-                                                ensure_ascii=False, indent=1) + "\n")
+    write_qa_try(qa_dir / "try.json", {"command": t["command"], "scenarios": scenarios,
+                                       "pages": qa_pages(t.get("pages")) or ["/"]})
     return qa_rounds(s, burner, recipe, wt, t, [qa_dir / "try.json"], qa_dir / "runs",
                      lambda n: say(f"{sid}: QA {recipe}, run {n}"))
 
@@ -3828,7 +3849,7 @@ def qa_promote_kit(s: Stip) -> tuple[list[str], dict]:
         if bad:
             problems.append("its recipes hold " + ", ".join(json.dumps(r) for r in bad)
                             + " (a recipe id is <category>/<name>, in lowercase letters, digits and dashes)")
-    command, port, health = cfg.get("command"), cfg.get("port"), cfg.get("health")
+    command, port, health, pages = cfg.get("command"), cfg.get("port"), cfg.get("health"), cfg.get("pages")
     if not (isinstance(command, str) and command.strip()):
         problems.append("it has no command")
     if port is None:
@@ -3837,9 +3858,11 @@ def qa_promote_kit(s: Stip) -> tuple[list[str], dict]:
         problems.append(f"its port is {json.dumps(port)}, not a port number")
     if health is not None and not (isinstance(health, str) and health.startswith("/")):
         problems.append(f"its health is {json.dumps(health)}, not an HTTP path such as /health")
+    if not qa_pages_sound(pages):
+        problems.append(f"its pages are {json.dumps(pages)}, not {QA_PAGES_RULE}")
     if problems:
         raise StipError(f"qa_promote cannot run: {'; '.join(problems)}. {hint}")
-    return list(dict.fromkeys(recipes)), {"command": command, "port": port, "health": health}
+    return list(dict.fromkeys(recipes)), {"command": command, "port": port, "health": health, "pages": qa_pages(pages)}
 
 
 def qa_promotion(s: Stip, target: str, commit: str, recipes: list[str], app: dict) -> list[dict]:

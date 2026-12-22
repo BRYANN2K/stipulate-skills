@@ -98,6 +98,15 @@ class QaPureTest(unittest.TestCase):
             self.assertEqual(why(no_number), "", no_number)  # nothing to tell from: the failed count decides alone
         self.assertEqual(why({"a11y_serious": 0, "a11y_pages": 0}, findings=1), "")  # a finding is a failure, not a void
 
+    def test_pages(self):
+        self.assertEqual(stip.qa_pages(["/", "/stats", "/"]), ["/", "/stats"])
+        for none in (None, [], "/", ["stats"], ["/", 1], [["/"]], {"/": 1}, 3, True):
+            self.assertEqual(stip.qa_pages(none), [], none)
+        for sound in (None, [], ["/"], ["/a", "/a/b?c=1"]):
+            self.assertTrue(stip.qa_pages_sound(sound), sound)
+        for bad in ("/", ["stats"], ["/", 1], [""], [None], {"/": 1}, 0, False):
+            self.assertFalse(stip.qa_pages_sound(bad), bad)
+
     def test_qa_problems(self):
         ok = {"command": "x", "port": 1}
         self.assertEqual(stip.qa_problems({}), [])
@@ -109,6 +118,17 @@ class QaPureTest(unittest.TestCase):
         self.assertIn("try.command", stip.qa_problems({"qa": ["qa/scenarios"], "try": {"port": 1}})[0])
         self.assertIn("try.port", stip.qa_problems({"qa": ["qa/scenarios"], "try": {"command": "x"}})[0])
         self.assertIn("try.port", stip.qa_problems({"qa": ["qa/scenarios"], "try": "nope"})[0])
+        self.assertEqual(stip.qa_problems({"qa": ["qa/a11y"], "try": {**ok, "pages": ["/", "/stats"]}}), [])
+        self.assertEqual(stip.qa_problems({"qa": ["qa/a11y"], "try": {**ok, "pages": []}}), [])
+        for bad in ("/", ["stats"], ["/", 1], 0):
+            problems = stip.qa_problems({"qa": ["qa/a11y"], "try": {**ok, "pages": bad}})
+            self.assertEqual(len(problems), 1, bad)
+            self.assertIn("try.pages", problems[0])
+            self.assertIn(json.dumps(bad), problems[0])
+        both = stip.qa_problems({"qa": ["qa/a11y"], "try": {"command": "x", "pages": "/"}})
+        self.assertEqual(len(both), 2, both)  # the missing port and the pages, in one refusal
+        self.assertEqual(stip.qa_problems({"try": {**ok, "pages": "/"}}), [])  # without qa, nothing reads the pages
+        self.assertEqual(stip.qa_problems({"qa": [], "try": {**ok, "pages": "/"}}), [])
 
 
 class QaEdgesTest(unittest.TestCase):
@@ -167,7 +187,7 @@ class QaEdgesTest(unittest.TestCase):
         self.assertIn("1 run,", notes)
         self.assertIn("report.md", notes)
         prompt = json.loads((self.lab.root / ".stip/state/alpha/qa/try.json").read_text())
-        self.assertEqual(prompt, {"command": TRY["command"], "scenarios": TRY["scenarios"]})
+        self.assertEqual(prompt, {"command": TRY["command"], "scenarios": TRY["scenarios"], "pages": ["/"]})
 
     def test_no_app_health_without_a_health_path(self):
         self.build()
@@ -245,6 +265,30 @@ class QaEdgesTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("qa/scenarios: error, 0 passed, 0 failed, 0 blocked (burner reports nothing checked", p.stdout)
         self.assertEqual(self.lab.state("alpha")["qa"][0]["state"], "error")
+
+    def test_the_pages_of_the_try_reach_the_recipe_each_once(self):
+        self.lab.spec("alpha", approve=False)
+        p = self.lab.root / ".stip/drafts/alpha/spec.json"
+        data = json.loads(p.read_text())
+        data.update({"try": {**TRY, "pages": ["/stats", "/", "/stats"]}, "qa": ["qa/a11y"]})
+        p.write_text(json.dumps(data))
+        self.lab.stip("approve", "alpha")
+        self.lab.plan(alpha=["right"])
+        self.lab.stip("run")
+        argv = self.calls()[0]
+        prompt = json.loads(Path(argv[argv.index("--prompt-file") + 1]).read_text())
+        self.assertEqual(prompt["pages"], ["/stats", "/"])
+
+    def test_approve_names_the_bad_pages(self):
+        self.lab.spec("alpha", approve=False)
+        p = self.lab.root / ".stip/drafts/alpha/spec.json"
+        data = json.loads(p.read_text())
+        data.update({"try": {**TRY, "pages": ["/", "stats"]}, "qa": ["qa/a11y"]})
+        p.write_text(json.dumps(data))
+        r = self.lab.stip("approve", "alpha", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('try.pages is ["/", "stats"]', r.stdout + r.stderr)
+        self.assertFalse((self.lab.root / ".stip/state/alpha.json").exists(), "a refused approval records nothing")
 
     def test_qa_again_is_refused_to_an_agent_and_without_a_worktree(self):
         self.build()
