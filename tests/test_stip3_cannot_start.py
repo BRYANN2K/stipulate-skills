@@ -151,35 +151,53 @@ class WordsTest(unittest.TestCase):
 
 
 class CiFixTest(unittest.TestCase):
-    """`ci_fix` alone, with a builder that could not start."""
+    """`ci_fix` alone, on a red PR, with a builder that could not start or that changes nothing."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        lab = Lab(Path(tmp.name))
+        self.s = stip.Stip(lab.root)
+        self.wt = wt = lab.root / ".stip/worktrees/alpha"
+        lab.git("worktree", "add", "-q", "-b", "bot/alpha", str(wt), "dev")
+        (wt / ".stip/specs/alpha").mkdir(parents=True)
+        (wt / ".stip/specs/alpha/spec.json").write_text('{"files": ["src/alpha.py"]}')
+        (wt / ".stip/specs/alpha/contract.md").write_text("# alpha\n")
+        lab.git("-C", str(wt), "add", "-A")
+        lab.git("-C", str(wt), "commit", "-q", "-m", "spec")
+        self.head = lab.git("-C", str(wt), "rev-parse", "HEAD")
+        self.st = {"id": "alpha", "status": "pr", "pr": "https://github.com/o/r/pull/1", "branch": "bot/alpha", "worktree": str(wt),
+                   "base": "dev", "base_commit": lab.git("rev-parse", "dev"), "spec_commit": self.head, "attempts": 1, "max_attempts": 4,
+                   "max_cost_usd": 10, "proven": True, "hash": self.s.digest(self.s.contract_files("alpha", wt)),
+                   "ci": {"state": "fail", "counted": "all", "checks": [{"name": "test", "bucket": "fail", "link": ""}]}}
+
+    def fix(self, note: str, blocked: str) -> tuple[tuple[str, str], str]:
+        """One CI fix: what it returns, and the prompt its builder got."""
+        prompts = []
+        self.s.agent = lambda role, prompt, *a: prompts.append(prompt) or {
+            "text": "", "code": 1, "timed_out": False, "cost": 0.0, "tokens": {}, "blocked": blocked}
+        return stip.ci_fix(self.s, "alpha", self.st, note), prompts[0]
 
     def test_what_the_next_fix_had_to_be_told_is_kept(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            lab = Lab(Path(tmp))
-            s = stip.Stip(lab.root)
-            wt = lab.root / ".stip/worktrees/alpha"
-            lab.git("worktree", "add", "-q", "-b", "bot/alpha", str(wt), "dev")
-            (wt / ".stip/specs/alpha").mkdir(parents=True)
-            (wt / ".stip/specs/alpha/spec.json").write_text('{"files": ["src/alpha.py"]}')
-            (wt / ".stip/specs/alpha/contract.md").write_text("# alpha\n")
-            lab.git("-C", str(wt), "add", "-A")
-            lab.git("-C", str(wt), "commit", "-q", "-m", "spec")
-            head = lab.git("-C", str(wt), "rev-parse", "HEAD")
-            st = {"id": "alpha", "status": "pr", "pr": "https://github.com/o/r/pull/1", "branch": "bot/alpha", "worktree": str(wt),
-                  "base": "dev", "base_commit": lab.git("rev-parse", "dev"), "spec_commit": head, "attempts": 1, "max_attempts": 2,
-                  "max_cost_usd": 10, "proven": True, "hash": s.digest(s.contract_files("alpha", wt)),
-                  "ci": {"state": "fail", "unchecked": "burner fell", "counted": "all",
-                         "checks": [{"name": "test", "bucket": "fail", "link": ""}]}}
-            prompts = []
-            s.agent = lambda role, prompt, *a: prompts.append(prompt) or {
-                "text": "", "code": 1, "timed_out": False, "cost": 0.0, "tokens": {}, "blocked": "sign in"}
-            self.assertEqual(stip.ci_fix(s, "alpha", st, "it broke the tests"), ("stop", ""))
-            self.assertIn("burner fell", prompts[0])
-            self.assertEqual((st["status"], st["attempts"], st["ci"]["unchecked"]), ("pr", 1, "burner fell"))
-            self.assertEqual((st["ci"]["blocked"], st["ci"]["note"]), ({"role": "builder", "text": "sign in"}, "it broke the tests"))
-            self.assertEqual(st["history"][-1]["event"], "paused: the builder could not start: sign in")
-            self.assertIn("(its fix waits: the builder could not start)", stip.ci_label(st))
-            self.assertEqual(lab.git("-C", str(wt), "rev-parse", "HEAD"), head)
+        st, ci = self.st, self.st["ci"]
+        ci["unchecked"] = "burner fell"
+        outcome, prompt = self.fix("it broke the tests", "sign in")
+        self.assertEqual(outcome, ("stop", ""))
+        self.assertIn("burner fell", prompt)
+        self.assertEqual((st["status"], st["attempts"], ci["unchecked"]), ("pr", 1, "burner fell"))
+        self.assertEqual((ci["blocked"], ci["note"]), ({"role": "builder", "text": "sign in"}, "it broke the tests"))
+        self.assertEqual(st["history"][-1]["event"], "paused: the builder could not start: sign in")
+        self.assertIn("(its fix waits: the builder could not start)", stip.ci_label(st))
+        self.assertEqual(stip.git(self.wt, "rev-parse", "HEAD"), self.head)
+
+    def test_an_undone_fix_leaves_its_reason_until_a_builder_reads_it(self):
+        (outcome, why), _ = self.fix("", "")  # it changed nothing, so it is undone
+        self.assertEqual((outcome, self.st["ci"]["note"]), ("undone", why))  # a run that stops here has kept it
+        _, prompt = self.fix(self.st["ci"]["note"], "sign in")
+        self.assertIn(f"Your last CI fix was undone: {why}", prompt)
+        self.assertEqual(self.st["ci"]["note"], why, "nobody read it: that builder could not start")
+        _, prompt = self.fix(self.st["ci"]["note"], "")
+        self.assertIn(f"Your last CI fix was undone: {why}", prompt)
 
 
 if __name__ == "__main__":

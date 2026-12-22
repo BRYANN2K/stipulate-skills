@@ -3701,7 +3701,7 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
         ci.setdefault(key, default)
     ci.pop("waits", None)
     ci.pop("blocked", None)
-    note = ci.get("note", "")  # why the last fix was undone, when the builder of the next one could not start
+    note = ci.get("note", "")  # why the last fix was undone, when no builder has been told yet
     wt, poll = Path(st["worktree"]), max(0.05, float(s.cfg["ci_poll_s"]))
     stale_since = refused_since = None
     while True:
@@ -4014,6 +4014,7 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
     def undo(why: str) -> tuple[str, str]:
         release_held_fix(s, sid, st)
         ci["last_fix"] = {"at": now(), "attempt": n, "kept": False, "why": why.splitlines()[0]}
+        ci["note"] = why  # for the next builder, in this run or in a later one
         back("pr", f"ci fix undone: {why.splitlines()[0]}")
         say(f"{sid}: CI fix undone: {why.splitlines()[0]}")
         return "undone", why
