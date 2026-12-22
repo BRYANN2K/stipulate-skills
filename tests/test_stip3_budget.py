@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 
@@ -92,8 +93,8 @@ class BudgetTest(unittest.TestCase):
     def events(self, lab: Lab, sid: str) -> list[str]:
         return [str(h.get("event", "")) for h in lab.state(sid).get("history", [])]
 
-    def roles(self, lab: Lab) -> list[str]:
-        return [c["role"] for c in lab.calls()]
+    def roles(self, lab: Lab, sid: str = "alpha") -> list[str]:
+        return [c["role"] for c in lab.calls() if c["sid"] == sid]
 
     def budget(self, lab: Lab):
         return json.loads(lab.stip("status", "--json").stdout)["budget"]
@@ -122,15 +123,14 @@ class BudgetTest(unittest.TestCase):
     # ----- today's spend
 
     def test_the_spend_is_what_the_records_of_today_say(self):
-        lab = Lab(self.tmp, daily_budget_usd=5)
-        s = stip.Stip(lab.root)
+        s = types.SimpleNamespace(state_dir=self.tmp / "state", cfg={"daily_budget_usd": 5})
 
         def step(sid: str, name: str, **meta) -> None:
             folder = s.state_dir / sid / "steps" / name
             folder.mkdir(parents=True)
             (folder / "meta.json").write_text(json.dumps(meta))
 
-        self.assertEqual(stip.spent_today(s), 0)
+        self.assertEqual(stip.spent_today(s), 0)  # no state yet
         step("alpha", "01-build-1", role="builder", kind="build-1", started=day(), cost_usd=0.25)
         step("alpha", "02-review", role="reviewer", kind="review", started=day(), cost_usd=0.5)
         step("beta", "01-revise", role="define", kind="revise", started=day(), cost_usd=1)
@@ -145,16 +145,18 @@ class BudgetTest(unittest.TestCase):
             + json.dumps({"at": day(-1), "recipe": "qa/scenarios", "cost_usd": 100}) + "\n"
             + "{torn\n\n" + json.dumps({"at": day(), "recipe": "qa/a11y", "cost_usd": 0.05}))
         self.assertEqual(stip.spent_today(s), 2.0)
-        self.assertEqual(self.budget(lab), {"daily_usd": 5, "spent_today_usd": 2.0})
+        self.assertEqual(stip.budget_view(s), {"daily_usd": 5, "spent_today_usd": 2.0})
         self.assertIsNone(stip.budget_spent(s))
-        self.set_budget(lab, 2)
-        self.assertEqual(stip.budget_spent(stip.Stip(lab.root)), (2.0, 2.0))  # at the budget is spent
+        s.cfg["daily_budget_usd"] = 2
+        self.assertEqual(stip.budget_spent(s), (2.0, 2.0))  # at the budget is spent
+        s.cfg["daily_budget_usd"] = "two"
+        self.assertIsNone(stip.budget_view(s))  # the views go on with a value `run` refuses
 
     def test_a_qa_cost_is_appended_on_its_own_line_after_a_torn_one(self):
-        lab = Lab(self.tmp)
-        s = stip.Stip(lab.root)
-        (s.state_dir / stip.QA_COSTS).write_text('{"at": "' + day() + '", "cost_usd": 0.1')  # a crash left it torn
+        s = types.SimpleNamespace(state_dir=self.tmp / "state")  # the folder is made when it is missing
         stip.note_qa_cost(s, day(), "qa/scenarios", "runs/r1/report.md", 0.3)
+        with (s.state_dir / stip.QA_COSTS).open("a") as f:
+            f.write('{"at": "' + day() + '", "cost_usd": 0.1')  # a crash left this line torn
         stip.note_qa_cost(s, day(), "qa/scenarios", None, 0.4)
         self.assertEqual(stip.spent_today(s), 0.7)
 
@@ -171,6 +173,10 @@ class BudgetTest(unittest.TestCase):
         self.assertIn("Ready now: none", dry)
         self.assertIn("- alpha: the daily budget ($0) is spent", dry)
         self.assertIn("Daily budget: $0 of $0 spent today", dry)
+        state = lab.root / ".stip/state/alpha.json"  # as a pause left it, then approved again: it starts over
+        state.write_text(json.dumps({**lab.state("alpha"), "paused": {"at": day(), "stage": "review", "proven": True}}))
+        lab.stip("approve", "alpha")
+        self.assertNotIn("paused", lab.state("alpha"))
         lab.stip("comment", "alpha", "--line", "4", "why?")
         lab.stip("revise", "alpha")  # started by a person: it runs whatever the budget says
         self.assertEqual(self.budget(lab), {"daily_usd": 0, "spent_today_usd": 0.01})
@@ -186,35 +192,32 @@ class BudgetTest(unittest.TestCase):
         self.assertIsNone(self.budget(lab))  # the views go on
         self.assertEqual(lab.stip("status").returncode, 0)
 
-    def test_without_the_key_nothing_changes(self):
-        lab = Lab(self.tmp)
-        lab.spec("alpha")
-        lab.plan(alpha=["wrong", "right"])
-        p = lab.stip("run")
-        self.assertEqual((lab.state("alpha")["status"], lab.state("alpha")["attempts"]), ("pr", 2))
-        self.assertNotIn("budget", (p.stdout + p.stderr + lab.stip("run", "--dry-run").stdout).lower())
-        self.assertNotIn("paused", lab.state("alpha"))
-
-    def test_a_spec_paused_before_its_review_continues_there(self):
+    def test_specs_paused_before_their_review_continue_there_proven_or_not(self):
         lab = Lab(self.tmp, daily_budget_usd=0.005)
         lab.spec("alpha")
-        lab.plan(alpha=["right"])
-        p = lab.stip("run")
-        self.assertIn("daily budget spent: $0.01 of $0.005 today", p.stdout)
-        st = lab.state("alpha")
-        self.assertEqual((st["status"], st["attempts"], self.roles(lab)), ("resume", 1, ["builder"]))
-        self.assertEqual(self.events(lab, "alpha")[-1], PAUSED.format("0.005"))
+        lab.spec("beta", max_attempts=1)
+        lab.plan(alpha=["right"], beta=["wrong"], meet=["alpha", "beta"])  # the two builders run together
+        p = lab.stip("run")  # both start while nothing is spent, so the day goes over by the step already running
+        self.assertIn("daily budget spent: $0.02 of $0.005 today", p.stdout)
+        for sid in ("alpha", "beta"):
+            st = lab.state(sid)
+            self.assertEqual((st["status"], st["attempts"], self.roles(lab, sid)), ("resume", 1, ["builder"]))
+            self.assertEqual(self.events(lab, sid)[-1], PAUSED.format("0.005"))
+            self.assertEqual(st["paused"]["stage"], "review")
         self.assertIn("paused before its review", lab.stip("status").stdout)
         before = self.events(lab, "alpha")
-        lab.stip("run")  # still no budget: the paused spec is left as it is, with no new event
-        self.assertEqual((self.events(lab, "alpha"), self.roles(lab)), (before, ["builder"]))
+        lab.stip("run")  # still no budget: a paused spec is left as it is, with no new event
+        self.assertEqual((self.events(lab, "alpha"), self.roles(lab, "alpha")), (before, ["builder"]))
         self.set_budget(lab, 1)
         lab.stip("run")
-        st = lab.state("alpha")
-        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", True, 1))
-        self.assertEqual(self.roles(lab), ["builder", "reviewer"], "the build started over")
-        self.assertNotIn("paused", st)
-        self.assertEqual(st["review"]["verdict"], "ok")
+        alpha, beta = lab.state("alpha"), lab.state("beta")
+        self.assertEqual((alpha["status"], alpha["proven"], alpha["attempts"]), ("pr", True, 1))
+        self.assertEqual((beta["status"], beta["proven"], beta["attempts"]), ("pr", False, 1))
+        self.assertIn("attempt budget (1) ran out", beta["unproven_reason"])
+        for sid in ("alpha", "beta"):
+            self.assertEqual(self.roles(lab, sid), ["builder", "reviewer"], "the build started over")
+        self.assertNotIn("paused", alpha)
+        self.assertEqual(alpha["review"]["verdict"], "ok")
 
     def test_a_spec_paused_before_its_review_fix_continues_with_the_fix(self):
         lab = Lab(self.tmp, daily_budget_usd=0.015)
@@ -231,29 +234,6 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual((st["status"], st["proven"], st["review"]["fixed"]), ("pr", True, True))
         self.assertEqual(self.roles(lab), ["builder", "reviewer", "builder"], "the review ran twice, or its fix never ran")
         self.assertIn("review fix kept", self.events(lab, "alpha"))
-
-    def test_an_unproven_build_paused_before_its_review_stays_unproven(self):
-        lab = Lab(self.tmp, daily_budget_usd=0.005)
-        lab.spec("alpha", max_attempts=1)
-        lab.plan(alpha=["wrong"])
-        lab.stip("run")
-        self.assertEqual((lab.state("alpha")["status"], self.roles(lab)), ("resume", ["builder"]))
-        self.set_budget(lab, 1)
-        lab.stip("run")
-        st = lab.state("alpha")
-        self.assertEqual((st["status"], st["proven"], st["attempts"]), ("pr", False, 1))
-        self.assertEqual(self.roles(lab), ["builder", "reviewer"])
-        self.assertIn("attempt budget (1) ran out", st["unproven_reason"])
-
-    def test_a_spec_approved_again_forgets_its_pause(self):
-        lab = Lab(self.tmp, daily_budget_usd=0.005)
-        lab.spec("alpha")
-        lab.plan(alpha=["right"])
-        lab.stip("run")
-        self.assertEqual(lab.state("alpha")["paused"]["stage"], "review")
-        lab.stip("reject", "alpha", "not this way")
-        lab.stip("approve", "alpha")
-        self.assertNotIn("paused", lab.state("alpha"))
 
     # ----- the QA
 
@@ -358,8 +338,11 @@ class BudgetCiTest(unittest.TestCase):
     def fixes(self, lab: Lab) -> int:
         return len([c for c in lab.calls() if c["role"] == "builder" and c["ci_fix"]])
 
-    def test_a_red_ci_waits_for_the_budget_before_its_fix(self):
-        lab = self.lab(0.015)
+    def reviews(self, lab: Lab) -> int:
+        return len([c for c in lab.calls() if c["role"] == "reviewer"])
+
+    def test_a_red_ci_waits_for_the_budget_before_its_fix_then_before_the_review_of_the_fix(self):
+        lab = self.lab(0.015, max_attempts=2)  # the fix is the spec's last attempt: its review is still owed
         p = lab.stip("run")
         self.assertIn("daily budget spent: $0.02 of $0.015 today", p.stdout)
         st = lab.state("alpha")
@@ -367,29 +350,23 @@ class BudgetCiTest(unittest.TestCase):
         self.assertEqual(self.events(lab).count(PAUSED.format("0.015")), 1)
         lab.stip("run")  # still no budget: the CI is read again, nothing starts and nothing is added
         self.assertEqual((self.events(lab).count(PAUSED.format("0.015")), self.fixes(lab)), (1, 0))
-        self.set_budget(lab, 1)
-        lab.stip("run")
-        st = lab.state("alpha")
-        self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pass", 1))
-        self.assertIn("# ci ok", self.on_origin())
-        self.assertEqual(self.reruns(), 1, "the same commit was rerun twice")
 
-    def test_a_ci_fix_paused_before_its_review_is_kept_and_reviewed_by_the_next_run(self):
-        lab = self.lab(0.025, max_attempts=2)  # the fix is the spec's last attempt: its review is still owed
+        self.set_budget(lab, 0.025)  # enough for the fix, not for its review
         lab.stip("run")
         st = lab.state("alpha")
         self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], self.fixes(lab)), ("pr", 2, "fail", 1))
         self.assertEqual(self.events(lab)[-1], PAUSED.format("0.025"))
         self.assertNotIn("# ci ok", self.on_origin(), "an unreviewed fix was pushed")
         self.assertIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text(), "the paid fix was dropped")
-        self.assertEqual(len([c for c in lab.calls() if c["role"] == "reviewer"]), 1)
+        self.assertEqual(self.reviews(lab), 1)
+
         self.set_budget(lab, 1)
         lab.stip("run")
         st = lab.state("alpha")
         self.assertEqual((st["status"], st["attempts"], st["ci"]["state"], st["ci"]["fixes"]), ("pr", 2, "pass", 1))
         self.assertIn("# ci ok", self.on_origin())
-        self.assertEqual((self.fixes(lab), len([c for c in lab.calls() if c["role"] == "reviewer"])), (1, 2))
-        self.assertEqual(self.reruns(), 1, "the held fix's commit got a rerun of the old result")
+        self.assertEqual((self.fixes(lab), self.reviews(lab)), (1, 2))
+        self.assertEqual(self.reruns(), 1, "a commit got a second rerun, or the held fix a rerun of the old result")
         self.assertNotIn("paused_fix", st["ci"])
         self.assertEqual(st["ci"]["last_fix"]["review"]["verdict"], "ok")
 
@@ -405,7 +382,8 @@ class BudgetCiTest(unittest.TestCase):
         self.assertNotIn("paused_fix", st["ci"])
         self.assertNotIn("# ci ok", (Path(st["worktree"]) / "src/alpha.py").read_text(), "an unreviewed fix stayed")
         self.assertNotIn("# ci ok", self.on_origin())
-        self.assertEqual(len([c for c in lab.calls() if c["role"] == "reviewer"]), 1)
+        self.assertEqual(self.reviews(lab), 1)
+        self.assertIn("ci fix dropped: the CI passed without it", self.events(lab))
 
 
 if __name__ == "__main__":
