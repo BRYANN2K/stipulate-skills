@@ -27,6 +27,7 @@ import difflib
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -1334,6 +1335,7 @@ def cmd_approve(s: Stip, a) -> None:
     st.pop("changed_inputs", None)
     st.pop("ci", None)  # a spec approved again starts over: the CI of its old PR is not its CI
     st.pop("qa", None)  # nor is the QA of its old build
+    st.pop("checks_pending", None)  # nor are the checks its old build waited for
     s.save(a.id, st, "approved", a.said)
     alone = "" if spec.get("files") else " It lists no files, so it will be built alone."
     print(f"Contract {a.id} approved. The next run builds it.{alone}")
@@ -2049,37 +2051,124 @@ def clean_tree(wt: Path) -> None:
         git(wt, "clean", "-q", "-fd")
 
 
+# With `builder_sandbox`, nothing a builder wrote runs on this machine: the acceptance command and the
+# `check` command each run in a burner sandbox, on a copy of the worktree and with no network.
+#   burner exec <worktree> --cmd <command> --runs-dir .stip/state/<id>/checks --timeout-min <N> --json
+# burner prints one JSON object. Only `exit_code`, `output_tail` and `timed_out` are read from it.
+SANDBOX_NO_CHECKS = "the sandbox could not run the checks"
+# On top of the command's own time limit: the sandbox is created, the dependencies installed, the sandbox removed.
+BURNER_EXEC_SLACK_S = 600
+BURNER_EXEC_RECORD = "burner-exec.txt"  # in the runs folder: all that the last burner without a result said
+
+
+class ChecksNotRun(StipError):
+    """burner gave no result for a check command. Nothing is known about the code, so the attempt
+    is neither green nor red, and another one would meet the same sandbox: the spec parks."""
+
+
+def burner_result(out: str) -> dict | None:
+    """The result `burner exec --json` printed: the last JSON object of its stdout that has
+    `exit_code` and stands on its own. An object inside another one (the exit code of an install
+    step, say) or inside a text (the command's own output) is never taken for the command's."""
+    dec, i, found = json.JSONDecoder(), 0, None
+    while True:
+        i = out.find("{", i)
+        if i < 0:
+            return found
+        try:
+            obj, end = dec.raw_decode(out, i)
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(obj, dict) and "exit_code" in obj:
+            found = obj
+        i = end
+
+
+def sandbox_check(r: Result, minutes: int) -> tuple[int, str]:
+    """The exit code and the output tail of a command that `burner exec` ran, read from what
+    burner printed. Raises ChecksNotRun when burner failed or printed no result."""
+    if r.timed_out:
+        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS}: burner exec ran longer than the {minutes} minutes of the command "
+                           f"and {BURNER_EXEC_SLACK_S // 60} more for the sandbox")
+    if r.code != 0:
+        # burner's own exit code, never the command's: that one is in the result
+        line = burner_error_line(r.err)[0] or burner_error_line(r.out)[0] or "burner gave no message"
+        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS} (burner exec exit {r.code}): {line}")
+    found = burner_result(r.out) or {}
+    code, timed_out = found.get("exit_code"), found.get("timed_out") is True
+    known = isinstance(code, int) and not isinstance(code, bool)
+    if timed_out and not (known and code != 0):
+        code, known = 124, True  # stopped at its time limit: red, with the code a timeout has on the host
+    if not known:
+        said = burner_error_line(r.out)[0] or burner_error_line(r.err)[0] or "burner printed nothing"
+        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS}: burner exec printed no result with an exit code: {said}")
+    text = found.get("output_tail")
+    return code, text if isinstance(text, str) else ""
+
+
+def run_check(s: Stip, sid: str, cmd: str, wt: Path) -> tuple[dict, str]:
+    """One check command on a spec's worktree, with `test_timeout_s`: its evidence (`cmd`, `code`,
+    `tail`, `where`) and the output its criteria are read from. It runs where the spec's builders
+    run: on this machine, or with `builder_sandbox` in a burner sandbox and never here. Raises
+    ChecksNotRun when the sandbox gives no result."""
+    timeout = float(s.cfg["test_timeout_s"])
+    if not s.builder_sandbox():
+        r = run(cmd, wt, timeout=timeout, shell=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        return {"cmd": cmd, "code": r.code, "tail": tail(r.out + r.err), "where": "host"}, r.out + r.err
+    burner = shutil.which("burner")
+    if not burner:
+        raise ChecksNotRun(f"{SANDBOX_NO_CHECKS}: {BUILDER_SANDBOX_NO_BURNER}")
+    runs_dir = s.state_dir / sid / "checks"
+    minutes = max(1, math.ceil(timeout / 60))  # burner counts in whole minutes: rounded up, never less time
+    line = [burner, "exec", str(wt), "--cmd", cmd, "--runs-dir", str(runs_dir), "--timeout-min", str(minutes), "--json"]
+    # the command is inside the sandbox; STIP_AGENT still marks whatever burner starts here
+    r = run(line, s.root, timeout=minutes * 60 + BURNER_EXEC_SLACK_S,
+            env={**os.environ, "STIP_AGENT": "builder", "STIP_SPEC": sid})
+    try:
+        code, text = sandbox_check(r, minutes)
+    except ChecksNotRun as e:
+        record = runs_dir / BURNER_EXEC_RECORD
+        try:
+            runs_dir.mkdir(parents=True, exist_ok=True)
+            record.write_text(f"$ {shlex.join(line)}\nexit {r.code}{' (stopped by the engine)' if r.timed_out else ''}, "
+                              f"{now()}\n--- stdout ---\n{r.out}\n--- stderr ---\n{r.err}")
+        except OSError:
+            raise e from None  # the record is a help, never a second failure
+        raise ChecksNotRun(f"{e}. Full output: {os.path.relpath(record, s.root)}") from None
+    return {"cmd": cmd, "code": code, "tail": tail(text), "where": "sandbox"}, text
+
+
 def evaluate(s: Stip, sid: str, st: dict) -> tuple[bool, dict]:
     """Run the acceptance tests and the repository checks on the worktree's
-    HEAD, and check that the listed docs changed. The engine's own evidence."""
+    HEAD, and check that the listed docs changed. The engine's own evidence.
+    Raises ChecksNotRun when the checks belong in the sandbox and it cannot run them."""
     wt = Path(st["worktree"])
     spec = s.spec_json(sid, wt)
-    timeout = float(s.cfg["test_timeout_s"])
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    acc_cmd = s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt)
-    acc = run(acc_cmd, wt, timeout=timeout, shell=True, env=env)
-    chk = None
-    if s.cfg.get("check"):
-        c = run(s.cfg["check"], wt, timeout=timeout, shell=True, env=env)
-        chk = {"cmd": s.cfg["check"], "code": c.code, "tail": tail(c.out + c.err)}
+    acc, output = run_check(s, sid, s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt), wt)
+    chk = run_check(s, sid, s.cfg["check"], wt)[0] if s.cfg.get("check") else None
     changed = set(git(wt, "diff", "--name-only", st["spec_commit"], "HEAD").splitlines())
     docs_missing = [d for d in spec.get("docs", []) if d not in changed]
     ids = [c["id"] for c in st.get("criteria") or contract_criteria(s.contract_text(sid, st))]
     ev = {"at": now(), "head": git(wt, "rev-parse", "HEAD"),
-          "acceptance": {"cmd": acc_cmd, "code": acc.code, "tail": tail(acc.out + acc.err)},
-          "criteria": criteria_results(acc.out + acc.err, acc.code, ids),
+          "acceptance": acc, "criteria": criteria_results(output, acc["code"], ids),
           "check": chk, "docs_missing": docs_missing,
           "docs": [{"path": d, "ok": d not in docs_missing} for d in spec.get("docs", [])]}
-    ok = acc.code == 0 and (chk is None or chk["code"] == 0) and not docs_missing
+    ok = acc["code"] == 0 and (chk is None or chk["code"] == 0) and not docs_missing
     return ok, ev
 
 
 def failure_text(ev: dict) -> str:
+    def failed(part: dict) -> str:
+        # a builder cannot see where its checks ran: a test that needs the network fails only there
+        where = ", in the sandbox, with no network" if part.get("where") == "sandbox" else ""
+        return f"$ {part['cmd']}  (exit {part['code']}{where})\n{part['tail']}"
+
     parts = []
     if ev["acceptance"]["code"] != 0:
-        parts.append(f"$ {ev['acceptance']['cmd']}  (exit {ev['acceptance']['code']})\n{ev['acceptance']['tail']}")
+        parts.append(failed(ev["acceptance"]))
     if ev["check"] and ev["check"]["code"] != 0:
-        parts.append(f"$ {ev['check']['cmd']}  (exit {ev['check']['code']})\n{ev['check']['tail']}")
+        parts.append(failed(ev["check"]))
     if ev["docs_missing"]:
         parts.append("These docs were not updated: " + ", ".join(ev["docs_missing"]))
     return "\n\n".join(parts)
@@ -2124,16 +2213,40 @@ def record_agent(s: Stip, sid: str, st: dict, res: dict, label: str) -> dict:
 def build_spec(s: Stip, sid: str) -> None:
     """One spec, from its first attempt to its draft PR, then the PR's CI. Runs in a worker thread."""
     st = s.load(sid)
-    wt = Path(st["worktree"])
     if st.get("ci") and str(st.get("pr", "")).startswith("http"):
         resume_ci(s, sid, st)  # parked or interrupted during a CI fix: the PR is open, only its CI is left
         return
+    try:
+        build_to_pr(s, sid, st)
+    except ChecksNotRun as e:
+        # no verdict on the work that is there: once the sandbox is repaired, the checks come first
+        st["status"], st["question"], st["checks_pending"] = "parked", str(e), True
+        s.save(sid, st, f"parked: {SANDBOX_NO_CHECKS}")
+        say(f"{sid}: parked: {st['question']}")
+
+
+def failed_checks_note(ev: dict) -> str:
+    return f"the engine ran the checks and they failed:\n```\n{failure_text(ev)}\n```\nFix the cause."
+
+
+def build_to_pr(s: Stip, sid: str, st: dict) -> None:
+    """The attempts, the review and the PR of one spec. ChecksNotRun leaves it for `build_spec` to park."""
+    wt = Path(st["worktree"])
     answers = [x["text"] for x in st.get("answers", [])]
     situation = (f"This is attempt 1 of {st['max_attempts']}." if not answers else
                  "You are resuming this spec. The tech lead answered the question you parked:\n- "
                  + "\n- ".join(answers) + f"\nAttempts used so far: {st['attempts']} of {st['max_attempts']}.")
     ok, ev, reason = False, None, ""
-    while True:
+    if st.pop("checks_pending", None):
+        # parked because the sandbox could not run the checks: the work of the last attempt is
+        # still there, unjudged. Its checks run before any builder is asked for more.
+        ok, ev = evaluate(s, sid, st)
+        st.setdefault("evidence", []).append(ev)
+        s.save(sid, st, f"attempt {st['attempts']}: {'green' if ok else 'red'}")
+        if not ok:
+            situation = (f"This is attempt {st['attempts'] + 1} of {st['max_attempts']}. After your last attempt "
+                         + failed_checks_note(ev))
+    while not ok:
         if st["attempts"] >= st["max_attempts"]:
             reason = f"the attempt budget ({st['max_attempts']}) ran out"
             break
@@ -2175,8 +2288,8 @@ def build_spec(s: Stip, sid: str) -> None:
         if res.get("sandbox_error"):
             timeout_note += (f"Nothing of your last attempt reached the worktree: {res['sandbox_error']}\n"
                              "Work from the worktree as it is now. ")
-        situation = (f"This is attempt {n + 1} of {st['max_attempts']}. {timeout_note}After your last attempt the "
-                     f"engine ran the checks and they failed:\n```\n{failure_text(ev)}\n```\nFix the cause.")
+        situation = (f"This is attempt {n + 1} of {st['max_attempts']}. {timeout_note}After your last attempt "
+                     + failed_checks_note(ev))
     if ok:
         say(f"{sid}: green after {st['attempts']} attempt(s)")
     else:
@@ -2244,23 +2357,30 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> None:
         tampered = restore_contract(s, sid, st)
         tampered = restore_inputs(s, sid, st) or tampered
         commit_leftovers(wt, sid, "the review fix")
-        lost = res.get("sandbox_error")
+        lost, unchecked = res.get("sandbox_error"), None
+        if not lost:
+            try:
+                green = evaluate(s, sid, st)[0]
+            except ChecksNotRun as e:  # no verdict on the fix: it is not kept, and the spec parks below
+                green, unchecked = False, e
         if lost:
             # Nothing reached the worktree: the round fixed nothing and there is nothing to undo or
             # to check again. The round is spent all the same: the review gets one, never a retry.
             review["fixed"] = False
             review["undone"] = lost.splitlines()[0]
             review["note"] = f"the fix round was lost: {review['undone']}"
-        elif evaluate(s, sid, st)[0] and not tampered:
+        elif green and not tampered:
             review["fixed"] = True
         else:
             git(wt, "reset", "-q", "--hard", before)
             review["fixed"] = False
-            broke = "changed locked files" if tampered else "broke the checks"
+            broke = "changed locked files" if tampered else "could not be checked" if unchecked else "broke the checks"
             review["undone"] = f"it {broke}"
             review["note"] = f"the fix round {broke}, so the engine undid it"
         st["diff_lines"] = diff_lines(wt, st, sid)
         s.save(sid, st, "review fix kept" if review["fixed"] else f"review fix undone: {review['undone']}")
+        if unchecked:
+            raise unchecked
 
 
 def cell(text: str) -> str:
@@ -2285,6 +2405,8 @@ def pr_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
         out += [f"- Commit: `{ev['head'][:10]}`", f"- `{acc['cmd']}` → exit **{acc['code']}**"]
         if ev["check"]:
             out.append(f"- `{ev['check']['cmd']}` → exit **{ev['check']['code']}**")
+        if acc.get("where") == "sandbox":
+            out.append("- Run in a burner sandbox (`burner exec`), on a copy of the worktree, not on the host")
         docs = spec.get("docs", [])
         if docs:
             out.append("- Docs: " + ", ".join(f"{d} {'✗' if d in ev['docs_missing'] else '✓'}" for d in docs))
@@ -2795,7 +2917,14 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str, answers: list[str] | None) ->
     if not git(wt, "diff", "--name-only", before, "HEAD"):
         gone = f" (the engine undid your changes to {', '.join(outside)})" if outside else ""
         return undo(f"it changed nothing in the spec's files{gone}")
-    ok, ev = evaluate(s, sid, st)
+    try:
+        ok, ev = evaluate(s, sid, st)
+    except ChecksNotRun as e:  # no verdict on the fix, and the next one would meet the same sandbox
+        st["question"] = str(e)
+        ci["parked"] = True  # the answer resumes the CI fix, not the build
+        back("parked", f"parked: {SANDBOX_NO_CHECKS}")
+        say(f"{sid}: parked: {st['question']}")
+        return "parked", ""
     if not ok:
         return undo(f"the engine ran the checks after it and they failed:\n```\n{failure_text(ev)}\n```")
     review = review_fix(s, sid, st, before, names)
@@ -2962,11 +3091,13 @@ def cmd_run(s: Stip, a) -> None:
 # ---------- human review --------------------------------------------------------
 
 def cmd_check(s: Stip, a) -> None:
-    """Run a spec's acceptance tests now, without spending an attempt."""
+    """Run a spec's acceptance tests now, without spending an attempt: where its builders run, so
+    in the sandbox with `builder_sandbox`. A sandbox that cannot run them is an error, exit 1."""
     st = s.load(a.id, must=False)
     if st.get("worktree") and Path(st["worktree"]).exists():
         ok, ev = evaluate(s, a.id, st)
-        print(failure_text(ev) if not ok else f"{a.id}: green on {ev['head'][:10]}")
+        where = " (checked in the sandbox)" if ev["acceptance"].get("where") == "sandbox" else ""
+        print(failure_text(ev) if not ok else f"{a.id}: green on {ev['head'][:10]}{where}")
         sys.exit(0 if ok else 2)
     r, cmd = run_draft_tests(s, a.id)
     print(tail(r.out + r.err) + f"\n[{cmd}] -> exit {r.code}")
