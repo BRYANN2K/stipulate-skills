@@ -70,6 +70,10 @@ class Lab:
                            env=env or self.env, capture_output=True, text=True, timeout=120)
         if check and p.returncode != 0:
             raise AssertionError(f"stip {' '.join(args)} failed ({p.returncode}):\n{p.stdout}\n{p.stderr}")
+        if args[0] == "reject":
+            # The fake agent builds in less than a second, and git gives two equal commits of the same second the same id:
+            # the next build starts in another second, so that it never shares a commit with the one it replaces.
+            time.sleep(1 - time.time() % 1)
         return p
 
     def plan(self, **entries) -> None:
