@@ -1,46 +1,14 @@
 {
   "schema_version": 1,
-  "version": "2.0.0",
+  "version": "3.0.0-preview",
   "skills": [
     {
-      "name": "stip-bootstrap",
-      "path": "skills/stip-bootstrap"
-    },
-    {
-      "name": "stip-explore",
-      "path": "skills/stip-explore"
-    },
-    {
-      "name": "stip-validate",
-      "path": "skills/stip-validate"
-    },
-    {
-      "name": "stip-apply",
-      "path": "skills/stip-apply"
-    },
-    {
-      "name": "stip-check",
-      "path": "skills/stip-check"
-    },
-    {
-      "name": "stip-docs",
-      "path": "skills/stip-docs"
-    },
-    {
-      "name": "stip-archive",
-      "path": "skills/stip-archive"
-    }
-  ],
-  "preview": [
-    {
       "name": "stip-define",
-      "path": "skills/stip-define",
-      "version": "3.0.0-preview"
+      "path": "skills/stip-define"
     },
     {
       "name": "stip-build",
-      "path": "skills/stip-build",
-      "version": "3.0.0-preview"
+      "path": "skills/stip-build"
     }
   ]
 }

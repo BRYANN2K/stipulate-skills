@@ -24,16 +24,8 @@ class EngineSyncTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tree = Path(self._tmp.name) / "repo"
-        for part in ("scripts", "skills", "extensions", "docs", "packages/opencode/assets",
-                     "packages/claude-code/assets"):
-            src = ROOT / part
-            if part in ("scripts", "skills", "extensions"):
-                shutil.copytree(src, self.tree / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            elif part == "docs":
-                (self.tree / "docs").mkdir(parents=True)
-                shutil.copy2(src / "orchestration.md", self.tree / "docs" / "orchestration.md")
-            else:
-                (self.tree / part).mkdir(parents=True)
+        for part in ("scripts", "skills"):
+            shutil.copytree(ROOT / part, self.tree / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (self.tree / ".stip").mkdir()
 
     def tearDown(self) -> None:

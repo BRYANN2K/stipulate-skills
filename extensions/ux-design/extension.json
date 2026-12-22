@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "id": "ux-design",
-  "description": "End-to-end task completion: flows, every UI state, feedback, error recovery, and purposeful motion.",
-  "explore": "explore.md",
-  "apply": "apply.md",
-  "check": "check.md",
-  "docs": "docs.md"
-}

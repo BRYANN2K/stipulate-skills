@@ -1,9 +1,6 @@
 # Repository instructions
 
-Read CONTRIBUTING.md before modifying the engine or packages. Edit scripts/workflow.py, then regenerate the copies with scripts/build_skills.py. Validate the packages and relevant tests. Domain extensions are separate from the core; their interface is documented in docs/extensions.md.
-
-<!-- spec-workflow:start -->
-# AGENTS.md
+Read CONTRIBUTING.md before modifying the engine, the skills or the cockpit. Edit scripts/stip.py, then refresh its copies with scripts/build_skills.py. Run the validator and the relevant tests. The contracts in .stip/specs/ and the tests in tests/acceptance/ are locked: propose a patch, and wait for the tech lead's approval.
 
 ## Working agreement
 
@@ -19,12 +16,12 @@ Respond in the user's language with low cognitive load: lead with the outcome, r
 ## Project context
 
 Load only documents relevant to the task and verify against code:
-- `.workflow/project.md` — intent, project/production map, glossary
-- `.workflow/config.json` — enabled extensions and orchestration
-- `.workflow/specs/` — accepted contracts
-- `.workflow/changes/<id>/` — active change
+- `docs/stip3.md` — how Stip works, what is verified and what is not
+- `DESIGN.md` — the cockpit's look and words
+- `.stip/config.json` — base branch, checks, budgets and agents
+- `.stip/specs/<id>/` — approved contracts; their tests are in `tests/acceptance/<id>/`
 
-Report doc-vs-code discrepancies rather than silently editing contracts. Follow the `stip-*` skills (`bootstrap`, `explore`, `validate`, `apply`, `check`, `docs`, `archive`) without duplicating their procedures here.
+Report doc-vs-code discrepancies rather than silently editing contracts. A new feature goes through `stip-define`, then `stip-build`, without duplicating their procedures here.
 
 ## Verification, delegation & blockers
 
@@ -32,4 +29,3 @@ Report doc-vs-code discrepancies rather than silently editing contracts. Follow 
 - Before important decisions, look for counterexamples, weak assumptions, and failure paths.
 - When delegating, assign bounded independent tasks with clear file ownership; give reviewers material without prescribing a conclusion. Agreement among agents never replaces observed evidence.
 - On blockers, state precisely what blocks progress and what unblocks it, continue independent work, and cite the exact file/rule when a skill requires stopping. Closure never authorizes push, publish, or deploy.
-<!-- spec-workflow:end -->

@@ -11,8 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/stip-define"
 TEMPLATES = ("PRODUCT.md", "DESIGN.md", "ARCHITECTURE.md")
 # What validate_skills.py and build_skills.py read, copied so a test can break it safely.
-VALIDATED = ["scripts", "skills", "extensions", "packages/opencode/assets", "packages/claude-code/assets",
-             "docs/orchestration.md", "skill-registry.json"]
+VALIDATED = ["scripts", "skills", "skill-registry.json"]
 
 
 def headings(text: str, level: int) -> list[str]:

@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "id": "security-bughunting",
-  "description": "Probe exposed surfaces (endpoints, objects by ID, inputs, roles, limits, client bundles) like a pentester and turn findings into regression tests. Pair with security-engineering whenever an attacker can reach the change.",
-  "explore": "explore.md",
-  "apply": "apply.md",
-  "check": "check.md",
-  "docs": "docs.md"
-}

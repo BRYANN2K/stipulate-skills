@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "id": "backend-engineering",
-  "description": "Server correctness under retries, races, timeouts, and partial failure; per-object authorization.",
-  "explore": "explore.md",
-  "apply": "apply.md",
-  "check": "check.md",
-  "docs": "docs.md"
-}
