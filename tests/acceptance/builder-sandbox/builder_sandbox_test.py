@@ -19,13 +19,18 @@ ROOT = repo_root()
 sys.path.insert(0, str(ROOT / "tests"))
 from test_stip3_engine import Lab  # noqa: E402
 
-# A fake `burner run dev/agent-dev`: logs its argv, then writes a run dir with artifacts/changes.patch
+# A fake `burner run dev/agent-dev`: logs its argv, then writes a run dir with
+# workspace/evidence/artifacts/changes.patch
 # (the right answer for the spec named by --runs-dir .stip/state/<id>/sandbox), reply.json and the report,
 # and prints the events. FAKE_SANDBOX_BAD=all gives a patch that never applies; =first only on the first call.
 FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
+# like the public burner CLI: --events is not one of its flags, and a machine run needs --yes and --json
+if "--events" in args or "--json" not in args or "--yes" not in args:
+    print("flag provided but not defined: -events" if "--events" in args else "usage: burner run <recipe> [flags]", file=sys.stderr)
+    sys.exit(2)
 log = Path(os.environ["FAKE_BURNER_LOG"])
 calls = len(log.read_text().splitlines()) if log.exists() else 0
 with log.open("a") as f:
@@ -34,7 +39,8 @@ runs = Path(args[args.index("--runs-dir") + 1])
 sid = runs.parent.name
 mod = sid.replace("-", "_")
 run_dir = runs / f"run-{calls + 1}"
-(run_dir / "artifacts").mkdir(parents=True, exist_ok=True)
+art = run_dir / "workspace" / "evidence" / "artifacts"  # where a real burner run leaves them
+art.mkdir(parents=True, exist_ok=True)
 bad = os.environ.get("FAKE_SANDBOX_BAD", "")
 if bad == "all" or (bad == "first" and calls == 0):
     patch = "diff --git a/nope.py b/nope.py\n--- a/nope.py\n+++ b/nope.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
@@ -43,12 +49,13 @@ else:
              "@@ -0,0 +1,2 @@\n+def answer():\n+    return 42\n"
              f"diff --git a/docs/{mod}.md b/docs/{mod}.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/{mod}.md\n"
              f"@@ -0,0 +1 @@\n+# {sid}\n")
-(run_dir / "artifacts" / "changes.patch").write_text(patch)
-(run_dir / "artifacts" / "summary.md").write_text("Wrote answer().\n")
-(run_dir / "artifacts" / "reply.json").write_text(json.dumps({"status": "done", "decisions": [
+(art / "changes.patch").write_text(patch)
+(art / "summary.md").write_text("Wrote answer().\n")
+(art / "reply.json").write_text(json.dumps({"status": "done", "decisions": [
     {"decision": "answer() returns 42", "why": "the contract asks for it"}]}))
 (run_dir / "report.json").write_text(json.dumps({"schema_version": "1", "metrics": {"cost_usd": 0.5},
-    "counts": {"findings": 0, "hypotheses": 0, "by_severity": {}}, "findings": []}))
+    "counts": {"findings": 0, "hypotheses": 0, "by_severity": {}}, "findings": [],
+    "artifacts": [{"path": f"artifacts/{n}"} for n in ("changes.patch", "summary.md", "reply.json")]}))
 (run_dir / "report.md").write_text("# Lab report: dev/agent-dev\n")
 print(json.dumps({"schema_version": "1", "type": "step", "seq": 0, "ts": "2026-12-20T10:00:00Z", "name": "agent"}), flush=True)
 print(json.dumps({"schema_version": "1", "type": "done", "seq": 1, "ts": "2026-12-20T10:00:01Z", "run_id": "r",
@@ -101,7 +108,9 @@ class BuilderSandboxTest(unittest.TestCase):
         prompt = Path(argv[argv.index("--prompt-file") + 1])
         self.assertEqual(prompt.name, "prompt.md")
         self.assertIn("alpha", prompt.read_text())
-        self.assertEqual(argv[argv.index("--events") + 1], "-")
+        self.assertIn("--json", argv)
+        self.assertIn("--yes", argv)
+        self.assertNotIn("--events", argv)
         self.assertIn("--runs-dir", argv)
         self.assertEqual([c for c in lab.calls() if c.get("role") == "builder"], [], "agents.builder was called")
         branch_files = lab.git("ls-tree", "-r", "--name-only", st["branch"])

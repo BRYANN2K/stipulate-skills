@@ -1,0 +1,25 @@
+{
+  "id": "parallel-test-meet",
+  "title": "prove parallel builds by a meeting, not by timing",
+  "type": "test",
+  "scope": "engine",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "tests/fixtures/stip3_fake_agent.py",
+    "tests/test_stip3_engine.py"
+  ],
+  "docs": [],
+  "risk": "low",
+  "max_attempts": 6,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "python3 -m unittest discover -s tests/acceptance/parallel-test-meet -p '*_test.py' -v",
+    "scenarios": [
+      "Run python3 -m unittest tests/test_stip3_engine.py -k disjoint_specs a few times while another heavy build runs: it passes each time.",
+      "Failure path: in the test, give alpha and gamma the meeting instead of alpha and beta: the test fails after meet_timeout, it does not pass."
+    ]
+  }
+}

@@ -15,18 +15,102 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 #   right     a patch that writes the answer, reply.json, summary.md and a report with a cost
 #   wrong     a patch that writes a wrong answer
 #   break     a patch that turns the right answer into a wrong one (for a review fix)
+#   repair    a patch that turns the wrong answer into the right one (for the attempt after `wrong`)
 #   summary   the right patch, no reply.json
-#   nopatch   no changes.patch at all
+#   nopatch   no changes.patch at all, and a report that lists none
+#   lost      no changes.patch, and a report that lists it
+#   counted   no changes.patch, and a report whose metrics.files_changed is 2
 #   empty     an empty changes.patch
+#   old       the right patch and reply in <run folder>/artifacts/, where burner does not write them
+#   linksum   the right patch and reply.json, and summary.md as a link to FAKE_OUTSIDE/summary.md
+#   dirpatch  a folder named changes.patch
+#   badreport the right patch and reply, and a report.json that is not JSON
 #   nodone    no done event, a line on stderr, exit 5
 #   noreport  a done event without a report
+#   refuse    like the real CLI given a flag it does not know: a note, the error, the usage, exit 2
+#   crash2    exit 2 with no done event and no usage listing: a crash, or a refusal said another way
+#   exit2     exit 2 after a done event with a report: a run, not a refusal
 #   hang      never ends
 #   park      no patch, a reply that parks
 #   cifix     a patch that adds the marker the fake CI looks for
+#
+# It is also a fake `burner exec APP --cmd CMD ... --json`, which the engine runs the checks of a sandboxed
+# spec with: CMD runs with `sh -c` in a copy of APP, never in APP, and the result is one JSON object on stdout.
+# These calls are logged apart, in FAKE_BURNER_LOG + ".exec", so the `run` calls keep their own count.
+# FAKE_EXEC_MODES is a comma-separated list, one mode per `exec` call (the last one repeats):
+#   ok        run the command and print its result
+#   pretty    the same result on several lines, after a line that is not JSON
+#   fail      burner cannot start a sandbox: a note and the error on stderr, exit 3 (not ready)
+#   install   the dependencies of the copy do not install: the error on stderr, exit 4 (run failed)
+#   lockfile  `install` while the copy's src/ holds the wrong answer, else `ok`: the builder's own change is the cause
+#   noexec    an old burner without `exec`: the error, its usage listing, exit 2
+#   nojson    exit 0 and no result
+#   nocode    a result without an exit code
+#   timeout   a result that says the command was stopped at its time limit, with no exit code
 FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
+if args[:1] == ["exec"]:
+    import shutil, subprocess, tempfile
+    elog = Path(os.environ["FAKE_BURNER_LOG"] + ".exec")
+    n = len(elog.read_text().splitlines()) if elog.exists() else 0
+    with elog.open("a") as f:
+        f.write(json.dumps({"argv": args, "agent": os.environ.get("STIP_AGENT")}) + "\n")
+    emodes = os.environ.get("FAKE_EXEC_MODES", "ok").split(",")
+    emode = emodes[min(n, len(emodes) - 1)]
+    if emode == "fail":
+        print("recipe catalog updated: a \u2192 b", file=sys.stderr)
+        print("sbx: not logged in", file=sys.stderr)
+        sys.exit(3)
+    if emode == "lockfile":
+        src = "".join(p.read_text() for p in Path(args[1], "src").glob("*.py"))
+        emode = "install" if "return 0" in src else "ok"
+    if emode == "install":
+        print("npm ci: package.json and package-lock.json are not in sync", file=sys.stderr)
+        sys.exit(4)
+    if emode == "noexec":
+        print("burner: unknown command \"exec\"", file=sys.stderr)
+        print("usage: burner <command> [flags]", file=sys.stderr)
+        sys.exit(2)
+    # like the real CLI, `exec` knows these flags and no other: it has no --yes
+    known = {"--cmd": 1, "--app-install": 1, "--app-env": 1, "--timeout-min": 1, "--runs-dir": 1, "--dry-run": 0, "--json": 0}
+    rest, opts, apps = args[1:], {}, []
+    while rest:
+        flag = rest.pop(0)
+        if flag in known:
+            opts[flag] = rest.pop(0) if known[flag] else True
+        elif flag.startswith("-"):
+            print(f"lab exec: error: unrecognized arguments: {flag}", file=sys.stderr)
+            print("usage: lab exec [-h] --cmd CMD [--timeout-min N] [--runs-dir DIR] [--json] APP", file=sys.stderr)
+            sys.exit(2)
+        else:
+            apps.append(flag)
+    if len(apps) != 1 or "--cmd" not in opts or "--json" not in opts or not opts.get("--timeout-min", "1").isdigit():
+        print("lab exec: error: bad arguments", file=sys.stderr)
+        print("usage: lab exec [-h] --cmd CMD [--timeout-min N] [--runs-dir DIR] [--json] APP", file=sys.stderr)
+        sys.exit(2)
+    if emode == "nojson":
+        print("the sandbox is gone")
+        sys.exit(0)
+    app, cmd = Path(apps[0]), opts["--cmd"]
+    if str(app) in cmd or str(app.resolve()) in cmd:
+        print("the command names a host path, which does not exist in the sandbox", file=sys.stderr)
+        sys.exit(2)
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp) / "workspace"
+        shutil.copytree(app, ws, ignore=shutil.ignore_patterns(".git"))
+        p = subprocess.run(["sh", "-c", cmd], cwd=ws, capture_output=True, text=True, timeout=300)
+    result = {"schema_version": "1", "command": cmd, "exit_code": p.returncode, "timed_out": False,
+              "seconds": 0.1, "output_tail": (p.stdout + p.stderr)[-4000:]}
+    if emode == "nocode":
+        del result["exit_code"]
+    if emode == "timeout":
+        result.update(exit_code=None, timed_out=True)
+    if emode == "pretty":
+        print("recipe catalog updated: a \u2192 b")
+    print(json.dumps(result, indent=2 if emode == "pretty" else None))
+    sys.exit(0)
 log = Path(os.environ["FAKE_BURNER_LOG"])
 calls = len(log.read_text().splitlines()) if log.exists() else 0
 with log.open("a") as f:
@@ -43,11 +127,24 @@ if mode == "hang":
 if mode == "nodone":
     print("sbx: the sandbox died", file=sys.stderr)
     sys.exit(5)
+if mode == "refuse":
+    print("recipe catalog updated: a \u2192 b", file=sys.stderr)
+    print("flag provided but not defined: -bogus", file=sys.stderr)
+    print("Usage of run:\n  -agent string\n    \t (default \"claude\")\n  -yes\n    \t", file=sys.stderr)
+    print("usage: burner run <recipe> [flags]", file=sys.stderr)
+    sys.exit(2)
+if mode == "crash2":
+    print("panic: runtime error: index out of range", file=sys.stderr)
+    print("goroutine 1 [running]:", file=sys.stderr)
+    print("main.run(0x1400011e000)", file=sys.stderr)
+    print("\t/src/cmd/burner/run.go:88 +0x1c4", file=sys.stderr)
+    sys.exit(2)
 if mode == "noreport":
     print(json.dumps({"type": "done", "exit_code": 1}), flush=True)
     sys.exit(1)
 run_dir = runs / f"run-{calls + 1}"
-(run_dir / "artifacts").mkdir(parents=True)
+art = run_dir / "artifacts" if mode == "old" else run_dir / "workspace" / "evidence" / "artifacts"
+art.mkdir(parents=True)
 
 
 def new_file(path, text):
@@ -61,23 +158,37 @@ patch = new_file(f"src/{mod}.py", f"def answer():\n    return {value}\n") + new_
 if mode == "break":
     patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
              "@@ -1,2 +1,2 @@\n def answer():\n-    return 42\n+    return -1\n")
+if mode == "repair":
+    patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
+             "@@ -1,2 +1,2 @@\n def answer():\n-    return 0\n+    return 42\n")
 if mode == "cifix":
     patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
              "@@ -1,2 +1,3 @@\n def answer():\n     return 42\n+# ci ok\n")
 if mode == "empty":
     patch = ""
-if mode not in ("nopatch", "park"):
-    (run_dir / "artifacts" / "changes.patch").write_text(patch)
-(run_dir / "artifacts" / "summary.md").write_text("Wrote answer().\n")
+has_patch = mode not in ("nopatch", "park", "lost", "counted", "dirpatch")
+if has_patch:
+    (art / "changes.patch").write_text(patch)
+if mode == "dirpatch":
+    (art / "changes.patch").mkdir()
+if mode == "linksum":
+    (art / "summary.md").symlink_to(Path(os.environ["FAKE_OUTSIDE"]) / "summary.md")
+else:
+    (art / "summary.md").write_text("Wrote answer().\n")
 reply = {"status": "done", "decisions": [{"decision": f"sandbox call {calls + 1}", "why": "asked"}]}
 if mode == "park":
     reply = {"status": "park", "decisions": [], "question": "Return 42 or 43? Recommended: 42."}
 if mode != "summary":
-    (run_dir / "artifacts" / "reply.json").write_text(json.dumps(reply))
-(run_dir / "report.json").write_text(json.dumps({"metrics": {"cost_usd": 0.25}}))
+    (art / "reply.json").write_text(json.dumps(reply))
+listed = ["summary.md", "reply.json"] + (["changes.patch"] if has_patch or mode == "lost" else [])
+(run_dir / "report.json").write_text("not json" if mode == "badreport" else json.dumps({
+    "metrics": {"cost_usd": 0.25, "files_changed": 2 if has_patch or mode == "counted" else 0},
+    "artifacts": [{"path": f"artifacts/{n}"} for n in listed]}))
 (run_dir / "report.md").write_text("# report\n")
 print(json.dumps({"type": "done", "report": "ignored: an earlier done event"}), flush=True)
 print(json.dumps({"type": "done", "report": str(run_dir / "report.md")}), flush=True)
+if mode == "exit2":
+    sys.exit(2)
 """
 
 
@@ -134,6 +245,16 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertEqual(call["agent"], "builder")
         self.assertEqual(st["decisions"][0]["decision"], "sandbox call 1")
 
+    def test_the_prompt_of_a_sandboxed_builder_asks_for_no_commit(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        prompt = (self.step(lab, "build-1") / "prompt.md").read_text()
+        for asked in ("commit everything", "small commits"):  # burner forbids it: a builder parked on the contradiction
+            self.assertNotIn(asked, prompt)
+        self.assertIn("Stip takes them as a patch and commits them on branch bot/alpha", prompt)
+        self.assertNotIn("{", prompt.split("End your reply")[0])
+
     def test_the_reviewer_stays_on_the_host(self):
         lab = self.lab()
         lab.spec("alpha")
@@ -158,8 +279,79 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertTrue(st["proven"])
         # neither is a sandbox failure: the attempt is red because the engine's tests say so
         for n in (2, 3):
-            self.assertNotIn("the sandbox", (self.step(lab, f"build-{n}") / "prompt.md").read_text())
+            prompt = (self.step(lab, f"build-{n}") / "prompt.md").read_text()
+            self.assertNotIn("Nothing of your last attempt reached the worktree", prompt)
+            self.assertNotIn("the sandbox patch", prompt)
+            self.assertIn("the engine ran the checks and they failed", prompt)
         self.assertIsNone(json.loads((self.step(lab, "build-1") / "meta.json").read_text())["sandbox"]["error"])
+
+    def sandbox_of(self, lab: Lab, name: str) -> dict:
+        return json.loads((self.step(lab, name) / "meta.json").read_text())["sandbox"]
+
+    def check_missing(self, mode: str) -> None:
+        lab = self.lab(f"{mode},right")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 2)
+        self.assertTrue(st["proven"])
+        box = self.sandbox_of(lab, "build-1")
+        self.assertEqual(box["error"], "the sandbox patch is missing: "
+                         + str(Path(box["run_dir"]) / "workspace/evidence/artifacts/changes.patch"))
+        self.assertIsNone(box["patch"])
+        self.assertIn(box["error"], (self.step(lab, "build-2") / "prompt.md").read_text())
+        # the reply beside a lost patch is not the step's reply: its decision is not recorded
+        self.assertEqual([d["decision"] for d in st["decisions"]], ["sandbox call 2"])
+
+    def test_a_patch_the_report_lists_and_that_is_missing_is_a_red_attempt(self):
+        self.check_missing("lost")
+
+    def test_a_patch_the_report_counts_and_that_is_missing_is_a_red_attempt(self):
+        self.check_missing("counted")
+
+    def test_the_old_artifacts_folder_is_not_read(self):
+        lab = self.lab("old,right")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 2)
+        self.assertIn("the sandbox patch is missing:", self.sandbox_of(lab, "build-1")["error"])
+        self.assertEqual([d["decision"] for d in st["decisions"]], ["sandbox call 2"])
+
+    def test_a_linked_summary_beside_a_good_patch_applies_nothing(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "summary.md").write_text("host-file-marker\n")
+        lab = self.lab("linksum,right")
+        lab.env["FAKE_OUTSIDE"] = str(outside)
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 2)
+        box = self.sandbox_of(lab, "build-1")
+        self.assertEqual(box["error"], "the sandbox left a link instead of a file: "
+                         + str(Path(box["run_dir"]) / "workspace/evidence/artifacts/summary.md"))
+        self.assertIsNone(box["patch"])
+        self.assertEqual([d["decision"] for d in st["decisions"]], ["sandbox call 2"])
+        self.assertNotIn("host-file-marker", json.dumps(st))
+
+    def test_a_folder_in_place_of_the_patch_is_not_read(self):
+        lab = self.lab("dirpatch,right")
+        lab.spec("alpha")
+        lab.stip("run")
+        self.assertEqual(lab.state("alpha")["attempts"], 2)
+        self.assertIn("the sandbox left a link instead of a file:", self.sandbox_of(lab, "build-1")["error"])
+
+    def test_a_patch_is_applied_when_the_report_cannot_be_read(self):
+        lab = self.lab("badreport")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertEqual(st["attempts"], 1)
+        self.assertTrue(st["proven"])
+        box_meta = json.loads((self.step(lab, "build-1") / "meta.json").read_text())
+        self.assertEqual(box_meta["cost_usd"], 0)
+        self.assertIsNone(box_meta["sandbox"]["error"])
 
     def test_no_done_event_is_a_red_attempt_with_its_reason(self):
         lab = self.lab("nodone,right")
@@ -175,6 +367,51 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertIn("the sandbox gave no report", meta["sandbox"]["error"])
         self.assertEqual(meta["cost_usd"], 0)
         self.assertEqual(self.builder_calls(lab), [])
+
+    def test_the_public_machine_flags_are_passed(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.stip("run")
+        argv = self.burner_calls()[0]["argv"]
+        self.assertIn("--yes", argv)
+        self.assertIn("--json", argv)
+        self.assertNotIn("--events", argv)
+        self.assertNotIn("--events", (self.step(lab, "build-1") / "command.txt").read_text())
+
+    def test_a_refused_build_step_parks_the_spec_at_once(self):
+        lab = self.lab("refuse,right")
+        lab.spec("alpha", max_attempts=4)
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("parked", 1), st.get("history"))
+        self.assertEqual(st["question"], "burner refused the run (exit 2): flag provided but not defined: -bogus")
+        self.assertEqual(len(self.burner_calls()), 1)
+        meta = json.loads((self.step(lab, "build-1") / "meta.json").read_text())
+        self.assertEqual(meta["sandbox"]["error"], st["question"])
+        self.assertIn("usage: burner run", (self.step(lab, "build-1") / "output.txt").read_text())
+
+    def test_exit_2_without_a_usage_listing_parks_and_says_it_may_be_a_crash(self):
+        lab = self.lab("crash2,right")
+        lab.spec("alpha", max_attempts=4)
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("parked", 1), st.get("history"))
+        self.assertEqual(len(self.burner_calls()), 1)
+        question = st["question"]
+        self.assertTrue(question.startswith("burner refused the run (exit 2, no usage listing: burner may have "
+                                            "crashed; see "), question)
+        self.assertIn(f"{self.step(lab, 'build-1').name}/output.txt", question)
+        # not only the last line, which may say nothing: the last lines, the panic among them
+        self.assertIn("panic: runtime error: index out of range", question)
+        self.assertIn("run.go:88", question)
+
+    def test_exit_2_with_a_done_event_is_not_a_refusal(self):
+        lab = self.lab("exit2")
+        lab.spec("alpha")
+        lab.stip("run")
+        st = lab.state("alpha")
+        self.assertTrue(st["proven"])
+        self.assertEqual(st["attempts"], 1)
 
     def test_a_done_event_without_a_report_is_a_red_attempt(self):
         lab = self.lab("noreport,right")
@@ -270,6 +507,27 @@ class BuilderSandboxUnitTest(unittest.TestCase):
                                    capture_output=True, text=True).stdout
         self.assertIn("# ci ok", on_origin)
 
+    def test_a_refused_ci_fix_parks_the_spec_at_once(self):
+        gh_dir = self.tmp / "gh"
+        (gh_dir / "bin").mkdir(parents=True)
+        (gh_dir / "bin" / "gh").write_text(CI_GH)
+        (gh_dir / "bin" / "gh").chmod(0o755)
+        subprocess.run(["git", "init", "-q", "--bare", str(gh_dir / "origin.git")], check=True)
+        (gh_dir / "ci.json").write_text(json.dumps({"required": ["test"], "checks": [
+            {"name": "test", "bucket": "marker", "link": "https://ci.example.invalid/build/1"}]}))
+        lab = self.lab("right,refuse,cifix", ci_poll_s=0.1, ci_wait_s=20)
+        lab.env.update(PATH=f"{gh_dir / 'bin'}{os.pathsep}{lab.env['PATH']}", CI_GH_DIR=str(gh_dir))
+        lab.git("remote", "add", "origin", str(gh_dir / "origin.git"))
+        lab.git("push", "-q", "origin", "dev")
+        lab.spec("alpha", max_attempts=5)
+        lab.stip("run", check=False)
+        st = lab.state("alpha")
+        self.assertEqual((st["status"], st["attempts"]), ("parked", 2), st.get("history"))
+        self.assertTrue(st["question"].startswith("burner refused the run"), st["question"])
+        self.assertIn("flag provided but not defined: -bogus", st["question"])
+        self.assertTrue(st["ci"]["parked"])
+        self.assertEqual(len(self.burner_calls()), 2)
+
     def test_a_draft_revision_is_not_a_builder_step(self):
         lab = self.lab()
         lab.spec("alpha", approve=False)
@@ -297,6 +555,10 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertEqual(self.burner_calls(), [])
         self.assertEqual(len(self.builder_calls(lab)), 1)
         self.assertIsNone(json.loads(lab.stip("status", "--json").stdout)["builder_sandbox"])
+        prompt = (self.step(lab, "build-1") / "prompt.md").read_text()
+        self.assertIn("Work only in this worktree, on branch bot/alpha. Do not push or merge.", prompt)
+        self.assertIn("in small commits with conventional messages", prompt)
+        self.assertIn("then commit everything.", prompt)
 
     def test_a_dry_run_needs_no_burner(self):
         lab = self.lab()

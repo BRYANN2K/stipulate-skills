@@ -93,6 +93,14 @@ class PromoteUnitTest(unittest.TestCase):
         out = json.loads(self.promote("staging", "--dry-run", "--json").stdout)
         self.assertEqual(out["specs"][0]["try"], "merged without a try: hotfix")
 
+    def test_the_try_of_a_rejected_build_is_not_the_try_of_the_next_one(self):
+        lab = self.lab
+        history = ["approved", "started on dev", "draft pr", "tried by the human", "rejected", "approved",
+                   "rejected build kept as rejected/alpha-1", "started on dev", "draft pr", "merged by the human"]
+        s = stip.Stip(lab.root)
+        s.save("alpha", {"id": "alpha", "status": "merged", "history": [{"at": "1", "event": e} for e in history[:-1]]}, history[-1])
+        self.assertEqual(stip.try_record(s, "alpha"), "no try record")
+
     def test_specs_that_arrive_in_one_merge_commit_are_all_listed(self):
         lab = self.lab
         land(lab, "beta")

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 python3 scripts/build_skills.py --check >/dev/null
 python3 scripts/validate_skills.py >/dev/null
 python3 scripts/validate_extensions.py >/dev/null
-out=$(python3 -m unittest discover -s tests -q 2>&1) || { echo "$out" | tail -n 60; exit 1; }
+out=$(python3 scripts/run_tests.py 2>&1) || { echo "$out" | tail -n 60; exit 1; }
 if command -v node >/dev/null 2>&1; then
   out=$(node --test tests/*.mjs 2>&1) || { echo "$out" | tail -n 40; exit 1; }
 fi

@@ -184,6 +184,8 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "notes_path": str(notes) if notes.is_file() else None, "evidence": evidence_view(last),
         "try": spec_try(s, engine, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
         "qa": [q for q in st.get("qa") or [] if isinstance(q, dict)],  # the QA recipes' results, [] without QA
+        # the rejected builds set aside before this one, oldest first: {"branch", "pr", "rejection", "at"}
+        "previous_builds": [b for b in st.get("previous_builds") or [] if isinstance(b, dict)],
         **engine.review_view(s, sid, status),
     }
 
@@ -196,7 +198,8 @@ def ci_view(engine, st: dict) -> dict:
               for c in ci.get("checks") or [] if isinstance(c, dict)]
     return {"state": engine.ci_state(st), "checks": checks, "reruns": int(ci.get("reruns") or 0),
             "fixes": int(ci.get("fixes") or 0), "at": ci.get("at"), "counted": ci.get("counted", "required"),
-            "failed": engine.ci_failed(ci), "budget_left": engine.budget_left(st), "error": ci.get("error", "")}
+            "failed": engine.ci_failed(ci), "no_machine": [str(n) for n in ci.get("no_machine") or []],
+            "budget_left": engine.budget_left(st), "error": ci.get("error", "")}
 
 
 def contract_dir(s, sid: str, st: dict) -> Path:
@@ -323,6 +326,7 @@ def build_model(s, engine) -> dict:
     return {
         "project": s.root.name, "root": str(s.root), "base": s.base, "run": run_state(s), "specs": specs,
         "builder_sandbox": sandbox_recipe(s),
+        "budget": engine.budget_view(s),  # the daily budget and today's spend, None without `daily_budget_usd`
         "drafts": pending, "needs_you": needs_you(specs, pending),
         "progress": passing / total if total else 0.0, "passing": passing, "total": total,
         "merged_progress": merged_crit / total if total else 0.0,

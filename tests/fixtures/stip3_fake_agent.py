@@ -9,6 +9,13 @@ its current directory (the spec's worktree) and answers like `claude -p
 Given the prompt of `stip.py revise`, it plays the define agent instead, in the
 project root: "define:<id>" in the plan is its action (default "apply"; "wait"
 keeps it working until the file define.go appears beside the plan).
+
+"meet" in the plan lists spec ids whose builders must run at the same time: a
+builder of a listed spec leaves an arrival mark (<id>.arrived, beside the plan),
+then waits until every listed spec has arrived or "meet_timeout" seconds pass
+(default 30). Its line in calls.jsonl carries "met": true when all arrived,
+false when it gave up. This proves that builds overlap without comparing
+clocks. A spec not in the list, or a reviewer, does not wait and has no "met".
 """
 import json
 import os
@@ -24,18 +31,37 @@ plan_path = Path(os.environ["FAKE_PLAN"])
 plan = json.loads(plan_path.read_text())
 mod = sid.replace("-", "_")
 started = time.time()
+met = None  # set by meet(): True when every listed builder arrived, False when this one gave up
 
 
 def git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
 
+def meet():
+    """Arrive, then wait for the builders of every spec listed in the plan's "meet"."""
+    listed = plan.get("meet", [])
+    if sid not in listed:
+        return None
+    plan_path.with_name(f"{sid}.arrived").write_text("")
+    deadline = time.monotonic() + float(plan.get("meet_timeout", 30))
+    while True:
+        if all(plan_path.with_name(f"{other}.arrived").exists() for other in listed):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
 def reply(text, verdict):
     log = plan_path.with_name("calls.jsonl")
+    line = {"sid": sid, "role": role, "start": started, "end": time.time(),
+            "prompt_has_answer": "answered the question" in prompt,
+            "ci_fix": "the PR's CI is red" in prompt, "undone": "was undone" in prompt}
+    if met is not None:
+        line["met"] = met
     with log.open("a") as f:
-        f.write(json.dumps({"sid": sid, "role": role, "start": started, "end": time.time(),
-                            "prompt_has_answer": "answered the question" in prompt,
-                            "ci_fix": "the PR's CI is red" in prompt, "undone": "was undone" in prompt}) + "\n")
+        f.write(json.dumps(line) + "\n")
     result = f"{text}\n\n{json.dumps(verdict)}" if verdict else text
     final = {"result": result, "total_cost_usd": 0.01, "session_id": f"fake-{sid}"}
     if os.environ.get("FAKE_USAGE"):
@@ -97,6 +123,7 @@ counter.write_text(str(n + 1))
 actions = plan.get(sid, ["right"])
 action = actions[min(n, len(actions) - 1)]
 time.sleep(float(plan.get("delay", 0)))
+met = meet()
 
 if action.startswith("merged-below:"):  # builds it right while the human merges the spec below
     below = Path.cwd().parents[1] / "state" / f"{action.split(':', 1)[1]}.json"

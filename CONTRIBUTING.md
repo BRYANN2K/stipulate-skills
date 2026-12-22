@@ -8,7 +8,7 @@ The canonical engine is `scripts/workflow.py`; the Stip 3 preview engine is `scr
 python3 scripts/build_skills.py
 python3 scripts/validate_skills.py
 python3 scripts/validate_extensions.py
-python3 -m unittest discover -s tests -v
+python3 scripts/run_tests.py
 ```
 
 `build_skills.py` also refreshes the engine this repository runs its own builds with: when the repository has a `.stip/` folder, it copies `scripts/stip.py` and `scripts/stip_tui.py` to `.stip/`. `python3 scripts/build_skills.py --check`, which `bash scripts/check.sh` runs, fails and names the file when either copy differs from `scripts/`. Do not edit `.stip/stip.py` or `.stip/stip_tui.py` directly: the next run overwrites them. Projects that use Stip are not affected; they install the engine with `stip.py init`.

@@ -1,0 +1,33 @@
+{
+  "id": "burner-cli",
+  "title": "call burner with its public --yes --json flags",
+  "type": "fix",
+  "scope": "stip",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "depends_on": [],
+  "files": [
+    "scripts/stip.py",
+    "scripts/stip_tui.py",
+    "skills/stip-build/**",
+    "skills/stip-define/**",
+    ".stip/stip.py",
+    ".stip/stip_tui.py",
+    "tests/**",
+    "docs/stip3.md"
+  ],
+  "docs": [
+    "docs/stip3.md"
+  ],
+  "risk": "medium",
+  "max_attempts": 6,
+  "max_cost_usd": 10.0,
+  "questions": [],
+  "try": {
+    "command": "python3 -m unittest discover -s tests/acceptance/burner-cli -p '*_test.py' -v",
+    "scenarios": [
+      "In stip3-lab, with builder_sandbox set and the installed burner, run a spec: the first step's command.txt shows --yes --json and burner starts the sandbox.",
+      "Failure path: point PATH to an old burner without --json: the spec parks after one step, with burner refused the run and burner's error line."
+    ]
+  }
+}
