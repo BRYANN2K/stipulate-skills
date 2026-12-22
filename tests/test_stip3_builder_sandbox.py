@@ -15,6 +15,7 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 #   right     a patch that writes the answer, reply.json, summary.md and a report with a cost
 #   wrong     a patch that writes a wrong answer
 #   break     a patch that turns the right answer into a wrong one (for a review fix)
+#   repair    a patch that turns the wrong answer into the right one (for the attempt after `wrong`)
 #   summary   the right patch, no reply.json
 #   nopatch   no changes.patch at all, and a report that lists none
 #   lost      no changes.patch, and a report that lists it
@@ -32,10 +33,84 @@ from test_stip3_engine import CI_GH, Lab  # noqa: E402
 #   hang      never ends
 #   park      no patch, a reply that parks
 #   cifix     a patch that adds the marker the fake CI looks for
+#
+# It is also a fake `burner exec APP --cmd CMD ... --json`, which the engine runs the checks of a sandboxed
+# spec with: CMD runs with `sh -c` in a copy of APP, never in APP, and the result is one JSON object on stdout.
+# These calls are logged apart, in FAKE_BURNER_LOG + ".exec", so the `run` calls keep their own count.
+# FAKE_EXEC_MODES is a comma-separated list, one mode per `exec` call (the last one repeats):
+#   ok        run the command and print its result
+#   pretty    the same result on several lines, after a line that is not JSON
+#   fail      burner cannot start a sandbox: a note and the error on stderr, exit 3 (not ready)
+#   install   the dependencies of the copy do not install: the error on stderr, exit 4 (run failed)
+#   lockfile  `install` while the copy's src/ holds the wrong answer, else `ok`: the builder's own change is the cause
+#   noexec    an old burner without `exec`: the error, its usage listing, exit 2
+#   nojson    exit 0 and no result
+#   nocode    a result without an exit code
+#   timeout   a result that says the command was stopped at its time limit, with no exit code
 FAKE_BURNER = r"""#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
+if args[:1] == ["exec"]:
+    import shutil, subprocess, tempfile
+    elog = Path(os.environ["FAKE_BURNER_LOG"] + ".exec")
+    n = len(elog.read_text().splitlines()) if elog.exists() else 0
+    with elog.open("a") as f:
+        f.write(json.dumps({"argv": args, "agent": os.environ.get("STIP_AGENT")}) + "\n")
+    emodes = os.environ.get("FAKE_EXEC_MODES", "ok").split(",")
+    emode = emodes[min(n, len(emodes) - 1)]
+    if emode == "fail":
+        print("recipe catalog updated: a \u2192 b", file=sys.stderr)
+        print("sbx: not logged in", file=sys.stderr)
+        sys.exit(3)
+    if emode == "lockfile":
+        src = "".join(p.read_text() for p in Path(args[1], "src").glob("*.py"))
+        emode = "install" if "return 0" in src else "ok"
+    if emode == "install":
+        print("npm ci: package.json and package-lock.json are not in sync", file=sys.stderr)
+        sys.exit(4)
+    if emode == "noexec":
+        print("burner: unknown command \"exec\"", file=sys.stderr)
+        print("usage: burner <command> [flags]", file=sys.stderr)
+        sys.exit(2)
+    # like the real CLI, `exec` knows these flags and no other: it has no --yes
+    known = {"--cmd": 1, "--app-install": 1, "--app-env": 1, "--timeout-min": 1, "--runs-dir": 1, "--dry-run": 0, "--json": 0}
+    rest, opts, apps = args[1:], {}, []
+    while rest:
+        flag = rest.pop(0)
+        if flag in known:
+            opts[flag] = rest.pop(0) if known[flag] else True
+        elif flag.startswith("-"):
+            print(f"lab exec: error: unrecognized arguments: {flag}", file=sys.stderr)
+            print("usage: lab exec [-h] --cmd CMD [--timeout-min N] [--runs-dir DIR] [--json] APP", file=sys.stderr)
+            sys.exit(2)
+        else:
+            apps.append(flag)
+    if len(apps) != 1 or "--cmd" not in opts or "--json" not in opts or not opts.get("--timeout-min", "1").isdigit():
+        print("lab exec: error: bad arguments", file=sys.stderr)
+        print("usage: lab exec [-h] --cmd CMD [--timeout-min N] [--runs-dir DIR] [--json] APP", file=sys.stderr)
+        sys.exit(2)
+    if emode == "nojson":
+        print("the sandbox is gone")
+        sys.exit(0)
+    app, cmd = Path(apps[0]), opts["--cmd"]
+    if str(app) in cmd or str(app.resolve()) in cmd:
+        print("the command names a host path, which does not exist in the sandbox", file=sys.stderr)
+        sys.exit(2)
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp) / "workspace"
+        shutil.copytree(app, ws, ignore=shutil.ignore_patterns(".git"))
+        p = subprocess.run(["sh", "-c", cmd], cwd=ws, capture_output=True, text=True, timeout=300)
+    result = {"schema_version": "1", "command": cmd, "exit_code": p.returncode, "timed_out": False,
+              "seconds": 0.1, "output_tail": (p.stdout + p.stderr)[-4000:]}
+    if emode == "nocode":
+        del result["exit_code"]
+    if emode == "timeout":
+        result.update(exit_code=None, timed_out=True)
+    if emode == "pretty":
+        print("recipe catalog updated: a \u2192 b")
+    print(json.dumps(result, indent=2 if emode == "pretty" else None))
+    sys.exit(0)
 log = Path(os.environ["FAKE_BURNER_LOG"])
 calls = len(log.read_text().splitlines()) if log.exists() else 0
 with log.open("a") as f:
@@ -83,6 +158,9 @@ patch = new_file(f"src/{mod}.py", f"def answer():\n    return {value}\n") + new_
 if mode == "break":
     patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
              "@@ -1,2 +1,2 @@\n def answer():\n-    return 42\n+    return -1\n")
+if mode == "repair":
+    patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
+             "@@ -1,2 +1,2 @@\n def answer():\n-    return 0\n+    return 42\n")
 if mode == "cifix":
     patch = (f"diff --git a/src/{mod}.py b/src/{mod}.py\n--- a/src/{mod}.py\n+++ b/src/{mod}.py\n"
              "@@ -1,2 +1,3 @@\n def answer():\n     return 42\n+# ci ok\n")
@@ -191,7 +269,10 @@ class BuilderSandboxUnitTest(unittest.TestCase):
         self.assertTrue(st["proven"])
         # neither is a sandbox failure: the attempt is red because the engine's tests say so
         for n in (2, 3):
-            self.assertNotIn("the sandbox", (self.step(lab, f"build-{n}") / "prompt.md").read_text())
+            prompt = (self.step(lab, f"build-{n}") / "prompt.md").read_text()
+            self.assertNotIn("Nothing of your last attempt reached the worktree", prompt)
+            self.assertNotIn("the sandbox patch", prompt)
+            self.assertIn("the engine ran the checks and they failed", prompt)
         self.assertIsNone(json.loads((self.step(lab, "build-1") / "meta.json").read_text())["sandbox"]["error"])
 
     def sandbox_of(self, lab: Lab, name: str) -> dict:
