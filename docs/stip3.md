@@ -62,15 +62,15 @@ The engine reads per-criterion results from the runner's output when tests are n
 
 | Screen | For | Keys |
 |---|---|---|
-| **Home** | Stip's octopus and the project (run, cost, what needs you, progress), then three columns: VIEW (needs you, in progress, PR, merged, drafts, all), SPEC, and the selected spec in detail | `↑↓ ←→`, `enter` opens it where it is settled |
-| **Contract** | Approval: the contract beside its tests, and the inputs it cites | `tab`, `↑↓ G`, `a` approve, `e` edit |
-| **PR** | Merge or send back: the evidence per criterion, the review, the decisions, the try kit, the PR, the history | `d` diff, `o` PR, `t` try, `m` merge, `r` reject, `a` answer |
+| **Home** | Stip's octopus and the project (run, cost, tokens, what needs you, progress), then every spec in one list, by group (`NEEDS YOU`, `BUILDING`, `WAITING`, `DRAFTS`, `MERGED`), and the selected one in detail | `↑↓`, `enter` opens it where it is settled, `c` `p` `l` its contract, its PR, its log |
+| **Contract** | Approval: the contract beside how it is tested, your comments, and what a revision changed | `↑↓ G`, `tab`, `c` comment, `s` send to the LLM, `a` approve, `e` edit |
+| **PR** | Merge or send back: the evidence per criterion, the QA, the CI, the review, the decisions, the history, and a checklist to try it | `enter` run the try, `space` ok, `x` failed, `m` merge, `r` send back, `d` diff, `o` PR |
 | **Live** | A spec's steps and the log of the one selected: the agent's words in markdown, its tools, the result | `↑↓`, `tab`, `f` follow, `w` wrap |
 
 It has no logic of its own. It reads `status --json` again whenever a file under `.stip/state` or `.stip/drafts` changes. Every action is a `stip.py` command (or `git diff`, the try kit, your editor), run from the project's root. A decision (approve, answer, reject, merge) shows a wait screen that says what the engine is doing, such as running the draft's tests, which must fail. Home comes back by itself when it succeeds, with the engine's own words in the status line; a refusal stays on screen with its reasons. `esc` leaves the wait screen at once, and the decision keeps running. The diff, the try kit and your editor open in an embedded terminal, as sbx-burner does, so the cockpit never leaves the screen. Two guards slow the reflex approval:
 
 - `a` approves only once the contract and its tests have been scrolled to the end.
-- `m` merges only after a try (`t`, which records `tried by the human`), or with a reason, kept in the spec's history by `accept <id> --untried "<reason>"`. The engine also refuses the merge while a try scenario is not ticked ok: see [the checklist](#trying-a-pr).
+- `m` merges at once only when every try scenario is ticked ok and no QA recipe failed. Otherwise it asks why, and `accept <id> --reason "<why>"` keeps the answer in the spec's history. The engine enforces it: see [the checklist](#trying-a-pr).
 
 The home's detail shows the CI of the selected spec's PR in a `CI` row, under the `PR` row, as the engine follows it (`ci` in `status --json`):
 
@@ -82,7 +82,7 @@ The home's detail shows the CI of the selected spec's PR in a `CI` row, under th
 
 When the base branch requires no check, every check counts. A long list keeps its first four names, then `+N more`. A green or pending row adds `rerun N` and `fix N` when the engine spent some. A PR without CI, or an engine that prints no `ci`, gets no row.
 
-A red CI the engine could not fix waits for you: the header's "needs you" line counts it (`1 red CI ✗`, `2 red CIs ✗`), and the "needs you" view lists the spec with `✗` and `CI red`. The cockpit has no key for it. Fix it on the PR's branch or send the spec back with `r`; while the spec has budget left, the next run reruns or fixes it.
+A red CI the engine could not fix waits for you: the header's "needs you" line counts it (`1 red CI ✗`, `2 red CIs ✗`), and the `NEEDS YOU` group lists the spec with `✗` and `CI red`. The cockpit has no key for it. Fix it on the PR's branch or send the spec back with `r`; while the spec has budget left, the next run reruns or fixes it.
 
 The curses monitor (`tui`) stays, with no dependency, for machines without the cockpit.
 
@@ -1030,4 +1030,4 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
 - Two unattended runs on a lab project with the prototype of this engine: 3 stacked specs, then 2 parallel specs with draft PRs on GitHub.
 - One unattended run with this engine on the same project: 2 parallel specs, green on the first attempt, reviewed, with draft PRs on GitHub, in 2 minutes for $1.68. CI passed on both PRs, and the two branches merged together pass every test. A second run with this engine built one more spec while the monitor followed it live: the agent's actions second by second, then the review, which found one medium finding, and the fix round that cleared it. It was green on the first attempt and ended in a draft PR, in 2 minutes for $1.12. Not observed in a real run yet: a red attempt followed by a green one, and a parked spec.
 
-**Not yet built:** the QA results in the cockpit, a failed QA sent back to the builder, the promotion QA in the cockpit, the daily budget in the cockpit, weekly or monthly budgets, risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
+**Not yet built:** a failed QA sent back to the builder, the promotion QA in the cockpit, the daily budget in the cockpit, weekly or monthly budgets, risk classes and scheduled runs. The migration guide from 2.x is [migration-stip3.md](migration-stip3.md).
