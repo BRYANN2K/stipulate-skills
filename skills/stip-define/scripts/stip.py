@@ -891,8 +891,11 @@ class Stip:
         cmd = list(self.cfg["agents"][role])
         sdir = self.step_dir(sid, kind, prompt)
         if Path(cmd[0]).name == "claude":
+            reader = role == "reviewer" and bool(self.builder_sandbox())
+            if reader:  # it runs here, in a worktree a builder wrote
+                cmd = reads_only(cmd)
             # an agent never decides for the human: denied here, and refused again under STIP_AGENT
-            cmd = with_agent_deny(cmd, cwd, role,
+            cmd = with_agent_deny(cmd, self.root if reader else cwd, role,
                                   outside_instructions(self.root) if self.cfg.get("isolate", True) else None)
         via_file = any("{prompt_file}" in c for c in cmd)
         cmd = [c.replace("{prompt_file}", str(sdir / "prompt.md")) for c in cmd]
@@ -1115,6 +1118,23 @@ def format_tokens(n: int) -> str:
     if n < 999_500:
         return f"{(n + 500) // 1000}k"
     return f"{(n + 5000) // 10_000 / 100:.2f}".rstrip("0").rstrip(".") + "M"
+
+
+def reads_only(cmd: list[str]) -> list[str]:
+    """The claude command of a reviewer that can run nothing a builder wrote. It loads no settings
+    file: a hook in the worktree's .claude/settings.json is a command. It has the tools that read
+    files and no other. Its own `--tools` and `--setting-sources` go: claude adds up repeated `--tools`."""
+    kept, i = [], 0
+    while i < len(cmd):
+        flag = cmd[i].split("=", 1)[0]
+        i += 1
+        if flag not in {"--tools", "--setting-sources"}:
+            kept.append(cmd[i - 1])
+        elif "=" not in cmd[i - 1]:
+            i += flag == "--setting-sources"  # one value; `--tools` takes all that follow, up to the next flag
+            while flag == "--tools" and i < len(cmd) and not cmd[i].startswith("-"):
+                i += 1
+    return kept + ["--setting-sources=", "--tools=Read,Grep,Glob"]
 
 
 def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | None) -> list[str]:

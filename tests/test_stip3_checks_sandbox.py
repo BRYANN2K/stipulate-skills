@@ -1,6 +1,7 @@
 """Unit tests for the checks of a sandboxed spec: the edges the acceptance tests leave out."""
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -85,7 +86,7 @@ class SandboxResultTest(unittest.TestCase):
         self.assertNotIn("preview", str(caught.exception))
 
 
-class ChecksSandboxUnitTest(unittest.TestCase):
+class SandboxLab(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
@@ -136,6 +137,8 @@ class ChecksSandboxUnitTest(unittest.TestCase):
         lab.git("push", "-q", "origin", "dev")
         return gh_dir
 
+
+class ChecksSandboxUnitTest(SandboxLab):
     def test_the_exec_line_is_burners_own_and_nothing_runs_in_the_worktree(self):
         lab = self.lab(check="touch ran-here.txt && echo check-ok", test_timeout_s=90)
         lab.spec("alpha")
@@ -343,6 +346,60 @@ class ChecksSandboxUnitTest(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("(exit 1)", p.stdout)
         self.assertNotIn("sandbox", p.stdout)
+
+
+READS_ONLY = ["--setting-sources=", "--tools=Read,Grep,Glob"]
+
+
+class ReviewerOnTheHostTest(SandboxLab):
+    """With `builder_sandbox` the reviewer still runs here, in a worktree a builder wrote: it loads no
+    settings from it (a hook there is a command) and has no tool that runs one."""
+
+    def reviewer_command(self, lab: Lab, *command: str, name: str = "claude") -> list[str]:
+        """The command line of the review step, with a fake reviewer called `name`."""
+        fake = self.bin_dir / name
+        fake.write_text("#!/bin/sh\ncat >/dev/null\necho '{\"verdict\": \"ok\", \"findings\": []}'\n")
+        fake.chmod(0o755)
+        path = lab.root / ".stip/config.json"
+        cfg = json.loads(path.read_text())
+        cfg["agents"]["reviewer"] = [name, *command]
+        path.write_text(json.dumps(cfg))
+        lab.spec("alpha")
+        lab.plan(alpha=["right"])
+        lab.stip("run")
+        return shlex.split((self.step(lab, "review") / "command.txt").read_text())
+
+    def test_the_default_reviewer_loads_no_repository_settings_and_only_reads(self):
+        cmd = self.reviewer_command(self.lab(), *stip.DEFAULT_CONFIG["agents"]["reviewer"][1:])
+        self.assertEqual([c for c in cmd if c.startswith("--tools")], READS_ONLY[1:])
+        self.assertNotIn("project,local", cmd)
+        self.assertEqual([c for c in cmd if c.startswith("--setting-sources")], READS_ONLY[:1])
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "sonnet")
+        self.assertIn("Bash(*stip.py approve*)", json.loads(cmd[cmd.index("--settings") + 1])["permissions"]["deny"])
+
+    def test_tools_and_sources_of_its_own_do_not_come_back(self):
+        # claude adds up repeated --tools, so what the config gives must go
+        cmd = self.reviewer_command(self.lab(), "-p", "--tools", "Bash", "Read", "--setting-sources=project",
+                                    "--allowedTools", "Bash(git *)", "--model", "opus")
+        self.assertEqual([c for c in cmd if c.startswith(("--tools", "--setting-sources"))], READS_ONLY)
+        self.assertNotIn("Bash", cmd)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "opus")
+
+    def test_its_settings_file_is_the_tech_leads_not_the_builders(self):
+        lab = self.lab()
+        (lab.root / "reviewer.json").write_text(json.dumps({"model": "from-the-checkout"}))  # not in the worktree
+        cmd = self.reviewer_command(lab, "-p", "--settings", "reviewer.json")
+        self.assertEqual(json.loads(cmd[cmd.index("--settings") + 1])["model"], "from-the-checkout")
+
+    def test_without_the_sandbox_the_command_is_untouched(self):
+        cmd = self.reviewer_command(self.lab(builder_sandbox=""), "-p", "--setting-sources", "project,local")
+        self.assertIn("project,local", cmd)
+        self.assertFalse([c for c in cmd if c in READS_ONLY])
+
+    def test_another_cli_keeps_its_own_flags(self):
+        cmd = self.reviewer_command(self.lab(), "--flag", name="my-reviewer")
+        self.assertEqual(cmd[1:], ["--flag", "<", "prompt.md"])
 
 
 if __name__ == "__main__":
