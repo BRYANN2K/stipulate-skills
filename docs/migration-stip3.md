@@ -31,7 +31,7 @@ Stip 2 is seven skills that you chain by hand. Stip 3 is two skills, [stip-defin
 | `stip-validate` | The contract (`contract.md`, `spec.json`, acceptance tests) and `stip.py approve` | The contract is executable: EARS criteria plus tests that fail today, locked together under one hash. Only you approve. |
 | `stip-apply` | `stip.py run` (or `/stip-build`) | The engine builds each spec in its own branch and worktree, one fresh agent per attempt, with nobody watching. Independent specs build in parallel. |
 | `stip-check` | The engine's own evidence and review | After each attempt the engine runs the acceptance tests and the repository checks itself. A fresh reviewer on another model then reads the diff. `stip.py check` runs a spec's tests on demand. |
-| `stip-docs` | The docs check | A spec lists the docs it must update in `spec.json`. The spec is green only when each listed doc changed. Nothing checks the content of the docs: that is your review. |
+| `stip-docs` | The docs check | A spec lists the docs it must update in `spec.json`. The engine notes the ones that did not change, and tells the reviewer and the PR. It never turns a build red. Nothing checks the content of the docs: that is your review. |
 | `stip-archive` | `stip.py accept` and `.stip/specs/<id>/` | Accepting merges the pull request. The approved contract stays in `.stip/specs/<id>/` and its tests in `tests/acceptance/<id>/`, both merged with the code. |
 
 Three things have no 2.x equivalent: `stip.py status` (what waits for you), `stip.py try` (the try kit of a pull request) and `stip.py answer` (the reply to a spec that parked on a question).

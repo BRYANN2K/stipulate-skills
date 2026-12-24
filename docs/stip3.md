@@ -23,8 +23,8 @@ It is two skills, `stip-define` and `stip-build`, and one engine they share, `sc
    Commit those files.
 3. **Argue it out**, then say "go spec". The agent writes the drafts under `.stip/drafts/<id>/` and runs their tests with `python3 .stip/stip.py draft-test <id>`. They must fail.
 4. **Approve** each spec you accept: `python3 .stip/stip.py approve <id>`, or say so in the chat ("I approve events-log") and the agent runs it for you.
-5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits.
-6. **Watch it** if you like: `python3 .stip/stip.py tui` (see [The monitor](#the-monitor)).
+5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits; `run --only <id>` builds the specs you name and leaves the others alone.
+6. **Watch it** if you like: `python3 .stip/stip.py cockpit` opens [the cockpit](#the-cockpit), or [the monitor](#the-monitor) where it is not installed.
 7. **Review in the morning**:
    - `python3 .stip/stip.py status`;
    - read the draft PRs;
@@ -37,7 +37,9 @@ The base branch should exist before the first run. Specs start from it, and thei
 
 ## The monitor
 
-`python3 .stip/stip.py tui` opens a full-screen live view of the project in the terminal, using Python's own `curses`, with no dependency. `tui --once` prints a single snapshot instead, and so does any terminal without `curses` (Windows outside WSL). It only reads the engine's files, so it can run in any terminal while a run is going, or the next morning.
+`python3 .stip/stip.py cockpit` opens [the cockpit](#the-cockpit) when `stip-cockpit` is on the `PATH`. Where it is not, or does not start, this simpler monitor opens instead, and says how to install the cockpit when you leave it. `cockpit --simple` always opens the monitor; `tui` is the first name of the same command.
+
+The monitor is a full-screen live view of the project in the terminal, using Python's own `curses`, with no dependency. `cockpit --once` prints a single snapshot instead, and so does any terminal without `curses` (Windows outside WSL). It only reads the engine's files, so it can run in any terminal while a run is going, or the next morning.
 
 - **Header**: the run's state from its heartbeat (active, ended, or interrupted when the heartbeat stops), its duration and the total cost.
 - **Project bar**: criteria merged (█), criteria proven and waiting for your review (▓), criteria still to build (░). Specs that share a `group` in `spec.json` (one idea split into several specs) get their own bar.
@@ -58,7 +60,7 @@ The engine reads per-criterion results from the runner's output when tests are n
 
 ## The cockpit
 
-`stip-cockpit` is an optional terminal app for the decisions only you take. It is built like sbx-burner's TUI, on the same stack (Go, Bubble Tea, Lip Gloss, an embedded terminal on a pty), with the same look: greys on `#141414`, rounded boxes, joined columns, a key bar, and no emoji. Install it with `go install github.com/BRYANN2K/stip/packages/cockpit/cmd/stip-cockpit@latest`, then run `stip-cockpit` in the project. `--engine <path>` picks another `stip.py`; `--once` prints the home screen.
+`stip-cockpit` is an optional terminal app for the decisions only you take. It is built like sbx-burner's TUI, on the same stack (Go, Bubble Tea, Lip Gloss, an embedded terminal on a pty), with the same look: greys on `#141414`, rounded boxes, joined columns, a key bar, and no emoji. Install it with `go install github.com/BRYANN2K/stip/packages/cockpit/cmd/stip-cockpit@latest`, then run `stip-cockpit` in the project, or `python3 .stip/stip.py cockpit`. `--engine <path>` picks another `stip.py`; `--once` prints the home screen.
 
 | Screen | For | Keys |
 |---|---|---|
@@ -287,7 +289,7 @@ When another counted check is really red, the engine treats that one as any red 
 **Then a builder fixes it, within the spec's budget.** When a counted check is still red after the rerun, and the spec is proven and has attempts and cost left, the engine starts a builder in the spec's worktree. Its prompt names the failed checks and holds the end of their failed logs (`gh run view <run-id> --log-failed`). There is no separate budget: the attempt counts in the spec's `max_attempts` and `max_cost_usd`. After the builder, the engine:
 
 - restores the contract, the acceptance tests and the project inputs, and undoes every change outside the spec's `files` and `docs`, so `.github/`, linter settings and other specs' files stay as they were (the fix is then rewritten as one commit, and the undone change never reaches the PR). A spec that lists no files claims the whole repository, so only the locked files are restored;
-- runs the acceptance tests, the repository checks and the docs check itself, as for any attempt;
+- runs the acceptance tests and the repository checks itself, as for any attempt;
 - has a fresh reviewer read the diff of the fix alone, not the whole PR.
 
 A fix that is green with no high or medium finding is pushed to the PR's branch, and the engine follows the CI again. A fix that is red, draws a high or medium finding, changes a locked file, or changes nothing in the spec's files is undone: it counts as a used attempt, and the next attempt is told why.
@@ -436,11 +438,11 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - what builders may decide alone;
    - the files and docs the spec owns;
    - its dependencies and a try kit.
-2. **Approve** (you). `python3 .stip/stip.py approve <id>` locks the contract and its tests under one hash. Approval is refused while questions are open, while the template is still there, when the tests already pass, or when the PR title would not be conventional (see [The PR](#the-pr)). You can also approve in the chat: name the spec ("I approve events-log", "je valide events-log") and the agent runs `approve <id> --said "<your words>"`. The engine keeps your words under `said` in the `approved` entry of the spec's history, shown by `status --json`. The agent only does this on your explicit word naming the spec. To change a draft first, comment its lines and have the LLM revise it: see [Revising a draft](#revising-a-draft).
+2. **Approve** (you). `python3 .stip/stip.py approve <id>` (or several ids at once) locks the contract and its tests under one hash. The draft's tests must fail first: when `draft-test`, or an earlier approval, already saw them fail and nothing they judge changed since (the tests, their command, the files the spec owns), they are not run again; `--retest` runs them. What stays open after the approval is in [Settings you can still correct](#settings-you-can-still-correct). Approval is refused while questions are open, while the template is still there, when the tests already pass, or when the PR title would not be conventional (see [The PR](#the-pr)). You can also approve in the chat: name the spec ("I approve events-log", "je valide events-log") and the agent runs `approve <id> --said "<your words>"`. The engine keeps your words under `said` in the `approved` entry of the spec's history, shown by `status --json`. The agent only does this on your explicit word naming the spec. To change a draft first, comment its lines and have the LLM revise it: see [Revising a draft](#revising-a-draft).
 3. **Build** (`stip-build`, or `python3 .stip/stip.py run`, run directly or from a schedule). For each ready spec, the engine:
    - creates a branch `bot/<id>` and a worktree with the approved contract committed;
    - starts one fresh builder process per attempt;
-   - after each attempt, restores the contract and the project inputs if they changed, commits leftovers, and runs the acceptance tests, the repository checks and the docs check itself;
+   - after each attempt, restores the contract and the project inputs if they changed, commits leftovers, and runs the acceptance tests and the repository checks itself, then notes the listed docs that did not change;
    - when a check fails, sends the output into the next attempt, until green or out of budget (attempts or cost);
    - has a fresh reviewer, on another model, read the engine-computed diff, then gives its high and medium findings one fix round, whatever verdict it gave (a round that breaks the tests or changes a locked file is undone);
    - runs the same checks once more when the branch moved to another commit since (the review's fix, or a commit of yours); when it did not, the last attempt's results are already those of the final commit, and they are not run again;
@@ -448,6 +450,16 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
    - on GitHub, follows the PR's CI: it reruns a red required check once, then has a builder fix it within the spec's budget, and reruns a job GitHub never gave a machine without a builder (see [CI on the PR](#ci-on-the-pr));
    - with `daily_budget_usd` set, stops before the next agent step once the day's budget is spent, and continues from there on a later run (see [The daily budget](#the-daily-budget)).
 4. **Morning review** (you). Use `status`, `try <id> [--run]`, `try <id> --ok <n>` or `--failed <n> --note "<what you saw>"` for each scenario, then `accept <id>` to merge (every scenario ok and no QA recipe in state `failed`, or `--reason "<why>"`; `qa <id>` runs a spec's [QA](#qa-in-burner) again), `reject <id> "<why>"` to send the spec back, or `answer <id> "<answer>"` for a parked question. Sending a spec back also works in the chat: the agent runs `reject <id> "<why>" --said "<your words>"`, and your words are kept in the `rejected` history entry. `answer` and `accept` stay yours to type (or to press in the cockpit). The next run resumes a spec once its question is answered. A rejected spec that you approve again is built again from the base branch, and its old build is kept as `rejected/<id>-<n>` (see [After a rejection](#after-a-rejection)).
+
+## Settings you can still correct
+
+An approval is about what the spec must do: its contract, its tests, its acceptance command, its title, its try kit. Seven fields of `spec.json` only say how the work is organised: `depends_on`, `docs`, `files`, `group`, `max_attempts`, `max_cost_usd` and `risk`. Correct them in the draft at any time. The approval holds, and nothing is built again:
+
+- **A spec that has not started** starts with the corrected settings.
+- **A parked or paused spec** takes them when it goes on, with the code it already has: more attempts, a doc that was listed by mistake. They are committed on its branch. Its base is already chosen, so a new `depends_on` comes too late for it. With new `files` that another spec is working on, it waits until that one is built. When you left a merge open in its worktree, the run cannot commit them: it says so and leaves the spec as it is, until you finish or abort that merge.
+- **A spec whose pull request is open** keeps the settings it was built with.
+
+The history says `settings taken from the draft: docs, max_attempts`, and the notes of the pull request name them too. They are yours to correct, or your own agent's when you ask for it. An agent the engine starts may not edit them: see [the deny rules](#what-the-engine-guarantees). Anything else you change in the draft needs a new approval, and so does a setting that an approval would refuse: an unknown dependency, a project input in `files` or `docs`, a value that cannot be read. A spec approved by an engine from before this rule needs a new approval for any change, once.
 
 ## Revising a draft
 
@@ -843,7 +855,9 @@ The same happens after a review fix and after a CI fix, with one difference: the
 
 ## The daily budget
 
-Each spec has its own ceiling (`max_cost_usd`), but nothing in it limits a whole day: a keep-alive, a scheduler or a team of agents can approve and run specs all night, and ten specs at $10 each is $100 nobody chose. `daily_budget_usd` in `.stip/config.json` is one number that caps what the agents spend in a day:
+Dollars matter when you pay by the token. On a subscription, the amounts Stip shows are what the same tokens would cost on the API: set no budget, and let [the plan's limit](#when-the-plans-limit-is-reached) be the budget.
+
+A spec can have its own ceiling (`max_cost_usd`, none by default), but nothing in it limits a whole day: a keep-alive, a scheduler or a team of agents can approve and run specs all night, and ten specs at $10 each is $100 nobody chose. `daily_budget_usd` in `.stip/config.json` is one number that caps what the agents spend in a day:
 
 ```json
 {"daily_budget_usd": 25}
@@ -860,7 +874,7 @@ There is none by default, and nothing changes without the key. `0` starts nothin
 
 "Today" is the local date of the machine that runs the engine. A step or a QA run counts on the day it started, whenever it ends. The spend is read from these records each time it is needed, never kept as a running total, so every run and every command of the day sees the same number. A step whose agent reports no cost (another CLI than Claude Code, or a step stopped by its timeout) counts as 0. What burner does without an agent (`try --run`) costs nothing.
 
-A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` too.
+A spec's `cost_usd` includes its QA runs, so they count in its `max_cost_usd` too, when it has one.
 
 **The pause.** Before each agent step and before each QA recipe, `run` compares today's spend with the budget. While the spend is at or over it, `run` starts neither:
 
@@ -944,6 +958,19 @@ With another agent CLI, use its own login command.
 
 **Going back to an older engine.** A paused spec is an ordinary `resume`, kept like a pause of the daily budget: an engine that knows the daily budget continues it from the same step.
 
+### When the plan's limit is reached
+
+`You've hit your session limit · resets 3am` is the one cause that passes by itself, so the run waits for it instead of ending in the middle of the night.
+
+- **No attempt is spent**, even when the limit stops the agent in the middle of its work. What a builder had done stays in the worktree, and the next one is told to go on from there. The review's fix round starts again from the green build.
+- **The run stays alive.** When a builder met the limit, no other spec starts: it would meet the same one. The run says `the plan's limit is reached (<message>): trying again at 03:01`, and its state in the cockpit, the monitor and `status --json` says what it waits for. `needs_you` stays empty for these specs: there is nothing to do.
+- **It tries again** one minute after the moment the message gives, in the time zone it names. It tries every `limit_retry_s` seconds (900) when the message gives no time, or names a time zone this machine does not know, as in a container without time zone data. Then every step it stopped starts again, the fix of an open PR's CI included.
+- **It gives up** after `limit_wait_hours` in all (12), and ends like a run whose agent could not start: the next run goes on. A limit that ends later than that, such as a weekly one, is not waited for: the run says it once, goes on with the specs that limit does not stop, still waits for a nearer one, and ends when nothing else is left. `0` does not wait at all.
+
+A spend limit, an organisation's monthly limit or an empty credit balance does not pass by itself: that is an agent that could not start, and yours to settle.
+
+The engine reads the limit in the JSON result an agent prints (`--output-format json` or `stream-json`). An agent command that prints plain text spends its attempts on it.
+
 ## Project inputs
 
 The tech lead's own files tell the team what to build: `PRODUCT.md` (the users and their journeys), `DESIGN.md` (tokens, screens, voice), `ARCHITECTURE.md` (the technical decisions) and `AGENTS.md` (how the team works). `stip-define` reads them before its first round and offers the templates in `skills/stip-define/assets/` for a missing one, which it fills with you, never alone.
@@ -957,11 +984,12 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 
 ## What the engine guarantees
 
-- **Evidence is the engine's, not the agent's.** "Green" means the acceptance tests and the repository checks passed and every listed doc changed, all measured by the engine on the PR's commit. A PR is proven only when that evidence is on the last commit of its branch.
+- **Evidence is the engine's, not the agent's.** "Green" means the acceptance tests and the repository checks passed, measured by the engine on the PR's commit. A PR is proven only when that evidence is on the last commit of its branch.
+- **A doc that did not change is a remark, not a red build.** `docs` lists files, folders or globs (`docs/**/*.md` names `docs/a.md` too). A glob that starts at the root, such as `*.md`, claims every file, the [project inputs](#project-inputs) included, so an approval refuses it. The builder is asked to update them, and the engine looks at what changed. When a listed doc did not change, the reviewer is told and judges whether it now misleads its reader, the PR says `Docs not changed: <docs>`, and so do the notes. You decide.
 - **Nothing you typed is destroyed.** The engine first commits what it removes from a spec's worktree on a private ref of your repository, except the files git ignores. See [Working in a spec's worktree](#working-in-a-specs-worktree).
-- **The contract cannot drift.** Any change to the contract, the acceptance tests or the project inputs is reverted and costs an attempt. A draft edited after approval, or a cited text changed on the base branch, needs a new approval.
-- **Only the human approves, comments and revises a draft, answers, rejects, merges (a spec or a promotion) and sets the branch rules.** Builders and reviewers are blocked twice. Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. The engine also passes every agent it starts with the `claude` command deny rules for `approve`, `comment`, `revise`, `answer`, `reject`, `accept`, `protect` and `gh pr merge`, in its `--settings`, merged into the command's own `--settings` when it has some. The deny rules are a Claude Code feature: an agent command that is not named `claude` (another CLI, or a wrapper script around `claude`) gets none, and only `STIP_AGENT` blocks it. To keep both guards with a wrapper, name it `claude` and let it forward `--settings`, or put the rules in a settings file the wrapped agent reads. The agent of your own conversation is different: it may run `approve` and `reject` when you say so in the chat, with your words recorded by `--said`, and `comment` and `revise` when you ask for them, so `init` writes project deny rules in `.claude/settings.json` only for `answer`, `accept`, `protect` and `gh pr merge` (and for edits to approved specs and acceptance tests). Run again, `init` removes the `approve` and `reject` rules an older version wrote and keeps every other rule. To keep your own agent from approving, add `"Bash(*stip.py approve*)"` and `"Bash(*stip.py reject*)"` back to `permissions.deny` and do not run `init` again, or put them in `.claude/settings.local.json`, which `init` never touches.
-- **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A dependent spec is stacked on its dependency's branch once that dependency has a proven PR whose CI, if it has one, is green. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files runs alone.
+- **The contract cannot drift.** Any change to the contract, the acceptance tests or the project inputs is reverted and costs an attempt. A contract or a test edited after approval, or a cited text changed on the base branch, needs a new approval (a corrected [setting](#settings-you-can-still-correct) does not).
+- **Only the human approves, comments and revises a draft, answers, rejects, merges (a spec or a promotion) and sets the branch rules.** Builders and reviewers are blocked twice. Agents started by the engine get `STIP_AGENT` in their environment, and those commands refuse to run under it. The engine also passes every agent it starts with the `claude` command deny rules for `approve`, `comment`, `revise`, `answer`, `reject`, `accept`, `protect` and `gh pr merge`, and for edits to what decides a spec's limits (`.stip/drafts`, `.stip/state` and `.stip/config.json` of the main checkout), in its `--settings`, merged into the command's own `--settings` when it has some. These rules stop the tools that edit files, not every shell command: what keeps a builder away from your files is [the sandbox](#builders-in-a-sandbox). The deny rules are a Claude Code feature: an agent command that is not named `claude` (another CLI, or a wrapper script around `claude`) gets none, and only `STIP_AGENT` blocks it. To keep both guards with a wrapper, name it `claude` and let it forward `--settings`, or put the rules in a settings file the wrapped agent reads. The agent of your own conversation is different: it may run `approve` and `reject` when you say so in the chat, with your words recorded by `--said`, and `comment` and `revise` when you ask for them, so `init` writes project deny rules in `.claude/settings.json` only for `answer`, `accept`, `protect` and `gh pr merge` (and for edits to approved specs and acceptance tests). Run again, `init` removes the `approve` and `reject` rules an older version wrote and keeps every other rule. To keep your own agent from approving, add `"Bash(*stip.py approve*)"` and `"Bash(*stip.py reject*)"` back to `permissions.deny` and do not run `init` again, or put them in `.claude/settings.local.json`, which `init` never touches.
+- **Parallel without conflicts.** Specs build in parallel, up to `max_parallel`, when the files they own do not overlap. The listed docs count as owned files, and a glob claims the directory it starts in. Files stay claimed until the branch is merged. A spec that depends on another one, or that owns some of its files, does not wait for your merge: it is stacked on that branch once it has a proven PR whose CI, if it has one, is green. For a shared file, the engine adds the other spec to its `depends_on`, so you merge them in that order. When you send the first one back, send the second one back too: it stands on code you refused, and nothing new starts on top of it. Where GitHub squashes or rebases pull requests, the second one would conflict with the first, so it waits for that merge instead. A spec that needs several branches starts on the one that holds the others; when none does, it waits until enough of them are merged, and `status` says which. Before `accept` merges a spec and deletes its branch, it moves the open PRs stacked on that branch to the base branch, so GitHub does not close them. A stacked spec whose dependency was merged during its build opens its PR on the base branch. A spec listing no files shares them with every other one, so it never builds beside another.
 - **Nothing outlives a step.** Every command runs in its own process group, and the engine stops that group when the command ends or times out.
 - **Every step leaves a record.** `.stip/state/<id>/steps/NN-<kind>/` keeps `prompt.md`, `command.txt`, `output.txt` and `meta.json` (duration, exit code, timeout, cost, tokens, session). The records of a rejected build move to `.stip/state/<id>/previous/<k>/steps/` when the spec is built again.
 - **With `builder_sandbox`, a builder never runs on the host, and the engine runs what it wrote only in a sandbox.** Its steps go through `burner run`, the acceptance tests and the checks through `burner exec`, and `run` refuses to start without `burner`. A sandbox that cannot run the checks parks the spec; the engine never runs them on the host instead. Git hooks kept in a tracked folder are the exception. See [Builders in a sandbox](#builders-in-a-sandbox).
@@ -975,7 +1003,9 @@ The tech lead's own files tell the team what to build: `PRODUCT.md` (the users a
 | `acceptance` | detected | Acceptance runner. `{tests}` expands to the test files, `{dir}` to their folder. A spec can override it. |
 | `check` | `bash scripts/check.sh` if present | Repository checks run with every evaluation. |
 | `max_parallel` | 3 | Specs built at the same time. |
-| `max_attempts`, `max_cost_usd` | 6, 10 | Default budgets per spec. `spec.json` can override them. |
+| `max_attempts` | 6 | How many builder attempts a spec has, CI fixes included. `spec.json` can override it. |
+| `max_cost_usd` | none | A ceiling in dollars per spec, for who pays by the token. `spec.json` can override it. An older `init` wrote `10.0` here: remove the line to have none. |
+| `limit_retry_s`, `limit_wait_hours` | 900, 12 | When the plan's limit is reached: seconds between two tries when its message gives no time, and the longest a run waits in all (`0`: not at all). See [When the plan's limit is reached](#when-the-plans-limit-is-reached). |
 | `daily_budget_usd` | none | What the agents may spend in one local day, across all specs, in dollars. Once today's spend reaches it, `run` starts no agent step and no QA: the specs pause, and a later run continues them. See [The daily budget](#the-daily-budget). |
 | `max_diff_lines` | 400 | Above this, the PR says the diff is large. |
 | `merge_method` | allowed by the repository | How `accept` merges a PR on GitHub: `merge`, `squash` or `rebase`. Without it, the engine asks GitHub and takes the first one the repository allows, in that order. |
@@ -1002,7 +1032,7 @@ The builder ends its reply with `{"status": "done" | "park", "decisions": [{"dec
   - acceptance tests changed by the agent, then restored;
   - an exhausted budget;
   - a park, an answer, then a resume;
-  - missing docs;
+  - a listed doc that did not change;
   - a review fix that is kept, and one that is undone;
   - parallel and overlapping specs;
   - stacking and merge order;
