@@ -39,6 +39,7 @@ import subprocess
 import sys
 import threading
 import time
+import zoneinfo
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
@@ -75,7 +76,9 @@ DEFAULT_CONFIG = {
     "check": "",
     "max_parallel": 3,
     "max_attempts": 6,
-    "max_cost_usd": 10.0,
+    "max_cost_usd": None,  # dollars: for who pays by the token. On a subscription the plan's own limit is the budget
+    "limit_retry_s": 900,
+    "limit_wait_hours": 12,
     "max_diff_lines": 400,
     "step_timeout_s": 1800,
     "test_timeout_s": 600,
@@ -97,6 +100,8 @@ CHAT_DECISIONS = ["Bash(*stip.py approve*)", "Bash(*stip.py reject*)"]
 # Comments and revisions are the human's too: asked for in the chat or the cockpit, never by an agent the engine starts.
 DRAFT_REVIEW = ["Bash(*stip.py comment*)", "Bash(*stip.py revise*)"]
 AGENT_DENY = CHAT_DECISIONS + DRAFT_REVIEW + [r for r in CLAUDE_DENY if r.startswith("Bash(")]
+# What a spec may cost and touch is decided there, in the main checkout: no work of an agent the engine starts.
+AGENT_DENY_FILES = ("drafts/**", "state/**", "config.json")
 
 GITIGNORE = [".stip/state/", ".stip/drafts/", ".stip/worktrees/", ".stip/run.lock", ".stip/__pycache__/"]
 
@@ -627,7 +632,39 @@ class State(dict):
 
 def approval(st: dict) -> tuple:
     """Which approval a state stands on: another one when the tech lead approved the spec again since."""
-    return st.get("hash"), st.get("approved_at")
+    return st.get("contract") or st.get("hash"), st.get("approved_at")
+
+
+# What spec.json says about the work around a spec, not about what it must do: where it goes, in which order and
+# how far. It may be corrected once the spec is approved, and the approval holds. See Stip.draft_changed.
+SETTINGS = ("depends_on", "docs", "files", "group", "max_attempts", "max_cost_usd", "risk")
+
+
+NO_CEILING = 1e9  # dollars: what a state keeps when no ceiling is set. An older engine can compare it
+
+
+def written_settings(spec: dict) -> dict:
+    """The settings as spec.json writes them, to tell later which ones were corrected."""
+    return {k: spec[k] for k in SETTINGS if k in spec}
+
+
+def settings_of(cfg: dict, sid: str, spec: dict) -> dict:
+    """What a spec's state keeps of its settings. Raises StipError when one cannot be read."""
+    lists = {k: spec.get(k) or [] for k in ("depends_on", "docs", "files")}
+    try:
+        if not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in lists.values()):
+            raise TypeError("depends_on, docs and files are lists of names")
+        ceiling, group = spec.get("max_cost_usd", cfg["max_cost_usd"]), spec.get("group") or sid
+        ceiling = NO_CEILING if ceiling is None else float(ceiling)
+        if not (isinstance(group, str) and math.isfinite(ceiling)):
+            raise ValueError("group is a name, max_cost_usd a number")
+        return {"depends_on": lists["depends_on"], "group": group,
+                # docs are written too, so they are claimed like code; no files listed means "runs alone"
+                "files": sorted({*lists["files"], *lists["docs"]}) if lists["files"] else [],
+                "max_attempts": int(spec.get("max_attempts", cfg["max_attempts"])),
+                "max_cost_usd": ceiling}
+    except (TypeError, ValueError, OverflowError) as e:
+        raise StipError(f"{sid}: a setting of its spec.json cannot be read: {e}") from e
 
 
 NOTHING = object()  # a key that is not there
@@ -674,6 +711,9 @@ class Stip:
         self.run_id: str | None = None  # set by `run`, so the lines it writes carry it
         self.budget_hit: tuple[float, float] | None = None  # (spent, budget) when the daily budget paused a spec of this run
         self.blocked: set[str] = set()  # specs whose agent could not start: this run does not start them again
+        self.stack_on: dict[str, str] = {}  # spec -> the one that owns files it shares, and whose branch it starts on: see schedule
+        self.asks_github = False  # `run` does, once; the views read what it was told: see merges_as
+        self.method: str | None = None
         self.no_machine_reruns: dict[str, int] = {}  # per spec, for this command: see follow_ci
         self.held = threading.local()  # the spec this thread works on, and the status it left it with: see hold
 
@@ -827,6 +867,54 @@ class Stip:
             h.update(path.read_bytes() if path.exists() else b"<missing>")
             h.update(b"\0")
         return h.hexdigest()
+
+    def contract_digest(self, sid: str) -> str:
+        """What an approval holds for: the draft's contract, its tests and its spec.json, without the settings."""
+        spec = self.spec_json(sid)
+        if not isinstance(spec, dict):
+            raise StipError(f"The spec.json of {sid} is not a JSON object.")
+        h = hashlib.sha256(json.dumps({k: v for k, v in spec.items() if k not in SETTINGS}, sort_keys=True).encode())
+        h.update(self.digest([f for f in self.contract_files(sid) if f[0] != "spec.json"]).encode())
+        return h.hexdigest()
+
+    def draft_changed(self, st: dict) -> bool:
+        """Whether the draft is not what the tech lead approved any more. Corrected settings are no reason to approve
+        again, unless an approval would refuse them: the build takes them, see take_settings. An approval older than
+        this rule holds for the whole draft."""
+        if self.digest(self.contract_files(st["id"])) == st.get("hash"):
+            return False
+        try:
+            return (st.get("contract") != f"{st.get('approved_at')} {self.contract_digest(st['id'])}"
+                    or bool(self.settings_problems(st["id"], self.spec_json(st["id"]))))
+        except StipError:
+            return True
+
+    def settings_problems(self, sid: str, spec: dict) -> list[str]:
+        """Why the settings of a draft cannot be built with, in words for the tech lead."""
+        try:
+            new = settings_of(self.cfg, sid, spec)
+        except StipError as e:
+            return [str(e)]
+        problems = [f"unknown dependency: {dep}" for dep in new["depends_on"]
+                    if not self.state_path(str(dep)).exists() and not self.draft(str(dep)).exists()]
+        inputs = self.project_inputs()
+        owned = [e for e in [*(spec.get("files") or []), *(spec.get("docs") or [])] if inputs and overlaps([e], inputs)]
+        if owned:
+            problems.append("only the tech lead changes the project inputs (" + ", ".join(inputs) + "): remove "
+                            + ", ".join(owned) + " from files and docs")
+        return problems
+
+    def with_settings(self, st: dict) -> dict:
+        """A spec as the next run will start it, or go on with it: with the settings its draft has now, when they can be
+        read. See take_settings, which writes them down."""
+        goes_on = st.get("status") == "resume" and not st.get("pr")
+        if not (goes_on or st.get("status") == "approved") or not self.draft(st["id"]).exists() or self.draft_changed(st):
+            return st
+        try:
+            new = settings_of(self.cfg, st["id"], self.spec_json(st["id"]))
+        except StipError:
+            return st
+        return {**st, **new, **({"depends_on": st.get("depends_on", [])} if goes_on else {})}
 
     def spec_json(self, sid: str, wt: Path | None = None) -> dict:
         p = (wt / ".stip" / "specs" / sid / "spec.json") if wt else (self.draft(sid) / "spec.json")
@@ -988,8 +1076,10 @@ class Stip:
             except (OSError, ValueError, AttributeError):
                 pass  # no readable cost: 0, as for an agent CLI that reports none
             agent_log = sandbox_file(run_dir, SANDBOX_AGENT_LOG, SANDBOX_LOGS)[0]
-            if agent_log and not cost:
+            if agent_log:
                 blocked = could_not_start(agent_log.decode("utf-8", errors="replace"))
+                if cost and not plan_limit(blocked):  # it worked, then failed: its attempt counts
+                    blocked = ""
             # The agent in the sandbox can write this folder: every file is checked before any is
             # used, so a link beside a good patch still applies nothing.
             found: dict[str, bytes | None] = {}
@@ -1042,7 +1132,8 @@ class Stip:
                 cmd = reads_only(cmd)
             # an agent never decides for the human: denied here, and refused again under STIP_AGENT
             cmd = with_agent_deny(cmd, self.root if reader else cwd, role,
-                                  outside_instructions(self.root) if self.cfg.get("isolate", True) else None)
+                                  outside_instructions(self.root) if self.cfg.get("isolate", True) else None,
+                                  None if kind == "revise" else self.dir)  # a revision writes the draft
         via_file = any("{prompt_file}" in c for c in cmd)
         cmd = [c.replace("{prompt_file}", str(sdir / "prompt.md")) for c in cmd]
         (sdir / "command.txt").write_text(shlex.join(cmd) + ("" if via_file else " < prompt.md") + "\n")
@@ -1108,10 +1199,69 @@ SANDBOX_AGENT_LOG = "agent.log"
 BLOCKED_MESSAGE = 300  # characters of an agent's message that the history and the status show
 
 
+# How an agent says that the plan it runs on is used up for now: "You've hit your session limit · resets 3:45pm",
+# "You've hit your weekly limit · resets Dec 26, 1am (Europe/Brussels)", "Claude AI usage limit reached|1735052400".
+# What only a person can lift is no such limit: a spending cap, the monthly allowance of an organisation, "You've
+# reached your Opus limit for this week. Switch models".
+PLAN_LIMIT = re.compile(r"\b(?:hit|reached) your (?:[\w'-]+ ){0,4}limit\b(?! for this week)"
+                        r"|\b(?:usage|session|weekly|hour|opus|sonnet) limit (?:reached|exceeded)\b"
+                        r"|\bout of extra usage\b", re.I)
+# A result that is not called an error counts too, when it says that and nothing else: never an agent's report.
+LIMIT_ALONE = re.compile(rf"(?:[\w']+[ -]){{0,3}}(?:{PLAN_LIMIT.pattern}) *(?:\.|[|·∙].*)?", re.I)
+LIMIT_RESETS = re.compile(r"\b(?:resets?|try again)(?: at| on)?(?: (?P<day>[a-z]{3,9})(?: (?P<date>\d{1,2}))?,?(?: at)?)?"
+                          r" (?P<hour>\d{1,2})(?::(?P<minute>\d{2}))? ?(?P<half>[ap])m\b(?: \((?P<zone>[\w/+-]+)\))?", re.I)
+MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+WEEKDAYS = "mon tue wed thu fri sat sun".split()
+
+
+def plan_limit(said: str) -> bool:
+    """Whether an agent's message says that the plan's limit is reached: it passes by itself, in some hours."""
+    found = PLAN_LIMIT.search(said)
+    return bool(found) and not re.search(r"\b(?:spend|context|monthly)\b", found[0], re.I)
+
+
+def limit_wait(said: str, at: float | None = None) -> float | None:
+    """How many seconds until a plan's limit is over, and one minute more, from the moment its message gives. None when
+    this machine cannot place it: no time in the message, a time zone it does not know, a moment that just passed.
+    A time without its day that is more than six hours away is one that just passed too."""
+    found = LIMIT_RESETS.search(said)
+    if not found:
+        return None
+    clock = datetime.datetime.fromtimestamp(time.time() if at is None else at, datetime.timezone.utc)
+    zone, day = found["zone"], (found["day"] or "")[:3].lower()
+    try:
+        here = clock.astimezone(datetime.timezone.utc if zone == "UTC" else zoneinfo.ZoneInfo(zone) if zone else None)
+        then = here.replace(hour=int(found["hour"]) % 12 + 12 * (found["half"].lower() == "p"),
+                            minute=int(found["minute"] or 0), second=0, microsecond=0)
+        if day in MONTHS:
+            then = then.replace(month=MONTHS.index(day) + 1, day=int(found["date"]))
+            if abs((then - here).days) > 180:  # a day of January, read in December
+                then = then.replace(year=then.year + (1 if then < here else -1))
+        elif day in WEEKDAYS:
+            then += datetime.timedelta(days=(WEEKDAYS.index(day) - here.weekday()) % 7 or 7 * (then <= here))
+        elif day:
+            return None
+        elif then <= here:
+            then += datetime.timedelta(days=1)
+    except (ValueError, TypeError, KeyError, OSError):  # no such day, or no such zone here
+        return None
+    left = then.timestamp() - clock.timestamp()
+    return left + 60.0 if 0 < left and (day or left <= 6 * 3600) else None
+
+
+CUT_SHORT = ("The plan's limit stopped this attempt in the middle: what it had done is in the worktree. "
+             "Go on from there.")
+
+
+def agent_worked(res: dict) -> bool:
+    return bool(res["cost"] or (res.get("tokens") or {}).get("out"))
+
+
 def could_not_start(out: str) -> str:
     """Why the agent that printed `out` could not start, as the first line of its message, or ''. Its
     last result then has `is_error` true, no cost and no output token: an expired login, for instance.
-    An output without a result, or whose agent worked before it failed, gives ''."""
+    An output without a result, or whose agent worked before it failed, gives ''. The plan's limit is the
+    exception: it stops an agent in the middle of its work, and that is not the work's fault."""
     for text in [out, *reversed(out.split("\n"))]:
         if '"result"' not in text:
             continue
@@ -1122,10 +1272,12 @@ def could_not_start(out: str) -> str:
         for d in reversed(found if isinstance(found, list) else [found]):  # one result, or every event in one array
             if not isinstance(d, dict) or d.get("type", "result") != "result" or not ("type" in d or "result" in d):
                 continue
-            if d.get("is_error") is not True or dollars(d.get("total_cost_usd")) or tokens_of(d.get("usage"))["out"]:
-                return ""
             lines = [" ".join(x.split()) for x in str(d.get("result") or "").splitlines() if x.strip()]
             said = "".join(c for c in lines[0] if c.isprintable()) if lines else ""
+            failed = d.get("is_error") is True
+            limited = plan_limit(said) and (failed or (len(lines) == 1 and bool(LIMIT_ALONE.fullmatch(said))))
+            if not limited and (not failed or dollars(d.get("total_cost_usd")) or tokens_of(d.get("usage"))["out"]):
+                return ""
             if len(said) > BLOCKED_MESSAGE:
                 said = said[:BLOCKED_MESSAGE - 1] + "…"
             return said or "(it gave no message)"
@@ -1323,15 +1475,16 @@ def reads_only(cmd: list[str]) -> list[str]:
     return kept + ["--setting-sources=", "--tools=Read,Grep,Glob"]
 
 
-def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | None) -> list[str]:
-    """The claude command with the deny rules for the human's commands in its
-    `--settings`. Settings the command already carries (JSON or a file, as
+def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | None, locked: Path | None = None) -> list[str]:
+    """The claude command with the deny rules for the human's commands, and for the engine's own
+    files under `locked`, in its `--settings`. Settings the command already carries (JSON or a file, as
     `--settings X` or `--settings=X`) are kept and the rules are added to
     them, so an agent with its own settings is no less blocked. `excludes`
     is only set when the engine writes the settings itself."""
+    rules = AGENT_DENY + [f"{tool}(/{locked}/{x})" for x in AGENT_DENY_FILES for tool in ("Edit", "Write") if locked]
     at = next((i for i, c in enumerate(cmd) if c == "--settings" or c.startswith("--settings=")), None)
     if at is None:
-        settings: dict = {"permissions": {"deny": list(AGENT_DENY)}}
+        settings: dict = {"permissions": {"deny": rules}}
         if excludes is not None:
             settings["claudeMdExcludes"] = excludes
         return cmd + ["--settings", json.dumps(settings)]
@@ -1345,7 +1498,7 @@ def with_agent_deny(cmd: list[str], cwd: Path, role: str, excludes: list[str] | 
     perms = settings.setdefault("permissions", {}) if isinstance(settings, dict) else None
     if not isinstance(perms, dict) or not isinstance(perms.setdefault("deny", []), list):
         raise StipError(f"{why} {value!r}: it must be a JSON object whose permissions.deny is a list.")
-    perms["deny"] += [r for r in AGENT_DENY if r not in perms["deny"]]
+    perms["deny"] += [r for r in rules if r not in perms["deny"]]
     return cmd[:at] + ["--settings", json.dumps(settings)] + cmd[at + (2 if split else 1):]
 
 
@@ -1456,14 +1609,56 @@ def cmd_new(s: Stip, a) -> None:
     (d / "contract.md").write_text(CONTRACT_TEMPLATE.format(sid=a.id, title=a.title))
     spec = {"id": a.id, "title": a.title, "type": "feat", "scope": "", "breaking": "", "acceptance": s.cfg["acceptance"], "depends_on": [],
             "files": [], "docs": ["README.md"], "risk": "low", "max_attempts": s.cfg["max_attempts"],
-            "max_cost_usd": s.cfg["max_cost_usd"], "questions": [], "try": {"command": "", "scenarios": []}}
+            **({} if s.cfg["max_cost_usd"] is None else {"max_cost_usd": s.cfg["max_cost_usd"]}),
+            "questions": [], "try": {"command": "", "scenarios": []}}
     (d / "spec.json").write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n")
     print(f"Draft created: {d.relative_to(s.root)} (contract.md, spec.json, tests/)")
 
 
 def run_draft_tests(s: Stip, sid: str) -> tuple[Result, str]:
+    """Run a draft's tests in the checkout, and keep what an approval needs to know of it: see seen_failing."""
     cmd = s.acceptance_cmd(s.spec_json(sid), s.draft(sid) / "tests", s.root)
-    return run(cmd, s.root, timeout=float(s.cfg["test_timeout_s"]), shell=True), cmd
+    seen = {"tests": draft_tests_digest(s, sid, cmd), "head": git(s.root, "rev-parse", "HEAD", check=False),
+            "owned": owned_state(s, sid), "at": now()}
+    r = run(cmd, s.root, timeout=float(s.cfg["test_timeout_s"]), shell=True)
+    path = s.state_dir / sid / DRAFT_TEST
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, {**seen, "code": r.code, "timed_out": r.timed_out, "seconds": round(r.seconds, 1)})
+    return r, cmd
+
+
+DRAFT_TEST = "draft-test.json"  # the last run of a draft's tests, under .stip/state/<id>/
+
+
+def draft_tests_digest(s: Stip, sid: str, cmd: str) -> str:
+    tests = [f for f in s.contract_files(sid) if f[0].startswith("tests/")]
+    return hashlib.sha256(f"{cmd}\0{s.digest(tests)}".encode()).hexdigest()
+
+
+def owned_state(s: Stip, sid: str) -> str:
+    """What the checkout holds now of the files a spec owns, or of the whole repository when it lists none: the
+    commit's version of them, then what is not committed. '' when git cannot tell, for a path outside the project."""
+    spec = s.spec_json(sid)
+    files = [str(f) for f in (spec.get("files") if isinstance(spec, dict) else None) or ["."]]
+    seen = [run(["git", *args, "--", *files], s.root) for args in (
+        ["ls-files", "-s"], ["diff", "--name-only", "-z", "HEAD"], ["ls-files", "--others", "--exclude-standard", "-z"])]
+    names = [n for r in seen[1:] for n in r.out.split("\0") if (s.root / n).is_file()]
+    seen.append(run(["git", "hash-object", "--stdin-paths"], s.root, stdin_text="".join(f"{n}\n" for n in names)))
+    return "" if any(r.code for r in seen) else hashlib.sha256("\0".join(r.out for r in seen).encode()).hexdigest()
+
+
+def seen_failing(s: Stip, sid: str) -> str:
+    """When the draft's tests were last seen failing, if nothing they judge changed since: neither the tests, nor their
+    command, nor the files the spec owns. '' when they must run again."""
+    try:
+        seen = json.loads((s.state_dir / sid / DRAFT_TEST).read_text())
+        cmd = s.acceptance_cmd(s.spec_json(sid), s.draft(sid) / "tests", s.root)
+        holds = (seen["code"] != 0 and not seen["timed_out"] and seen["tests"] == draft_tests_digest(s, sid, cmd)
+                 and seen["owned"] and seen["owned"] == owned_state(s, sid)
+                 and run(["git", "cat-file", "-e", f"{seen['head']}^{{commit}}"], s.root).code == 0)
+        return str(seen["at"]) if holds else ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
 
 
 def cmd_draft_test(s: Stip, a) -> None:
@@ -1493,11 +1688,27 @@ def under_way(s: Stip, st: dict) -> str:
 
 
 def cmd_approve(s: Stip, a) -> None:
+    """Approve one spec, or several: a refused one does not hold the others back."""
+    refused = []
+    for sid in a.id:
+        try:
+            approve_one(s, argparse.Namespace(id=sid, said=a.said, retest=a.retest))
+        except (StipError, OSError, ValueError) as e:
+            if len(a.id) == 1:
+                raise
+            refused.append(f"{sid}: {e}")
+    if refused:
+        raise StipError("\n".join(refused))
+
+
+def approve_one(s: Stip, a) -> None:
     d = s.draft(a.id)
     if not d.exists():
         raise StipError(f"No draft for {a.id}.")
     spec = s.spec_json(a.id)
-    contract = (d / "contract.md").read_text()
+    if not isinstance(spec, dict):
+        raise StipError(f"The spec.json of {a.id} is not a JSON object.")
+    contract = (d / "contract.md").read_text() if (d / "contract.md").is_file() else ""
     problems = []
     if len(contract.strip()) < 80:
         problems.append("contract.md is empty")
@@ -1507,20 +1718,12 @@ def cmd_approve(s: Stip, a) -> None:
         problems.append("no acceptance test in tests/")
     if spec.get("questions"):
         problems.append(f"open questions: {spec['questions']}")
-    for dep in spec.get("depends_on", []):
-        if not s.state_path(dep).exists() and not s.draft(dep).exists():
-            problems.append(f"unknown dependency: {dep}")
+    problems += s.settings_problems(a.id, spec)
     problems += pr_title_problems(spec, a.id)
     problems += qa_problems(spec)
     st = s.load(a.id, must=False)
     if under_way(s, st):
         problems.append(under_way(s, st))
-    inputs = s.project_inputs()
-    owned = [e for e in list(spec.get("files") or []) + list(spec.get("docs") or [])
-             if inputs and overlaps([e], inputs)]
-    if owned:
-        problems.append("only the tech lead changes the project inputs (" + ", ".join(inputs) + "): remove "
-                        + ", ".join(owned) + " from files and docs")
     cites, recorded = s.citations(spec), {}
     if cites:
         commit = git(s.root, "rev-parse", "--verify", "-q", s.base, check=False)
@@ -1536,9 +1739,14 @@ def cmd_approve(s: Stip, a) -> None:
                                 "since the builders read it from there")
         recorded = {c: text_hash(t) for c, t in texts.items()}
     if not problems:
-        r, cmd = run_draft_tests(s, a.id)
-        if r.code == 0:
-            problems.append(f"the acceptance tests already pass ({cmd}): there is nothing to build")
+        seen = "" if a.retest else seen_failing(s, a.id)
+        if seen:
+            print(f"Its tests were seen failing on {seen}, and nothing they judge changed since: not run again "
+                  "(--retest runs them).")
+        else:
+            r, cmd = run_draft_tests(s, a.id)
+            if r.code == 0:
+                problems.append(f"the acceptance tests already pass ({cmd}): there is nothing to build")
     if problems:
         raise StipError("Approval refused:\n- " + "\n- ".join(problems))
     with s.locked():
@@ -1554,15 +1762,12 @@ def cmd_approve(s: Stip, a) -> None:
 
 def approve(s: Stip, a, st: dict, spec: dict, contract: str, recorded: dict) -> None:
     """Write the approval: the spec starts over, whatever its last build left."""
-    st.update({"id": a.id, "title": spec.get("title", a.id), "status": "approved",
-               "hash": s.digest(s.contract_files(a.id)), "approved_at": now(),
-               "attempts": 0, "cost_usd": 0.0, "tokens": no_tokens(), "depends_on": spec.get("depends_on", []),
-               # docs are written too, so they are claimed like code; no files listed means "runs alone"
-               "files": sorted(set(spec.get("files", [])) | set(spec.get("docs", []))) if spec.get("files") else [],
-               "max_attempts": int(spec.get("max_attempts", s.cfg["max_attempts"])),
-               "max_cost_usd": float(spec.get("max_cost_usd", s.cfg["max_cost_usd"])),
-               "criteria": contract_criteria(contract), "group": spec.get("group") or a.id,
-               "inputs": recorded})
+    at = now()
+    st.update({"id": a.id, "title": spec.get("title", a.id), "status": "approved", "hash": s.digest(s.contract_files(a.id)),
+               # with its approval: an older engine that approves again leaves this one as it was
+               "contract": f"{at} {s.contract_digest(a.id)}", "approved_at": at,
+               "attempts": 0, "cost_usd": 0.0, "tokens": no_tokens(), **settings_of(s.cfg, a.id, spec),
+               "settings": written_settings(spec), "criteria": contract_criteria(contract), "inputs": recorded})
     st.pop("changed_inputs", None)
     release_held_fix(s, a.id, st)
     st.pop("ci", None)  # a spec approved again starts over: the CI of its old PR is not its CI
@@ -1969,7 +2174,7 @@ def revise(s: Stip, sid: str, d: Path) -> None:
         print(f"- {note}")
     if not view["files"]:
         print("The LLM changed nothing: see its reasons above.")
-    elif approved.get("status") == "approved" and approved.get("hash") != s.digest(s.contract_files(sid)):
+    elif approved.get("status") == "approved" and s.draft_changed(approved):
         print(f"The previous approval no longer holds: read the diff, then approve {sid} again.")
     print(f"Read it: stip.py status --json (revision.diff). Undo it: stip.py revise {sid} --undo")
 
@@ -2158,6 +2363,8 @@ def pause(s: Stip, sid: str, st: dict, stage: str, **keep) -> bool:
 # wrong with the spec and no builder can repair it: the spec pauses at that step, as for the daily
 # budget, and no attempt is spent. A run starts that step once per spec; the next run starts it again.
 # `paused.blocked`, or `ci.blocked` for an open PR, says which agent, and what it answered.
+# The plan's limit is the one cause that passes by itself. It stops an agent before it starts or in the middle of
+# its work, and what it had done stays. The run then waits, and starts these agents again: see cmd_run.
 
 # The message comes from the agent: in the sandbox it names the command that signs in on this machine.
 SANDBOX_SIGN_IN = " (it runs in the sandbox: to sign in there, `sbx run claude`, then /login)"
@@ -2168,15 +2375,28 @@ def blocked_text(role: str, why: str) -> str:
 
 
 def blocked_by(s: Stip, role: str, why: str) -> dict:
-    """What the state keeps of an agent that could not start. Only a builder runs in the sandbox."""
-    return {"role": role, "text": why, **({"sandbox": True} if role == "builder" and s.builder_sandbox() else {})}
+    """What the state keeps of an agent that could not start. Only a builder runs in the sandbox, and signing in
+    there helps with anything but the plan's limit."""
+    sandbox = role == "builder" and not plan_limit(why) and s.builder_sandbox()
+    return {"role": role, "text": why, **({"sandbox": True} if sandbox else {})}
+
+
+def what_blocked(st: dict) -> dict:
+    """The agent a spec waits for and its message, as blocked_by kept them, or {}."""
+    kept = st.get({"resume": "paused", "pr": "ci"}.get(st.get("status"), "")) or {}
+    return kept.get("blocked") or {}
+
+
+def limited_specs(s: Stip) -> dict[str, dict]:
+    """The specs of this run that the plan's limit stopped, with what_blocked."""
+    found = {st["id"]: what_blocked(st) for st in s.all_states() if st["id"] in s.blocked}
+    return {sid: b for sid, b in found.items() if plan_limit(b.get("text", ""))}
 
 
 def blocked_agent(st: dict) -> str:
     """What stopped a spec that waits for an agent that could not start, and where to sign in when its
     message does not say it; or ''."""
-    kept = st.get({"resume": "paused", "pr": "ci"}.get(st.get("status"), "")) or {}
-    blocked = kept.get("blocked") or {}
+    blocked = what_blocked(st)
     return blocked_text(blocked["role"], blocked["text"]) + (SANDBOX_SIGN_IN if blocked.get("sandbox") else "") if blocked else ""
 
 
@@ -2210,7 +2430,12 @@ def budget_left(st: dict) -> bool:
     """Whether a run can still move the spec: it has attempts and cost left, or a CI fix it
     already paid for waits for its review (see `ci_fix`)."""
     return bool((st.get("ci") or {}).get("paused_fix")) or (
-        st.get("attempts", 0) < st.get("max_attempts", 0) and st.get("cost_usd", 0) < st.get("max_cost_usd", 0))
+        st.get("attempts", 0) < st.get("max_attempts", 0) and not cost_spent(st))
+
+
+def cost_spent(st: dict) -> bool:
+    """Whether the spec reached its ceiling in dollars: never, unless one was set (see NO_CEILING)."""
+    return st.get("cost_usd", 0) >= st.get("max_cost_usd", 0)
 
 
 def dep_ready(st: dict) -> bool:
@@ -2248,6 +2473,32 @@ def chain_below(states: dict, sid: str) -> set[str]:
     return seen
 
 
+def holds_all(states: dict, specs: list[str]) -> str | None:
+    """The one of these specs whose branch already holds the others, '' when the list is empty, None when none does."""
+    return next((x for x in specs if set(specs) <= {x, *chain_below(states, x)}), None) if specs else ""
+
+
+def shared_note(owner: str, st: dict, running: bool) -> str:
+    """Why a spec waits for the one that owns files it shares, when it is going to start on its branch."""
+    where = st.get("status", "")
+    if where == "pr":
+        where = "PR not proven" if not st.get("proven") else "still running" if running else f"CI {ci_state(st)}"
+        if dep_stuck(st):
+            return f"shares files with {owner} ({where}): starts once you have merged or rejected that"
+    return f"shares files with {owner} ({where}): starts on top of its pull request, once that is proven"
+
+
+def merges_as(s: Stip) -> str:
+    """How GitHub merges the pull requests of this project. A squash or a rebase gives the base other commits than the
+    branch: a spec stacked on that branch would conflict at its own merge, on the files the two share."""
+    if s.method is None:
+        chosen = s.cfg.get("merge_method")
+        if chosen not in MERGE_METHODS:
+            chosen = merge_method(s) if s.asks_github and shutil.which("gh") and has_origin(s) else beat_of(s).get("merges_as")
+        s.method = chosen or "merge"
+    return s.method
+
+
 def sent_back_base(states: dict, st: dict) -> str:
     """Why a started spec stays where it is: a branch below it is a rejected build, which is built again
     from the start, so every attempt on top of it would be thrown away. '' when nothing below was rejected."""
@@ -2261,12 +2512,26 @@ def sent_back_base(states: dict, st: dict) -> str:
     return ""
 
 
+def beat_of(s: Stip) -> dict:
+    """The heartbeat of the active run or of the last one, or {}."""
+    try:
+        beat = json.loads((s.state_dir / "run.beat").read_text())
+    except (OSError, ValueError):
+        return {}
+    return beat if isinstance(beat, dict) else {}
+
+
+def active_beat(s: Stip) -> dict:
+    """The heartbeat of the active run, or {} without a run."""
+    beat = beat_of(s)
+    return beat if beat and not beat.get("ended", True) and beat.get("pid") == run_pid(s) else {}
+
+
 def held_specs(s: Stip) -> set[str]:
     """The specs the active run's workers are on, as its heartbeat lists them. Empty without a run."""
     try:
-        beat = json.loads((s.state_dir / "run.beat").read_text())
-        return set(beat["running"]) if not beat["ended"] and beat["pid"] == run_pid(s) else set()
-    except (OSError, ValueError, KeyError, TypeError):
+        return set(active_beat(s).get("running") or [])
+    except TypeError:
         return set()
 
 
@@ -2274,18 +2539,22 @@ def schedule(s: Stip, running: set[str] | None = None,
              refused: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
-    its dependencies are proven and their CI is green, when it touches no file owned by another
-    unmerged branch, when the daily budget is not spent, and when a slot is free. A resumed spec does
-    not go on while a build below it is rejected, nor while someone works in its worktree. A rejected build claims no file, whatever the status of its spec since: the spec claims its files again when its
-    new build starts. The specs this run could not start (refused) are left out, so they hold neither
-    a file nor a slot. `running` is what the run's workers are on; a command outside the run reads it
-    from the heartbeat."""
+    its dependencies are proven and their CI is green, when the daily budget is not spent, and when a slot is
+    free. It starts on the one branch that holds all it needs: its unmerged dependencies, and the unmerged specs
+    that own files it touches (`s.stack_on` names that one for start_held). When no single branch holds them all,
+    when that branch stands on a rejected build, or when a merge would not keep its commits, it waits for a merge.
+    A resumed spec does not go on while a build below it is rejected, nor while someone works in its worktree, nor
+    beside another one that has its files. A rejected build claims no file, whatever the status of its spec since:
+    the spec claims its files again when its new build starts. The specs this run could not start (refused) are left
+    out, so they hold neither a file nor a slot. `running` is what the run's workers are on; a command outside the
+    run reads it from the heartbeat."""
     running = held_specs(s) if running is None else running
     try:
         spent = budget_spent(s)
     except StipError:  # `run` refuses a budget it cannot read; the views go on
         spent = None
-    states = {st["id"]: st for st in s.all_states()}
+    states = {st["id"]: s.with_settings(st) for st in s.all_states()}
+    s.stack_on = {}
     busy = {sid for sid, st in states.items() if st["status"] == "building"} | set(running)
     slots = s.max_parallel - len(busy)
     claimed = [(sid, st.get("files", [])) for sid, st in states.items()
@@ -2318,21 +2587,39 @@ def schedule(s: Stip, running: set[str] | None = None,
                 waiting[sid] = label + ", ".join(dep_note(d, states.get(d, {})) for d in (stuck or pending))
                 continue
             unmerged = [d for d in deps if states[d]["status"] != "merged"]
-            if len(unmerged) > 1:
-                waiting[sid] = f"stacks on one unmerged dependency at most: merge {', '.join(unmerged[1:])}"
-                continue
             below = chain_below(states, sid)  # a stacked branch already holds their work
-            clash = [owner for owner, files in claimed
-                     if owner != sid and owner not in below and overlaps(st.get("files", []), files)]
-            if clash:
-                waiting[sid] = f"shares files with {', '.join(clash)}: starts once that is merged"
+            clash = list(dict.fromkeys(owner for owner, files in claimed if owner != sid and owner not in below
+                                       and overlaps(st.get("files", []), files)))
+            top = holds_all(states, [*unmerged, *clash])
+            gone = sent_back_base(states, states[top]) if top else ""
+            if gone:
+                waiting[sid] = f"{'shares files with' if top in clash else 'waits for'} {top}, {gone}"
+                continue
+            if top is None and clash:
+                several = "that is" if len(clash) == 1 else "one of them is" if len(clash) == 2 else "all but one of them are"
+                waiting[sid] = f"shares files with {', '.join(clash)}: starts once {several} merged"
+                continue
+            if top is None:
+                waiting[sid] = (f"needs {', '.join(unmerged)}, and no single branch holds them all: "
+                                f"starts once {'one of them is' if len(unmerged) == 2 else 'all but one of them are'} merged")
+                continue
+            if top in clash and merges_as(s) != "merge":
+                waiting[sid] = f"shares files with {top} ({states[top]['status']}): starts once that is merged"
+                continue
+            at_work = top in running and states[top]["status"] == "pr"  # as for a dependency, above
+            if top in clash and (at_work or not dep_ready(states[top])):
+                waiting[sid] = shared_note(top, states[top], at_work)
                 continue
             above = [r for r in sorted(running) if states.get(r, {}).get("base") == st.get("branch")]
             if above and rejected_build(st, st.get("branch", "")):  # its worker still needs the branch
                 waiting[sid] = f"{', '.join(above)} is still running on its rejected build: starts once it has ended"
                 continue
         else:
-            stays = sent_back_base(states, st) or resume_in_use(s, st)
+            # its files may have been corrected since it started: it does not go on beside a spec that has them now
+            beside = [x for x, files in claimed if x != sid and (x in busy or x in ready) and overlaps(st.get("files", []), files)
+                      and x not in chain_below(states, sid) and sid not in chain_below(states, x)]
+            stays = sent_back_base(states, st) or resume_in_use(s, st) or (
+                f"shares files with {', '.join(beside)}: goes on once that is built" if beside else "")
             if stays:
                 waiting[sid] = stays
                 continue
@@ -2344,6 +2631,9 @@ def schedule(s: Stip, running: set[str] | None = None,
             continue
         ready.append(sid)
         claimed.append((sid, st.get("files", [])))
+        if st["status"] == "approved" and top in clash:
+            s.stack_on[sid] = top
+            states[sid] = {**st, "depends_on": [*deps, top]}  # for the specs after it
     return ready, waiting
 
 
@@ -2403,9 +2693,12 @@ Contract:
 
 You may read files in the worktree for context. Do not change any file.
 Look for behaviour that breaks a criterion, unhandled failure paths, security holes, data loss, and code a maintainer would struggle with. Give file:line evidence, worst first, with at most five style nits.
-
+{docs}
 End your reply with this JSON object, alone on the last lines:
 {{"verdict": "ok" or "changes", "findings": [{{"where": "file:line", "problem": "what is wrong and why", "severity": "high, medium, low or nit"}}]}}
+"""
+
+DOCS_NOT_CHANGED = """The spec lists these docs, and the build did not change them: {docs}. Report a finding only where one of them now misleads its reader, or lacks what the contract asks for.
 """
 
 
@@ -2420,7 +2713,7 @@ End your reply with this JSON object, alone on the last lines:
 BUILD_KEYS = ("branch", "worktree", "base", "base_commit", "spec_commit", "started_at", "finished_at",
               "evidence", "decisions", "review", "pr", "pr_error", "pr_title", "proven", "unproven_reason",
               "diff_lines", "question", "answers", "error", "notes_error", "last_try", "try_checks", "ci", "qa",
-              "rejection", "set_aside")
+              "rejection", "set_aside", "settings_commit")
 BUILD_FILES = ("steps", "PR.md", "notes.md")  # the build's records under .stip/state/<id>/
 
 
@@ -2654,19 +2947,64 @@ def ready_states(s: Stip, sid: str, st: dict) -> dict:
     return states
 
 
+SETTINGS_TAKEN = "settings taken from the draft: "
+
+
+def take_settings(s: Stip, sid: str, st: dict) -> None:
+    """Give a spec that starts, or goes on, the settings its draft has now: see SETTINGS. A spec under way gets
+    them on its branch, so that its files say what the build follows. It keeps its base, so a new order comes too
+    late, and it keeps its settings once its pull request is open, or when the draft's contract is another one now."""
+    under_way = st["status"] == "resume"
+    if under_way and (st.get("pr") or not s.draft(sid).exists() or not Path(st["worktree"]).is_dir()
+                      or s.draft_changed(st) or other_branch(st)):
+        return
+    digest = s.digest(s.contract_files(sid))
+    if digest == st["hash"]:
+        return
+    spec = s.spec_json(sid)
+    new, was, written = settings_of(s.cfg, sid, spec), st.get("settings") or {}, written_settings(spec)
+    names = [k for k in SETTINGS if was.get(k, NOTHING) != written.get(k, NOTHING) and not (under_way and k == "depends_on")]
+    if under_way:
+        if not names:
+            return
+        new.pop("depends_on")
+        wt, rel = Path(st["worktree"]), settings_path(sid)
+        shutil.copy2(s.draft(sid) / "spec.json", wt / rel)
+        try:
+            if git(wt, "status", "--porcelain", "--", rel):
+                git(wt, "commit", "-q", "--no-verify", "-m", f"chore({sid}): settings corrected since the approval", "--only", "--", rel)
+        except StipError as e:  # a merge left open there, for instance
+            git(wt, "checkout", "-q", "HEAD", "--", rel, check=False)
+            say(f"{sid}: goes on with the settings it had: {e}")
+            return
+        st["settings_commit"] = git(wt, "rev-parse", "HEAD")
+    st.update({**new, "hash": digest, "settings": written})
+    if names:
+        s.save(sid, st, SETTINGS_TAKEN + ", ".join(names))
+        say(f"{sid}: {SETTINGS_TAKEN}{', '.join(names)}")
+
+
 def start_held(s: Stip, sid: str, st: dict) -> None:
     if st["status"] == "resume":
         (st.get("paused") or {}).pop("blocked", None)  # its agent is started again
+        take_settings(s, sid, st)
         st["status"] = "building"
         s.save(sid, st, "resumed")
         return
-    if s.digest(s.contract_files(sid)) != st["hash"]:
+    if s.draft_changed(st):
         st["status"] = "changed"
         s.save(sid, st, "draft changed since approval")
         raise StipError(f"{sid}: the draft changed since approval. Review it, then approve it again.")
-    states = ready_states(s, sid, st)
-    unmerged = [d for d in st.get("depends_on", []) if states.get(d, {}).get("status") != "merged"]
-    base = f"bot/{unmerged[0]}" if unmerged else s.base
+    take_settings(s, sid, st)
+    deps = list(st.get("depends_on", []))
+    if s.stack_on.get(sid):  # it shares files with that one: once started, a dependency like the others
+        deps.append(s.stack_on.pop(sid))
+    states = ready_states(s, sid, {**st, "depends_on": deps})
+    unmerged = [d for d in deps if states.get(d, {}).get("status") != "merged"]
+    top = holds_all(states, unmerged)
+    if top is None:
+        raise StipError(f"{sid}: not started: no single branch holds {', '.join(unmerged)}")
+    base = f"bot/{top}" if top else s.base
     branch, wt = f"bot/{sid}", s.worktree(sid)
     if rejected_build(st, branch):
         set_aside(s, sid, st, base)
@@ -2674,22 +3012,22 @@ def start_held(s: Stip, sid: str, st: dict) -> None:
     if git(s.root, "branch", "--list", branch):
         raise StipError(f"{sid}: branch {branch} already exists. Delete it or reject the spec.")
     git(s.root, "worktree", "add", "-q", "-b", branch, str(wt), base)
-    spec_dir = wt / ".stip" / "specs" / sid
-    spec_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(s.draft(sid) / "contract.md", spec_dir / "contract.md")
-    shutil.copy2(s.draft(sid) / "spec.json", spec_dir / "spec.json")
-    shutil.copytree(s.draft(sid) / "tests", wt / "tests" / "acceptance" / sid, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("__pycache__"))
-    git(wt, "add", "-A")
-    git(wt, "commit", "-q", "-m", f"chore({sid}): approved contract and acceptance tests")
-    st.update({"status": "building", "branch": branch, "base": base, "worktree": str(wt),
-               "base_commit": git(wt, "rev-parse", base), "spec_commit": git(wt, "rev-parse", "HEAD"),
-               "started_at": now()})
     try:
+        spec_dir = wt / ".stip" / "specs" / sid
+        spec_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(s.draft(sid) / "contract.md", spec_dir / "contract.md")
+        shutil.copy2(s.draft(sid) / "spec.json", spec_dir / "spec.json")
+        shutil.copytree(s.draft(sid) / "tests", wt / "tests" / "acceptance" / sid, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", f"chore({sid}): approved contract and acceptance tests")
+        st.update({"status": "building", "branch": branch, "base": base, "worktree": str(wt), "depends_on": deps,
+                   "base_commit": git(wt, "rev-parse", base), "spec_commit": git(wt, "rev-parse", "HEAD"),
+                   "started_at": now()})
         with s.locked():  # no dependency can be sent back between this last look and the write
             ready_states(s, sid, st)
             s.save(sid, st, f"started on {base}")
-    except (TakenOver, StipError):  # the branch holds the contract only, and no state explains it: it would block the next start
+    except (TakenOver, StipError, OSError):  # the branch holds the contract only, and no state explains it: it would block the next start
         git(s.root, "worktree", "remove", "--force", str(wt), check=False)
         git(s.root, "branch", "-D", branch, check=False)
         raise
@@ -2699,6 +3037,10 @@ def contract_paths(sid: str) -> list[str]:
     return [f".stip/specs/{sid}", f"tests/acceptance/{sid}"]
 
 
+def settings_path(sid: str) -> str:
+    return f".stip/specs/{sid}/spec.json"
+
+
 def restore_contract(s: Stip, sid: str, st: dict) -> bool:
     """Put the approved contract and tests back if an agent changed them.
     Returns True when something had to be restored."""
@@ -2706,6 +3048,8 @@ def restore_contract(s: Stip, sid: str, st: dict) -> bool:
     if s.digest(s.contract_files(sid, wt)) == st["hash"]:
         return False
     git(wt, "checkout", st["spec_commit"], "--", *contract_paths(sid))
+    if st.get("settings_commit"):  # its settings were corrected since: see take_settings
+        git(wt, "checkout", st["settings_commit"], "--", settings_path(sid))
     added = git(wt, "diff", "--name-only", "--diff-filter=A", st["spec_commit"], "--", *contract_paths(sid))
     untracked = git(wt, "ls-files", "--others", "--exclude-standard", "--", *contract_paths(sid))
     for rel in set(added.splitlines()) | set(untracked.splitlines()):
@@ -2901,7 +3245,8 @@ def run_check(s: Stip, sid: str, cmd: str, wt: Path) -> tuple[dict, str]:
 
 def evaluate(s: Stip, sid: str, st: dict, tidy: bool = True) -> tuple[bool, dict]:
     """Run the acceptance tests and the repository checks on the worktree's
-    HEAD, and check that the listed docs changed. The engine's own evidence.
+    HEAD: they decide. The listed docs that did not change are noted, for the reviewer
+    and the tech lead to judge. The engine's own evidence.
     What the checks write in a clean worktree is no part of the build: it is swept
     out, unless `tidy` is False. Raises ChecksNotRun when the checks belong in the sandbox
     and it cannot run them."""
@@ -2913,15 +3258,19 @@ def evaluate(s: Stip, sid: str, st: dict, tidy: bool = True) -> tuple[bool, dict
     chk = run_check(s, sid, s.cfg["check"], wt)[0] if s.cfg.get("check") else None
     if tidy:
         sweep(s, sid, wt, "after the checks")
-    changed = set(git(wt, "diff", "--name-only", st["spec_commit"], head).splitlines())
-    docs_missing = [d for d in spec.get("docs", []) if d not in changed]
+    changed = [x for x in git(wt, "diff", "--name-only", "--no-renames", "-z", st["spec_commit"], head).split("\0") if x]
+    docs = spec.get("docs") or []
+    docs_missing = [d for d in docs if not any(owned_by([d], x) for x in changed)]  # a file, a folder or a glob
     ids = [c["id"] for c in st.get("criteria") or contract_criteria(s.contract_text(sid, st))]
     ev = {"at": now(), "head": head,
           "acceptance": acc, "criteria": criteria_results(output, acc["code"], ids),
           "check": chk, "docs_missing": docs_missing,
-          "docs": [{"path": d, "ok": d not in docs_missing} for d in spec.get("docs", [])]}
-    ok = acc["code"] == 0 and (chk is None or chk["code"] == 0) and not docs_missing
-    return ok, ev
+          "docs": [{"path": d, "ok": d not in docs_missing} for d in docs]}
+    return acc["code"] == 0 and (chk is None or chk["code"] == 0), ev
+
+
+def docs_not_changed(ev: dict | None) -> list[str]:
+    return [str(d) for d in (ev or {}).get("docs_missing") or []]
 
 
 def failure_text(ev: dict) -> str:
@@ -3126,7 +3475,7 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
         if st["attempts"] >= st["max_attempts"]:
             reason = f"the attempt budget ({st['max_attempts']}) ran out"
             break
-        if st.get("cost_usd", 0) >= st["max_cost_usd"]:
+        if cost_spent(st):
             reason = f"the cost budget (${st['max_cost_usd']}) ran out"
             break
         if pause(s, sid, st, "build", situation=situation):
@@ -3137,6 +3486,9 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"build-{n}")
         if res["blocked"]:
             st["attempts"] -= 1
+            charge(st, res)  # nothing, unless the plan's limit stopped it in the middle of its work
+            if agent_worked(res) and CUT_SHORT not in situation:
+                situation += f"\n\n{CUT_SHORT}"
             pause_blocked(s, sid, st, "build", "builder", res["blocked"], situation=situation)
             return None, None
         verdict = record_agent(s, sid, st, res, f"attempt {n}")
@@ -3209,9 +3561,11 @@ def review_spec(s: Stip, sid: str, st: dict, proven: bool) -> bool:
     st["diff_lines"] = lines
     diff = git(wt, "diff", st["base_commit"], "HEAD")
     contract = (wt / ".stip" / "specs" / sid / "contract.md").read_text()
+    missing = docs_not_changed((st.get("evidence") or [None])[-1])
     prompt = REVIEWER_PROMPT.format(sid=sid, title=st.get("title", sid), wt=wt, contract=contract,
                                     cited=with_gap(s.cited_block(s.spec_json(sid, wt), st["base_commit"])),
-                                    base=st["base"], lines=lines, diff=tail(diff, DIFF_LIMIT))
+                                    base=st["base"], lines=lines, diff=tail(diff, DIFF_LIMIT),
+                                    docs=DOCS_NOT_CHANGED.format(docs=", ".join(missing)) if missing else "")
     say(f"{sid}: fresh review ({lines} changed lines)")
     res = s.agent("reviewer", prompt, wt, sid, "review")
     charge(st, res)
@@ -3247,6 +3601,9 @@ def fix_round(s: Stip, sid: str, st: dict, proven: bool) -> bool:
         say(f"{sid}: fixing {len(real)} review finding(s)")
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, "fix")
         if res["blocked"]:  # the round is not spent
+            charge(st, res)
+            if agent_worked(res):  # half a fix: the round is made again from the green build
+                sweep(s, sid, wt, "after its review fix was cut short", before)
             pause_blocked(s, sid, st, "fix", "builder", res["blocked"], proven=proven)
             return False
         record_agent(s, sid, st, res, "review fix")
@@ -3296,6 +3653,11 @@ def pr_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
     out = [f"# {sid}: {st.get('title', sid)}", "", f"PR: {st.get('pr_title') or pr_title(spec, sid, st.get('title', ''))}", ""]
     if not proven:
         out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}. The evidence below shows what fails.", ""]
+    corrected = [h["event"] for h in st.get("history", []) if str(h.get("event", "")).startswith(SETTINGS_TAKEN)
+                 and str(h.get("at", "")) >= str(st.get("approved_at", ""))]
+    if corrected:
+        out += ["> **Corrected since the approval**: "
+                + ", ".join(dict.fromkeys(x for e in corrected for x in e.removeprefix(SETTINGS_TAKEN).split(", "))) + ".", ""]
     limit = int(s.cfg["max_diff_lines"])
     if st.get("diff_lines", 0) > limit:
         out += [f"> **Large diff**: {st['diff_lines']} changed lines outside the contract, over the {limit} target.", ""]
@@ -3387,6 +3749,8 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
     out = []
     if not proven:
         out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}.", ""]
+    if docs_not_changed(ev):
+        out += [f"> **Docs not changed**: {', '.join(docs_not_changed(ev))}.", ""]
     for heading, text in (("Why", contract_section(contract, "Why")),
                           ("What changes", contract_section(contract, "Scope")),
                           ("Breaking change", str(spec.get("breaking") or "").strip())):
@@ -3815,8 +4179,8 @@ def owned_by(patterns: list[str], path: str) -> bool:
     """True when `path` is one of the spec's files or docs: the path itself, a path under a listed folder, or a glob match."""
     for pat in patterns:
         pat = str(pat).strip().removeprefix("./")
-        base = pat.rstrip("/")
-        if base and (path == base or path.startswith(base + "/") or fnmatch.fnmatchcase(path, pat)):
+        base, flat = pat.rstrip("/"), pat.replace("**/", "")  # `docs/**/*.md` names docs/a.md too
+        if base and (path == base or path.startswith(base + "/") or any(fnmatch.fnmatchcase(path, x) for x in (pat, flat))):
             return True
     return False
 
@@ -3996,6 +4360,8 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
             hand_over=(IN_SANDBOX if s.builder_sandbox() else ON_HOST)["fix"],
             checks="\n".join(f"- {c['name']}" + (f" ({c['link']})" if c["link"] else "") for c in red))
         res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"ci-fix-{n}")
+        if res["blocked"]:
+            charge(st, res)
         verdict = {} if res["blocked"] else record_agent(s, sid, st, res, f"ci fix, attempt {n}")
         taken, tampered = other_branch(st), False
         if not taken:
@@ -4213,6 +4579,7 @@ def hold_changed_inputs(s: Stip, only: list[str] | None = None) -> None:
 
 def cmd_run(s: Stip, a) -> None:
     budget = daily_budget(s)  # refused before anything starts when it is not a number: it would cap nothing
+    s.asks_github = True
     if a.dry_run:
         ready, waiting = schedule(s)
         print("Ready now: " + (", ".join(ready) or "none"))
@@ -4223,6 +4590,7 @@ def cmd_run(s: Stip, a) -> None:
         return
     if s.builder_sandbox() and not shutil.which("burner"):
         raise StipError(BUILDER_SANDBOX_NO_BURNER)  # before anything starts: a builder never falls back to the host
+    retry, wait_left = max(0.05, float(s.cfg["limit_retry_s"])), 3600 * float(s.cfg["limit_wait_hours"])
     lock = take_lock(s)
     s.run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.urandom(3).hex()}"
     s.emit("run", status="start")
@@ -4242,7 +4610,7 @@ def cmd_run(s: Stip, a) -> None:
         say(f"stip run: up to {s.max_parallel} specs in parallel")
         running: dict[str, object] = {}
         beat_path, stop = s.state_dir / "run.beat", threading.Event()
-        beat = {"pid": os.getpid(), "started": now(), "beat": now(), "running": [], "ended": None}
+        beat = {"pid": os.getpid(), "started": now(), "beat": now(), "running": [], "ended": None, "waits": "", "merges_as": None}
 
         def heartbeat() -> None:
             while not stop.is_set():
@@ -4260,11 +4628,37 @@ def cmd_run(s: Stip, a) -> None:
             # could not start: they do not keep the others waiting. Tried again once any spec moved
             refused: dict[str, tuple] = {}  # spec -> where the specs stood just before it was refused
             told: dict[str, str] = {}  # spec -> the refusal already printed
+            again_at = 0.0  # when the agents the plan's limit stopped are started again, 0 while there is none
             while True:
+                for st in s.all_states():  # sent back or approved again since its agent could not start: nothing holds it
+                    if st["id"] in s.blocked and st["id"] not in running and not what_blocked(st):
+                        s.blocked.discard(st["id"])
+                limited = limited_specs(s)
+                if again_at and (not limited or time.time() >= again_at):
+                    for sid in [x for x in limited if x not in running]:
+                        limited.pop(sid)
+                        s.blocked.discard(sid)
+                        if ci_open(s.load(sid)):  # the others go through the schedule
+                            running[sid] = pool.submit(safe_ci, s, sid)
+                    again_at, beat["waits"] = 0.0, ""
+                if limited and not again_at and wait_left > 0:
+                    left = {b["text"]: limit_wait(b["text"]) for b in limited.values()}
+                    said, seconds = min(((x, min(retry, wait_left) if n is None else n) for x, n in left.items()), key=lambda x: x[1])
+                    if seconds > wait_left:
+                        wait_left = 0.0
+                        say(f"the plan's limit is reached ({said}): later than this run waits (limit_wait_hours), the next run goes on")
+                    else:
+                        again_at, wait_left = time.time() + seconds, wait_left - seconds
+                        clock = time.strftime("%H:%M", time.localtime(again_at))
+                        beat["waits"] = f"waits for the plan's limit until {clock}"
+                        say(f"the plan's limit is reached ({said}): trying again at {clock}")
                 hold_changed_inputs(s, a.only)
                 stand = standing(s)
                 refused = {sid: seen for sid, seen in refused.items() if seen == stand}
                 ready, _ = schedule(s, set(running), set(refused) | s.blocked)
+                beat["merges_as"] = s.method
+                if any(b["role"] == "builder" for b in limited.values()):
+                    ready = []  # the next builder would meet the same limit
                 again = False
                 for sid in ready:
                     if a.only and sid not in a.only:
@@ -4277,20 +4671,26 @@ def cmd_run(s: Stip, a) -> None:
                         let_go(sid, e)
                         again = True
                         continue
-                    except StipError as e:
-                        if told.get(sid) != str(e):
-                            say(str(e))
-                        told[sid], refused[sid], again = str(e), stand, True
+                    except (StipError, OSError) as e:
+                        why = str(e) if str(e).startswith(f"{sid}:") else f"{sid}: not started: {e}"
+                        if told.get(sid) != why:
+                            say(why)
+                        told[sid], refused[sid], again = why, stand, True
                         continue
                     say(f"{sid}: started")
                     running[sid] = pool.submit(safe_build, s, sid)
                 if again:
                     continue  # schedule once more without them, or with them when a spec moved meanwhile
-                if not running:
+                if not running and not again_at:
                     break
                 # a CI wait can last hours: meanwhile a day may start, or a spec be approved or answered
-                done, _ = wait(list(running.values()), timeout=max(1.0, float(s.cfg["ci_poll_s"])),
-                               return_when=FIRST_COMPLETED)
+                pause_s = max(1.0, float(s.cfg["ci_poll_s"]))
+                if again_at:
+                    pause_s = min(pause_s, max(0.0, again_at - time.time()))
+                if not running:
+                    time.sleep(pause_s)
+                    continue
+                done, _ = wait(list(running.values()), timeout=pause_s, return_when=FIRST_COMPLETED)
                 for sid in [k for k, f in running.items() if f in done]:
                     running.pop(sid)
         stop.set()
@@ -4318,6 +4718,8 @@ def cmd_check(s: Stip, a) -> None:
         ok, ev = evaluate(s, a.id, st, tidy=False)  # the reports of the checks stay there for the tech lead to read
         where = " (checked in the sandbox)" if ev["acceptance"].get("where") == "sandbox" else ""
         print(failure_text(ev) if not ok else f"{a.id}: green on {ev['head'][:10]}{where}")
+        if ok and docs_not_changed(ev):
+            print(f"Docs not changed: {', '.join(docs_not_changed(ev))}")
         sys.exit(0 if ok else 2)
     r, cmd = run_draft_tests(s, a.id)
     print(tail(r.out + r.err) + f"\n[{cmd}] -> exit {r.code}")
@@ -4786,7 +5188,7 @@ def merge_method(s: Stip) -> str:
     chosen = s.cfg.get("merge_method")
     if chosen in MERGE_METHODS:
         return chosen
-    p = run(["gh", "repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"], s.root)
+    p = run(["gh", "repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"], s.root, timeout=GH_TIMEOUT)
     try:
         allowed = json.loads(p.out) if p.code == 0 else {}
     except ValueError:
@@ -4949,8 +5351,26 @@ def monitor():
     return stip_tui
 
 
-def cmd_tui(s: Stip, a) -> None:
+COCKPIT = "stip-cockpit"
+COCKPIT_INSTALL = "go install github.com/BRYANN2K/stip/packages/cockpit/cmd/stip-cockpit@latest"
+
+
+def cmd_cockpit(s: Stip, a) -> None:
+    """Open stip-cockpit on this project, with this engine. Where it is not installed, the simple monitor opens
+    instead, and says how to get it. A snapshot, or an output that is no terminal, stays text."""
+    wanted = not (a.once or a.simple) and sys.stdin.isatty() and sys.stdout.isatty()
+    tool, why = shutil.which(COCKPIT) if wanted else None, ""
+    if tool:
+        try:
+            os.execv(tool, [tool, "--root", str(s.root), "--engine", str(Path(__file__).resolve()), "--python", sys.executable])
+        except OSError as e:
+            why = f"{tool} did not start: {e}\n"
     monitor().main(s, sys.modules[__name__], once=a.once)
+    if wanted:
+        print(f"{why}This was the simple monitor. The cockpit, where you read, approve and answer, is one command away:\n  {COCKPIT_INSTALL}")
+
+
+cmd_tui = cmd_cockpit  # its first name
 
 
 STATUS_SCHEMA = 1  # bump when a field of `status --json` changes meaning or goes away
@@ -5016,12 +5436,14 @@ def input_warning(s: Stip, st: dict) -> str:
     return f"  ⚠ {', '.join(stale)} changed on {s.base} since approval" if stale else ""
 
 
-def resume_detail(st: dict) -> str:
-    """Why a spec waits as `resume`, for the text `status`."""
+def resume_detail(st: dict, run_waits: str = "") -> str:
+    """Why a spec waits as `resume`, for the text `status`. `run_waits` is what the active run waits for, if it does."""
     paused = st.get("paused") or {}
     if paused.get("stage") in PAUSE_STAGES:
         if blocked_agent(st):
-            return f"paused before its {PAUSE_STAGES[paused['stage']]}: {blocked_agent(st)} · the next run starts it again"
+            by_itself = run_waits and plan_limit(what_blocked(st).get("text", ""))
+            return (f"paused before its {PAUSE_STAGES[paused['stage']]}: {blocked_agent(st)} · "
+                    + (f"the run {run_waits}, then starts it again" if by_itself else "the next run starts it again"))
         run = "the next run" if paused.get("in_use") else "the next run with daily budget left"
         return f"paused before its {PAUSE_STAGES[paused['stage']]}: {run} continues it"
     return "answered: the next run resumes it"
@@ -5038,6 +5460,7 @@ def cmd_status(s: Stip, a) -> None:
         print("No approved spec yet.")
         return
     _, waiting = schedule(s)
+    run_waits = str(active_beat(s).get("waits") or "")
     by_id = {st["id"]: st for st in states}
     print(f"{'spec':<24} {'status':<9} {'tries':<6} {'cost':>7}  detail")
     for st in states:
@@ -5051,7 +5474,7 @@ def cmd_status(s: Stip, a) -> None:
             "rejected": f"sent back: {st.get('rejection', '')}",
             "error": f"error: {st.get('error', '')}",
             "changed": changed_detail(st, s.base),
-            "resume": sent_back_base(by_id, st) or resume_in_use(s, st) or resume_detail(st),
+            "resume": sent_back_base(by_id, st) or resume_in_use(s, st) or resume_detail(st, run_waits),
         }.get(status, waiting.get(sid, ""))
         detail += input_warning(s, st)
         print(f"{sid:<24} {status:<9} {st.get('attempts', 0)}/{st.get('max_attempts', '-'):<4} "
@@ -5554,7 +5977,7 @@ def cmd_init(a) -> None:
         cfg = {"base": base, "acceptance": detect_acceptance(root),
                "check": "bash scripts/check.sh" if (root / "scripts" / "check.sh").exists() else "",
                "max_parallel": DEFAULT_CONFIG["max_parallel"], "max_attempts": DEFAULT_CONFIG["max_attempts"],
-               "max_cost_usd": DEFAULT_CONFIG["max_cost_usd"], "max_diff_lines": DEFAULT_CONFIG["max_diff_lines"],
+               "max_diff_lines": DEFAULT_CONFIG["max_diff_lines"],
                "agents": DEFAULT_CONFIG["agents"]}
         cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
     gi = root / ".gitignore"
@@ -5586,7 +6009,7 @@ def cmd_init(a) -> None:
     print(f"- Base branch: {cfg['base']}. Acceptance: {cfg['acceptance']}. Checks: {cfg['check'] or '(none)'}.")
     print("- Edit .stip/config.json to change them, or the agent commands.")
     print("- Commit .stip/stip.py, .stip/stip_tui.py, .stip/config.json, .gitignore and .claude/settings.json.")
-    print("- Watch a run with: python3 .stip/stip.py tui")
+    print("- Watch a run with: python3 .stip/stip.py cockpit")
     if ci_note:
         print(ci_note)
 
@@ -5612,7 +6035,9 @@ def main() -> None:
     x.add_argument("--json", action="store_true", help="The result as versioned JSON (schema_version)")
     x = sub.add_parser("new", help="Create a spec draft"); x.add_argument("id"); x.add_argument("--title", required=True)
     x = sub.add_parser("draft-test", help="Run a draft's acceptance tests (they must fail before the build)"); x.add_argument("id")
-    x = sub.add_parser("approve", help="HUMAN: approve a contract"); x.add_argument("id"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
+    x = sub.add_parser("approve", help="HUMAN: approve one contract or several"); x.add_argument("id", nargs="+")
+    x.add_argument("--retest", action="store_true", help="Run the draft's tests again, even when they were already seen failing")
+    x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
     x = sub.add_parser("comment", help="HUMAN: comment a line of a draft's contract, for the next revise")
     x.add_argument("id"); x.add_argument("text", nargs="?", help="The comment, with --line")
     x.add_argument("--line", metavar="N", help="The line of the draft's contract.md, numbered from 1")
@@ -5643,8 +6068,11 @@ def main() -> None:
     x.add_argument("--id", help="Only this spec's lines (run lines are dropped)")
     x.add_argument("--since", type=int, metavar="SEQ", help="Only lines whose seq is greater")
     x.add_argument("--follow", action="store_true", help="Keep printing new lines until interrupted")
-    x = sub.add_parser("tui", help="Live monitor: specs, progress, criteria, agent activity, events")
-    x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
+    for name, what in (("cockpit", "Open the cockpit (stip-cockpit), or the simple monitor where it is not installed"),
+                       ("tui", "The same as cockpit")):
+        x = sub.add_parser(name, help=what)
+        x.add_argument("--once", action="store_true", help="Print one snapshot and exit")
+        x.add_argument("--simple", action="store_true", help="The simple monitor, even where the cockpit is installed")
     # Before Python 3.15 argparse gives an optional positional its (empty) value as soon
     # as it meets it, so `comment <id> --line N <text>` leaves the text over: take it here.
     a, extra = p.parse_known_args()

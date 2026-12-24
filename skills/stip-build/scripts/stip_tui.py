@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """stip tui: a live monitor of a Stip 3 project. Python standard library only.
 
-Started by `python3 .stip/stip.py tui`. It reads the engine's files and never
+Started by `python3 .stip/stip.py cockpit --simple`, or by `cockpit` where stip-cockpit
+is not installed. It reads the engine's files and never
 writes them: the state of every spec, the run's heartbeat, the event log and
 each agent's live activity. It shows the project's progress, every spec with
 its stage, attempts, criteria and cost, the selected spec in detail, and the
@@ -87,8 +88,9 @@ def run_state(s) -> dict:
     age = time.time() - (parse_time(beat.get("beat")) or 0)
     started = parse_time(beat.get("started"))
     if age < 15 and pid_alive(beat.get("pid")):
-        return {"state": "running", "label": f"run active · {duration(time.time() - started) if started else ''}",
-                "running": beat.get("running", [])}
+        waits = str(beat.get("waits") or "")  # for the plan's limit to pass
+        return {"state": "running", "label": f"run active · {duration(time.time() - started) if started else ''}"
+                + (f" · {waits}" if waits else ""), "running": beat.get("running", []), "waits": waits}
     return {"state": "interrupted", "label": f"run interrupted · last sign of life {ago(age)}"}
 
 
@@ -172,6 +174,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "pr": pr, "pr_label": pr_label, "detail": detail, "proven": bool(st.get("proven")),
         "question": st.get("question"), "error": st.get("error"),
         "could_not_start": engine.blocked_agent(st),  # the agent a paused spec waits for and its message, or ''
+        "plan_limit": engine.plan_limit(engine.what_blocked(st).get("text", "")),  # it waits for the plan's limit to pass
         "decisions": [{"decision": d.get("decision") or d.get("text", ""), "why": d.get("why", "")}
                       for d in st.get("decisions", [])], "review": st.get("review") or {},
         "findings": engine.finding_counts((st.get("review") or {}).get("findings") or []),
@@ -251,7 +254,8 @@ def drafts(s, engine, states: dict) -> list[dict]:
 NEEDS = ("question", "ci", "review", "unproven", "changed", "approve", "error", "warning")
 
 
-def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
+def needs_you(specs: list[dict], pending: list[dict], run_waits: bool = False) -> list[dict]:
+    """`run_waits`: a run is there and starts the agents the plan's limit stopped again by itself."""
     items = []
     for v in specs:
         sid, status = v["id"], v["status"]
@@ -264,7 +268,7 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
                     if v["proven"] else f"{v['pr_label'] or 'PR'} NOT PROVEN: {v['unproven_reason']}")
             items.append({"kind": kind, "id": sid, "text": text, "commands": [f"accept {sid}", f'reject {sid} "<why>"']})
             ci = v.get("ci") or {}
-            if ci.get("state") == "fail":
+            if ci.get("state") == "fail" and not (run_waits and v.get("plan_limit")):  # the run repairs it by itself
                 left = v["proven"] and ci.get("budget_left")
                 items.append({"kind": "ci", "id": sid, "commands": [f'reject {sid} "<why>"'],
                               "text": f"{v['pr_label'] or 'PR'} · CI red: {', '.join(ci.get('failed') or []) or '?'} · "
@@ -274,7 +278,7 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
             items.append({"kind": "changed", "id": sid, "text": v["detail"], "commands": [f"approve {sid}"]})
         elif status == "error":
             items.append({"kind": "error", "id": sid, "text": v["error"] or "", "commands": [f'reject {sid} "<why>"']})
-        if v.get("could_not_start"):  # signed out, most often: the next run starts that agent again
+        if v.get("could_not_start") and not (run_waits and v.get("plan_limit")):  # signed out, most often: the next run starts it again
             items.append({"kind": "error", "id": sid, "text": v["could_not_start"], "commands": ["run"]})
         if v.get("warning") and status not in {"changed", "merged", "rejected"}:
             items.append({"kind": "warning", "id": sid, "text": v["warning"].lstrip("⚠ "), "commands": []})
@@ -287,14 +291,13 @@ def needs_you(specs: list[dict], pending: list[dict]) -> list[dict]:
 
 
 def stale_approval(s, st: dict) -> dict:
-    """An approved spec whose draft was edited afterwards shows as changed at
+    """An approved spec whose contract or tests were edited afterwards shows as changed at
     once, not only when a run reaches it, so the tech lead approves it again
-    first. Only the view changes: the run records it when it gets there."""
-    sid = st["id"]
-    if st.get("status") == "approved" and st.get("hash") and s.draft(sid).exists() \
-            and s.digest(s.contract_files(sid)) != st["hash"]:
+    first. Corrected settings show as they will be built. Only the view changes: the run
+    records it when it gets there."""
+    if st.get("status") == "approved" and st.get("hash") and s.draft(st["id"]).exists() and s.draft_changed(st):
         return {**st, "status": "changed"}
-    return st
+    return s.with_settings(st)
 
 
 def sandbox_recipe(s) -> str | None:
@@ -325,12 +328,12 @@ def build_model(s, engine) -> dict:
     events = sorted(({"at": h.get("at", ""), "id": st["id"], "event": h.get("event", "")}
                      for st in states for h in st.get("history", [])
                      if not str(h.get("event", "")).endswith("agent exit 0")), key=lambda e: e["at"])[-200:]
-    pending = drafts(s, engine, {st["id"]: st for st in states})
+    pending, run = drafts(s, engine, {st["id"]: st for st in states}), run_state(s)
     return {
-        "project": s.root.name, "root": str(s.root), "base": s.base, "run": run_state(s), "specs": specs,
+        "project": s.root.name, "root": str(s.root), "base": s.base, "run": run, "specs": specs,
         "builder_sandbox": sandbox_recipe(s),
         "budget": engine.budget_view(s),  # the daily budget and today's spend, None without `daily_budget_usd`
-        "drafts": pending, "needs_you": needs_you(specs, pending),
+        "drafts": pending, "needs_you": needs_you(specs, pending, bool(run.get("waits"))),
         "progress": passing / total if total else 0.0, "passing": passing, "total": total,
         "merged_progress": merged_crit / total if total else 0.0,
         "merged": sum(1 for v in counted if v["status"] == "merged"), "count": len(counted),

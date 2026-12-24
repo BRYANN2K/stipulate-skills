@@ -284,8 +284,8 @@ class RebuildUnitTest(unittest.TestCase):
         alpha, beta = lab.state("alpha"), lab.state("beta")
         self.assertEqual((alpha["status"], alpha["proven"]), ("pr", True), alpha.get("history"))
         self.assertEqual([b["branch"] for b in alpha["previous_builds"]], ["rejected/alpha-1"])
-        self.assertEqual(beta["status"], "approved")  # behind the new build of alpha, not behind its own old one
-        self.assertIn("beta: shares files with alpha", lab.stip("run", "--dry-run").stdout)
+        # on the new build of alpha, not behind its own old one
+        self.assertEqual((beta["status"], beta["proven"], beta["base"]), ("pr", True, "bot/alpha"), beta.get("history"))
 
     def test_a_refused_spec_does_not_hold_the_files_of_the_others(self):
         lab = self.lab()
@@ -345,7 +345,8 @@ class RebuildUnitTest(unittest.TestCase):
         lab.spec("beta", files=["src/alpha.py"])
         s = stip.Stip(lab.root)
         ready, waiting = stip.schedule(s, {"alpha"})
-        self.assertEqual((ready, waiting["beta"]), ([], "shares files with alpha: starts once that is merged"))
+        self.assertEqual((ready, waiting["beta"]), (
+            [], "shares files with alpha (approved): starts on top of its pull request, once that is proven"))
 
     def test_the_heartbeat_of_another_run_holds_nothing(self):
         lab = self.lab()
@@ -409,7 +410,8 @@ class RebuildUnitTest(unittest.TestCase):
         st = {**self.built(lab), "rejection": "of a build long replaced"}
         (lab.root / ".stip/state/alpha.json").write_text(json.dumps(st))
         lab.spec("beta", files=["src/"])
-        self.assertIn("beta: shares files with alpha", lab.stip("run", "--dry-run").stdout)
+        lab.stip("run")
+        self.assertEqual(lab.state("beta")["base"], "bot/alpha")
 
     def test_a_commit_pushed_just_before_the_deletion_is_kept(self):
         lab = self.lab(github=True)

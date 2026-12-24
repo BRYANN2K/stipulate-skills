@@ -238,17 +238,6 @@ class EngineTest(unittest.TestCase):
         self.assertEqual((st["status"], st["proven"]), ("pr", True))
         self.assertTrue(lab.calls()[1]["prompt_has_answer"])
 
-    def test_missing_docs_keep_the_spec_red(self):
-        lab = self.lab()
-        lab.spec("alpha")
-        lab.plan(alpha=["nodocs", "right"])
-        lab.stip("run")
-        st = lab.state("alpha")
-        self.assertEqual(st["attempts"], 2)
-        self.assertEqual(st["evidence"][0]["docs_missing"], ["docs/alpha.md"])
-        self.assertIn("These docs were not updated: docs/alpha.md",
-                      (lab.root / ".stip/state/alpha/steps/02-build-2/prompt.md").read_text())
-
     def test_uncommitted_work_and_a_reply_without_json_still_count(self):
         lab = self.lab()
         lab.spec("alpha")
@@ -307,8 +296,8 @@ class EngineTest(unittest.TestCase):
         builds = {c["sid"]: c for c in lab.calls() if c["role"] == "builder"}
         self.assertIs(builds["alpha"].get("met"), True, builds)  # each waited until the other was running too
         self.assertIs(builds["beta"].get("met"), True, builds)
-        self.assertEqual(lab.state("gamma")["status"], "approved")
-        self.assertIn("shares files with alpha", lab.stip("status").stdout)
+        gamma = lab.state("gamma")
+        self.assertEqual((gamma["status"], gamma["proven"], gamma["base"]), ("pr", True, "bot/alpha"), gamma["history"])
 
     def test_a_spec_listing_no_files_runs_alone(self):
         lab = self.lab()
@@ -833,7 +822,7 @@ class MonitorTest(unittest.TestCase):
         if pid == 0:
             os.chdir(lab.root)
             os.environ.update(TERM="xterm-256color", LC_ALL="en_US.UTF-8", LANG="en_US.UTF-8")
-            os.execv(sys.executable, [sys.executable, ".stip/stip.py", "tui"])
+            os.execv(sys.executable, [sys.executable, ".stip/stip.py", "tui", "--simple"])
         import fcntl
         import struct
         import termios
