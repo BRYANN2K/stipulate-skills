@@ -2497,7 +2497,13 @@ def merges_as(s: Stip) -> str:
     if s.method is None:
         chosen = s.cfg.get("merge_method")
         if chosen not in MERGE_METHODS:
-            chosen = merge_method(s) if s.asks_github and shutil.which("gh") and has_origin(s) else beat_of(s).get("merges_as")
+            chosen = beat_of(s).get("merges_as")
+            if s.asks_github and shutil.which("gh") and has_origin(s):
+                for pause in GH_TRIES:  # one failure says nothing of how it merges, and the answer serves the whole run
+                    time.sleep(pause)
+                    chosen = allowed_method(s)
+                    if chosen:
+                        break
         s.method = chosen or "merge"
     return s.method
 
@@ -2538,8 +2544,8 @@ def held_specs(s: Stip) -> set[str]:
         return set()
 
 
-def schedule(s: Stip, running: set[str] | None = None,
-             refused: set[str] = frozenset()) -> tuple[list[str], dict[str, str]]:
+def schedule(s: Stip, running: set[str] | None = None, refused: set[str] = frozenset(),
+             only: list[str] | None = None) -> tuple[list[str], dict[str, str]]:
     """Specs that can start now, in order, and why the others wait. Resumed
     specs come first, then approved ones by approval time. A spec starts when
     its dependencies are proven and their CI is green, when the daily budget is not spent, and when a slot is
@@ -2549,8 +2555,8 @@ def schedule(s: Stip, running: set[str] | None = None,
     A resumed spec does not go on while a build below it is rejected, nor while someone works in its worktree, nor
     beside another one that has its files. A rejected build claims no file, whatever the status of its spec since:
     the spec claims its files again when its new build starts. The specs this run could not start (refused) are left
-    out, so they hold neither a file nor a slot. `running` is what the run's workers are on; a command outside the
-    run reads it from the heartbeat."""
+    out, so they hold neither a file nor a slot, and so are those that `run --only` does not name. `running` is what
+    the run's workers are on; a command outside the run reads it from the heartbeat."""
     running = held_specs(s) if running is None else running
     try:
         spent = budget_spent(s)
@@ -2570,6 +2576,9 @@ def schedule(s: Stip, running: set[str] | None = None,
     waiting: dict[str, str] = {}
     for st in resumed + approved:
         sid, deps = st["id"], st.get("depends_on", [])
+        if only and sid not in only:
+            waiting[sid] = "left out by --only"
+            continue
         if sid in refused:
             waiting[sid] = "could not start: see the run's output"
             continue
@@ -2956,7 +2965,8 @@ SETTINGS_TAKEN = "settings taken from the draft: "
 def take_settings(s: Stip, sid: str, st: dict) -> None:
     """Give a spec that starts, or goes on, the settings its draft has now: see SETTINGS. A spec under way gets
     them on its branch, so that its files say what the build follows. It keeps its base, so a new order comes too
-    late, and it keeps its settings once its pull request is open, or when the draft's contract is another one now."""
+    late, and it keeps its settings once its pull request is open, or when the draft's contract is another one now.
+    Raises StipError when they cannot be written there: going on without them would end as nobody wants any more."""
     under_way = st["status"] == "resume"
     if under_way and (st.get("pr") or not s.draft(sid).exists() or not Path(st["worktree"]).is_dir()
                       or s.draft_changed(st) or other_branch(st)):
@@ -2972,14 +2982,15 @@ def take_settings(s: Stip, sid: str, st: dict) -> None:
             return
         new.pop("depends_on")
         wt, rel = Path(st["worktree"]), settings_path(sid)
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(s.draft(sid) / "spec.json", wt / rel)
         try:
             if git(wt, "status", "--porcelain", "--", rel):
                 git(wt, "commit", "-q", "--no-verify", "-m", f"chore({sid}): settings corrected since the approval", "--only", "--", rel)
         except StipError as e:  # a merge left open there, for instance
             git(wt, "checkout", "-q", "HEAD", "--", rel, check=False)
-            say(f"{sid}: goes on with the settings it had: {e}")
-            return
+            raise StipError(f"{sid}: not started: its corrected settings cannot be written on {st['branch']}. "
+                            f"Finish or abort what is open in {wt}, then run again.\n{e}")
         st["settings_commit"] = git(wt, "rev-parse", "HEAD")
     st.update({**new, "hash": digest, "settings": written})
     if names:
@@ -3843,6 +3854,7 @@ CI_GRACE_S = 120  # how long a PR may show no check at all before the engine con
 CI_LOG_TAIL = 6000  # characters of each failed run's log that go into the fix prompt
 CI_LOG_RUNS = 3
 GH_TIMEOUT = 120
+GH_TRIES = (0, 1, 3)  # seconds before each try of a question asked once per run
 RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 JOB_LINK = re.compile(r"//[^/]+/([\w.-]+)/([\w.-]+)/actions/runs/\d+/job/(\d+)")
 
@@ -4584,7 +4596,7 @@ def cmd_run(s: Stip, a) -> None:
     budget = daily_budget(s)  # refused before anything starts when it is not a number: it would cap nothing
     s.asks_github = True
     if a.dry_run:
-        ready, waiting = schedule(s)
+        ready, waiting = schedule(s, only=a.only)
         print("Ready now: " + (", ".join(ready) or "none"))
         for sid, why in waiting.items():
             print(f"- {sid}: {why}")
@@ -4660,14 +4672,12 @@ def cmd_run(s: Stip, a) -> None:
                 hold_changed_inputs(s, a.only)
                 stand = standing(s)
                 refused = {sid: seen for sid, seen in refused.items() if seen == stand}
-                ready, _ = schedule(s, set(running), set(refused) | s.blocked)
+                ready, _ = schedule(s, set(running), set(refused) | s.blocked, a.only)
                 beat["merges_as"] = s.method
                 if any(b["role"] == "builder" for b in limited.values()):
                     ready = []  # the next builder would meet the same limit
                 again = False
                 for sid in ready:
-                    if a.only and sid not in a.only:
-                        continue
                     if budget_spent(s):  # spent since the schedule was read: the spec stays as it is
                         break
                     try:
@@ -5191,17 +5201,18 @@ def merge_method(s: Stip) -> str:
     """The merge method for gh: `merge_method` in the config, else the first one the repository allows
     (a merge commit keeps stacked branches simplest, then squash, then rebase)."""
     chosen = s.cfg.get("merge_method")
-    if chosen in MERGE_METHODS:
-        return chosen
+    return chosen if chosen in MERGE_METHODS else allowed_method(s) or "merge"
+
+
+def allowed_method(s: Stip) -> str | None:
+    """The first merge method the repository allows on GitHub, None when GitHub does not say."""
     p = run(["gh", "repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"], s.root, timeout=GH_TIMEOUT)
     try:
         allowed = json.loads(p.out) if p.code == 0 else {}
     except ValueError:
         allowed = {}
-    for method, key in zip(MERGE_METHODS, ("mergeCommitAllowed", "squashMergeAllowed", "rebaseMergeAllowed")):
-        if allowed.get(key):
-            return method
-    return "merge"
+    keys = ("mergeCommitAllowed", "squashMergeAllowed", "rebaseMergeAllowed")
+    return next((method for method, key in zip(MERGE_METHODS, keys) if allowed.get(key)), None)
 
 
 def pr_is_draft(s: Stip, pr: str) -> bool:

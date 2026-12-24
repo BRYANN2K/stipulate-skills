@@ -301,7 +301,7 @@ class SettingsTest(FrictionTest):
         self.built(lab, "beta")
         self.assertEqual(lab.state("alpha")["status"], "error")
 
-    def test_a_merge_left_open_in_the_worktree_does_not_hold_the_spec(self):
+    def test_corrected_settings_that_a_merge_left_open_keeps_out_are_asked_for(self):
         lab = self.lab()
         lab.spec("alpha")
         lab.plan(alpha=["park", "right"])
@@ -313,11 +313,29 @@ class SettingsTest(FrictionTest):
         lab.git("-C", wt, "merge", "-q", "--no-commit", "--no-ff", "dev")
         self.edit(lab, "alpha", max_attempts=5)
         lab.stip("answer", "alpha", "42")
+        lab.spec("beta")
         out = lab.stip("run").stdout
-        self.assertIn("alpha: goes on with the settings it had: ", out)
-        st = self.built(lab, "alpha", attempts=2)
-        self.assertEqual(st["max_attempts"], 4)
-        self.assertEqual(json.loads((Path(wt) / ".stip/specs/alpha/spec.json").read_text())["max_attempts"], 4)
+        self.assertIn("alpha: not started: its corrected settings cannot be written on bot/alpha. Finish or abort what is open in "
+                      f"{wt}, then run again.\n", out)
+        self.built(lab, "beta")  # the others go on
+        self.assertEqual((lab.state("alpha")["status"], lab.state("alpha")["attempts"]), ("resume", 1))
+        lab.git("-C", wt, "merge", "--abort")
+        lab.stip("run")
+        self.assertEqual(self.built(lab, "alpha", attempts=2)["max_attempts"], 5)
+        self.assertEqual(json.loads((Path(wt) / ".stip/specs/alpha/spec.json").read_text())["max_attempts"], 5)
+
+    def test_a_contract_folder_deleted_in_the_worktree_comes_back_with_the_corrected_settings(self):
+        lab = self.lab()
+        lab.spec("alpha")
+        lab.plan(alpha=["park", "right"])
+        lab.stip("run")
+        kept = Path(lab.state("alpha")["worktree"]) / ".stip/specs/alpha"
+        shutil.rmtree(kept)
+        self.edit(lab, "alpha", max_attempts=5)
+        lab.stip("answer", "alpha", "42")
+        lab.stip("run")
+        self.assertEqual(self.built(lab, "alpha", attempts=2)["max_attempts"], 5)
+        self.assertEqual(sorted(x.name for x in kept.iterdir()), ["contract.md", "spec.json"])
 
 
 class ApprovalTest(FrictionTest):
@@ -518,6 +536,22 @@ class SharedFilesTest(FrictionTest):
         path.write_text(json.dumps({**json.loads(path.read_text()), "status": "parked"}))
         self.assertIn("Ready now: alpha\n", lab.stip("run", "--dry-run").stdout)
 
+    def test_the_specs_that_only_leaves_out_hold_nothing(self):
+        lab = self.lab(max_parallel=1)
+        lab.spec("alpha")
+        lab.spec("beta")
+        lab.plan(alpha=["park", "right"], beta=["park", "right"])
+        self.assertIn("Ready now: beta\n- alpha: left out by --only\n", lab.stip("run", "--dry-run", "--only", "beta").stdout)
+        lab.stip("run", "--only", "beta")  # alpha was approved first, and there is one slot
+        self.assertEqual((lab.state("alpha")["status"], lab.state("beta")["status"]), ("approved", "parked"))
+        lab.stip("run")
+        self.edit(lab, "beta", files=["src/"])
+        lab.stip("answer", "alpha", "42")
+        lab.stip("answer", "beta", "42")
+        lab.stip("run", "--only", "beta")  # they share files since the correction, and alpha does not go on now
+        self.built(lab, "beta", attempts=2)
+        self.assertEqual(lab.state("alpha")["status"], "resume")
+
     def test_a_start_that_fails_leaves_nothing_behind(self):
         lab = self.lab()
         lab.spec("alpha", files=["src/"])
@@ -547,12 +581,13 @@ class SharedFilesTest(FrictionTest):
 
     def test_a_run_asks_github_how_it_merges_and_the_views_read_it(self):
         lab = self.lab()
-        gh = self.tmp / "bin/gh"
+        gh, down = self.tmp / "bin/gh", self.tmp / "down"  # it fails for as long as `down` holds a line
         gh.parent.mkdir()
-        gh.write_text("#!/bin/sh\n"
+        gh.write_text(f"#!/bin/sh\nif [ -s '{down}' ]; then sed -i.bak 1d '{down}'; echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n"
                       """echo '{"mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true}'\n""")
         gh.chmod(0o755)
-        with mock.patch.dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}"):
+        with mock.patch.dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}"), \
+                mock.patch.object(stip, "GH_TRIES", (0, 0, 0)):
             asked = lambda: stip.merges_as(s)
             s = stip.Stip(lab.root)
             self.assertEqual(asked(), "merge")  # a view asks nobody
@@ -560,8 +595,10 @@ class SharedFilesTest(FrictionTest):
             s.asks_github = True
             self.assertEqual(asked(), "merge")  # nor does a run without a remote
             lab.git("remote", "add", "origin", "https://example.invalid/lab.git")
-            s.method = None
-            self.assertEqual(asked(), "squash")
+            for failures, method in ((0, "squash"), (2, "squash"), (3, "merge")):  # it may fail once or twice
+                down.write_text("down\n" * failures)
+                s.method = None
+                self.assertEqual((asked(), down.read_text()), (method, ""))
             (lab.root / ".stip/state/run.beat").write_text(json.dumps({"ended": stip.now(), "merges_as": "squash"}))
             s = stip.Stip(lab.root)
             self.assertEqual(asked(), "squash")

@@ -23,7 +23,7 @@ It is two skills, `stip-define` and `stip-build`, and one engine they share, `sc
    Commit those files.
 3. **Argue it out**, then say "go spec". The agent writes the drafts under `.stip/drafts/<id>/` and runs their tests with `python3 .stip/stip.py draft-test <id>`. They must fail.
 4. **Approve** each spec you accept: `python3 .stip/stip.py approve <id>`, or say so in the chat ("I approve events-log") and the agent runs it for you.
-5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits.
+5. **Build**: `/stip-build`, or `python3 .stip/stip.py run` in a terminal, a cron job or a CI job. `run --dry-run` shows what would start and why the rest waits; `run --only <id>` builds the specs you name and leaves the others alone.
 6. **Watch it** if you like: `python3 .stip/stip.py cockpit` opens [the cockpit](#the-cockpit), or [the monitor](#the-monitor) where it is not installed.
 7. **Review in the morning**:
    - `python3 .stip/stip.py status`;
@@ -456,7 +456,7 @@ tests/acceptance/<id>/   # the approved acceptance tests, on the spec's branch
 An approval is about what the spec must do: its contract, its tests, its acceptance command, its title, its try kit. Seven fields of `spec.json` only say how the work is organised: `depends_on`, `docs`, `files`, `group`, `max_attempts`, `max_cost_usd` and `risk`. Correct them in the draft at any time. The approval holds, and nothing is built again:
 
 - **A spec that has not started** starts with the corrected settings.
-- **A parked or paused spec** takes them when it goes on, with the code it already has: more attempts, a doc that was listed by mistake. They are committed on its branch. Its base is already chosen, so a new `depends_on` comes too late for it. With new `files` that another spec is working on, it waits until that one is built.
+- **A parked or paused spec** takes them when it goes on, with the code it already has: more attempts, a doc that was listed by mistake. They are committed on its branch. Its base is already chosen, so a new `depends_on` comes too late for it. With new `files` that another spec is working on, it waits until that one is built. When you left a merge open in its worktree, the run cannot commit them: it says so and leaves the spec as it is, until you finish or abort that merge.
 - **A spec whose pull request is open** keeps the settings it was built with.
 
 The history says `settings taken from the draft: docs, max_attempts`, and the notes of the pull request name them too. They are yours to correct, or your own agent's when you ask for it. An agent the engine starts may not edit them: see [the deny rules](#what-the-engine-guarantees). Anything else you change in the draft needs a new approval, and so does a setting that an approval would refuse: an unknown dependency, a project input in `files` or `docs`, a value that cannot be read. A spec approved by an engine from before this rule needs a new approval for any change, once.
