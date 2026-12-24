@@ -1,5 +1,5 @@
 {
-  "base": "stip3",
+  "base": "main",
   "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
   "check": "python3 scripts/build_skills.py --check >/dev/null && python3 scripts/validate_skills.py >/dev/null && \"$(command -v python3.14 || command -v python3)\" scripts/run_tests.py -j 2 'test_stip3_*.py' && { ! command -v go >/dev/null || (cd packages/cockpit && go vet ./... && go test ./... >/dev/null); }",
   "max_parallel": 3,
