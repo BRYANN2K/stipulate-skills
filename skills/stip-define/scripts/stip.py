@@ -1206,8 +1206,9 @@ BLOCKED_MESSAGE = 300  # characters of an agent's message that the history and t
 PLAN_LIMIT = re.compile(r"\b(?:hit|reached) your (?:[\w'-]+ ){0,4}limit\b(?! for this week)"
                         r"|\b(?:usage|session|weekly|hour|opus|sonnet) limit (?:reached|exceeded)\b"
                         r"|\bout of extra usage\b", re.I)
-# A result that is not called an error counts too, when it says that and nothing else: never an agent's report.
-LIMIT_ALONE = re.compile(rf"(?:[\w']+[ -]){{0,3}}(?:{PLAN_LIMIT.pattern}) *(?:\.|[|·∙].*)?", re.I)
+# A result that is not called an error counts too, when it is such a message and nothing else: never an agent's report.
+LIMIT_ALONE = re.compile(rf"(?:(?:claude|claude ai|opus|sonnet|fable|you['’]ve|you['’]re|you have|you are|\d+)[ -])?(?:{PLAN_LIMIT.pattern})"
+                         r" *(?:\.(?: your limit will reset\b.*)?|[|·∙].*)?", re.I)
 LIMIT_RESETS = re.compile(r"\b(?:resets?|try again)(?: at| on)?(?: (?P<day>[a-z]{3,9})(?: (?P<date>\d{1,2}))?,?(?: at)?)?"
                           r" (?P<hour>\d{1,2})(?::(?P<minute>\d{2}))? ?(?P<half>[ap])m\b(?: \((?P<zone>[\w/+-]+)\))?", re.I)
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
@@ -1239,6 +1240,8 @@ def limit_wait(said: str, at: float | None = None) -> float | None:
                 then = then.replace(year=then.year + (1 if then < here else -1))
         elif day in WEEKDAYS:
             then += datetime.timedelta(days=(WEEKDAYS.index(day) - here.weekday()) % 7 or 7 * (then <= here))
+            if then - here > datetime.timedelta(days=7, minutes=-30):
+                return None
         elif day:
             return None
         elif then <= here:
@@ -4628,6 +4631,7 @@ def cmd_run(s: Stip, a) -> None:
             # could not start: they do not keep the others waiting. Tried again once any spec moved
             refused: dict[str, tuple] = {}  # spec -> where the specs stood just before it was refused
             told: dict[str, str] = {}  # spec -> the refusal already printed
+            far: set[str] = set()  # the limits already said to end later than this run waits
             again_at = 0.0  # when the agents the plan's limit stopped are started again, 0 while there is none
             while True:
                 for st in s.all_states():  # sent back or approved again since its agent could not start: nothing holds it
@@ -4640,18 +4644,19 @@ def cmd_run(s: Stip, a) -> None:
                         s.blocked.discard(sid)
                         if ci_open(s.load(sid)):  # the others go through the schedule
                             running[sid] = pool.submit(safe_ci, s, sid)
+                    wait_left += max(0.0, again_at - time.time())  # sent back meanwhile: what was not waited is left
                     again_at, beat["waits"] = 0.0, ""
                 if limited and not again_at and wait_left > 0:
                     left = {b["text"]: limit_wait(b["text"]) for b in limited.values()}
                     said, seconds = min(((x, min(retry, wait_left) if n is None else n) for x, n in left.items()), key=lambda x: x[1])
-                    if seconds > wait_left:
-                        wait_left = 0.0
-                        say(f"the plan's limit is reached ({said}): later than this run waits (limit_wait_hours), the next run goes on")
-                    else:
+                    if seconds <= wait_left:
                         again_at, wait_left = time.time() + seconds, wait_left - seconds
                         clock = time.strftime("%H:%M", time.localtime(again_at))
                         beat["waits"] = f"waits for the plan's limit until {clock}"
                         say(f"the plan's limit is reached ({said}): trying again at {clock}")
+                    elif said not in far:  # another agent may still meet a nearer one, on another plan
+                        far.add(said)
+                        say(f"the plan's limit is reached ({said}): later than this run waits (limit_wait_hours), the next run goes on")
                 hold_changed_inputs(s, a.only)
                 stand = standing(s)
                 refused = {sid: seen for sid, seen in refused.items() if seen == stand}

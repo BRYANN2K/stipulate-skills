@@ -595,14 +595,15 @@ class DollarsTest(FrictionTest):
 
 
 # `limited.py <role>`, in front of the fake agent: while left-<role> holds a number above 0, the plan's limit is reached,
-# for the prompts that hold the text of `only` when there is one.
-LIMITED = f"""import json, os, subprocess, sys
+# for the prompts that hold the text of `only` when there is one. `said-<role>` and `only-<role>` are for that role alone.
+LIMITED = f"""import json, os, subprocess, sys, time
 from pathlib import Path
 role, prompt, here = sys.argv[1], sys.stdin.read(), Path(__file__).parent
-left, said = here / f"left-{{role}}", (here / "said").read_text()
+def read(name):
+    return next((f.read_text() for f in (here / f"{{name}}-{{role}}", here / name) if f.exists()), "")
+left, said = here / f"left-{{role}}", read("said")
 n = int(left.read_text()) if left.exists() else 0
-only = here / "only"
-if n and (not only.exists() or only.read_text() in prompt):
+if n and read("only") in prompt:
     left.write_text(str(n - 1))
     worked = (here / "worked").exists()
     if worked:
@@ -610,6 +611,9 @@ if n and (not only.exists() or only.read_text() in prompt):
     print(json.dumps({{"type": "result", "is_error": True, "result": said, "total_cost_usd": 0.5 if worked else 0,
                       "usage": {{"input_tokens": 9 * worked, "output_tokens": 7 * worked}}}}))
     sys.exit(1)
+end = time.monotonic() + 60
+while (here / "hold").exists() and time.monotonic() < end:  # at work for as long as the test needs
+    time.sleep(0.05)
 sys.exit(subprocess.run([sys.executable, {str(FAKE)!r}, role], input=prompt, text=True).returncode)
 """
 
@@ -726,7 +730,7 @@ if not Path({str(mark)!r}).exists():
         lab_cfg.write_text(json.dumps({**json.loads(lab_cfg.read_text()), "max_parallel": 1}))
         p = subprocess.Popen(command, cwd=lab.root, env=lab.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
-            beat, deadline = lab.root / ".stip/state/run.beat", time.monotonic() + 60
+            beat, deadline = lab.root / ".stip/state/run.beat", time.monotonic() + 90
             while not (beat.exists() and json.loads(beat.read_text()).get("waits")):
                 self.assertLess(time.monotonic(), deadline, "the run does not say that it waits")
                 self.assertIsNone(p.poll())
@@ -739,8 +743,13 @@ if not Path({str(mark)!r}).exists():
                                    r"\d\d:\d\d, then starts it again")
             self.assertEqual((lab.state("beta")["status"], lab.state("beta").get("branch")), ("approved", None))
             (self.tmp / "left-builder").write_text("0")
+            (self.tmp / "hold").write_text("")  # beta is at work until alpha is approved again: the run cannot end before
             lab.stip("reject", "alpha", "not this one")  # nothing waits for the plan any more: the run goes on at once
             lab.stip("approve", "alpha")
+            while lab.state("beta")["status"] != "building":
+                self.assertLess(time.monotonic(), deadline, "the run does not go on with beta")
+                time.sleep(0.1)
+            (self.tmp / "hold").unlink()
             out = p.communicate(timeout=60)[0]
         finally:
             p.kill()
@@ -771,6 +780,41 @@ if not Path({str(mark)!r}).exists():
         self.assertIn(f"the plan's limit is reached ({said}): later than this run waits (limit_wait_hours), the next run goes on", out)
         self.assertNotIn("trying again", out)
         self.assertEqual((lab.state("alpha")["status"], lab.state("alpha")["attempts"]), ("resume", 0))
+
+    def test_a_limit_that_ends_too_far_leaves_the_wait_for_a_nearer_one(self):
+        day = datetime.datetime.now() + datetime.timedelta(days=3)
+        far = f"You've hit your Sonnet limit · resets {day:%b} {day.day}, 1am"
+        lab = self.limited(2, max_parallel=1)
+        for name, text in (("left-reviewer", "1000"), ("said-reviewer", far), ("only-builder", "beta")):
+            (self.tmp / name).write_text(text)
+        lab.spec("alpha")  # built, then its reviewer meets the far limit
+        lab.spec("beta")  # its builder meets the near one, twice
+        out = lab.stip("run").stdout
+        self.assertEqual(out.count(f"the plan's limit is reached ({far}): later than this run waits"), 1)
+        self.assertEqual(out.count("the plan's limit is reached (You've hit your session limit): trying again at "), 2)
+        for sid in ("alpha", "beta"):
+            st = lab.state(sid)
+            self.assertEqual((st["status"], st["paused"]["stage"], st["attempts"]), ("resume", "review", 1), st["history"])
+
+    def test_what_was_not_waited_of_a_limit_is_left_for_the_next_one(self):
+        lab = self.limited(1000, limit_retry_s=600, limit_wait_hours=600 / 3600, ci_poll_s=1, max_parallel=1)
+        lab.spec("alpha")
+        lab.spec("beta")
+        p = subprocess.Popen([sys.executable, str(lab.root / ".stip/stip.py"), "run"], cwd=lab.root, env=lab.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        beat, deadline = lab.root / ".stip/state/run.beat", time.monotonic() + 90
+        waits = lambda: json.loads(beat.read_text())["waits"] if beat.exists() else ""
+        try:
+            for sid in ("alpha", "beta"):  # the whole wait is for alpha, which is sent back at once
+                while not (lab.state(sid)["status"] == "resume" and waits()):
+                    self.assertLess(time.monotonic(), deadline, f"the run does not wait for {sid}")
+                    self.assertIsNone(p.poll(), f"the run ended and left {sid}")
+                    time.sleep(0.1)
+                if sid == "alpha":
+                    lab.stip("reject", "alpha", "not this one")
+        finally:
+            p.kill()
+            p.communicate()
 
     def test_an_agent_that_is_signed_out_is_not_waited_for(self):
         lab = self.limited(1, said="Failed to authenticate: sign in")
@@ -806,11 +850,13 @@ if not Path({str(mark)!r}).exists():
         self.assertEqual(said(is_error=False, **used), "You've hit your session limit")  # older ones do not call it an error
         self.assertEqual(said(is_error=True, result="You've hit your session limit\nmore words", **used), "You've hit your session limit")
         for limit in ("You've hit your weekly limit · resets Dec 26, 1am (Europe/Brussels)", "Claude AI usage limit reached|1735052400",
-                      "5-hour limit reached ∙ resets 3pm", "You're out of extra usage."):
+                      "5-hour limit reached ∙ resets 3pm", "You're out of extra usage.", "Opus weekly limit reached ∙ resets 9am",
+                      "Claude usage limit reached. Your limit will reset at 7pm (America/New_York)."):
             self.assertEqual(said(is_error=False, result=limit, **used), limit)
         for report in ("You've hit your usage limit is what the page says now.\n\n{\"status\": \"done\"}",
                        '{"status": "done", "decisions": [{"decision": "the page says: usage limit reached", "why": "AC-1"}]}',
-                       "Usage limit reached. The page says so now.", "The banner says: you've hit your session limit"):
+                       "Usage limit reached. The page says so now.", "The banner says: you've hit your session limit",
+                       "Handles usage limit reached · tests pass, banner shown"):
             self.assertEqual(said(is_error=False, result=report, **used), "", report)  # an agent that writes about a limit
 
     def test_the_words_of_a_limit(self):
@@ -838,6 +884,7 @@ if not Path({str(mark)!r}).exists():
                 ("You've hit your session limit · resets 3am (Europe/Brussels)", at(22, 0, "UTC"), 4 * hours),
                 ("You've hit your session limit · resets 4am (UTC)", at(22, 30, "America/New_York"), 0.5 * hours),
                 ("You've hit your usage limit. Upgrade to Pro or try again at 12:10 AM.", at(23, 50), 20 * 60),
+                ("Claude usage limit reached. Your limit will reset at 7pm (America/New_York).", at(18, 0, "America/New_York"), hours),
                 ("You've hit your session limit · resets 12pm", at(11, 59), 60),
                 ("You've hit your weekly limit · resets Dec 26, 1am (Europe/Brussels)", at(23, 0, brussels), 26 * hours),
                 ("You've hit your weekly limit · resets Dec 28 at 9am (Europe/Brussels)", at(9, 0, brussels), 96 * hours),
@@ -848,6 +895,8 @@ if not Path({str(mark)!r}).exists():
         for said, clock in (
                 ("You've hit your session limit · resets 3am", at(3, 5)),  # it just passed
                 ("You've hit your weekly limit · resets Dec 24, 1am", at(1, 5)),
+                ("You've hit your weekly limit · resets Thu 1am", at(1, 5)),
+                ("You've hit your weekly limit · resets Wed 11:50pm", at(0, 5)),
                 ("You've hit your weekly limit · resets Dec 31, 11pm", at(1, 0, day=(2027, 1, 1))),
                 ("You've hit your session limit · resets 3am (Nowhere/Land)", at(23, 0)),  # no such zone on this machine
                 ("You've hit your weekly limit · resets Feb 30, 1am", at(13, 45)), ("limit reached · resets Dec 1am", at(13, 45)),
