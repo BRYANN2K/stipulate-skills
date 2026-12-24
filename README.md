@@ -74,15 +74,15 @@ The skills go to Claude Code by default. For another client, add `--agent codex`
 | [Define](skills/stip-define/SKILL.md) | You and an agent | The strongest counter-argument, a pre-mortem, an alternative. Then one or more specs, each with criteria, a scope, and tests that fail today. |
 | Approve | You | One hash locks the contract and its tests. The agents the engine starts are refused this command. |
 | [Build](skills/stip-build/SKILL.md) | The engine | A fresh agent per attempt, in the spec's own worktree. Independent specs run in parallel; dependent ones stack. |
-| Prove | The engine | It runs the acceptance tests, the repository checks and the docs check itself. A fresh reviewer reads the diff. Then a draft PR opens, and the engine follows its CI. |
+| Prove | The engine | It runs the acceptance tests and the repository checks itself. A fresh reviewer reads the diff. Then a draft PR opens, and the engine follows its CI. |
 | Decide | You | Answer a parked question, try the PR, merge it or send it back with your notes. |
 
 What you can count on:
 
 - **Green means the engine saw it.** A PR is proven when the engine measured its last commit, not when an agent says so.
 - **The contract holds.** An agent's change to the contract, its tests or your reference files (`PRODUCT.md`, `DESIGN.md`…) is undone and costs an attempt.
-- **You set the price.** Each spec has a ceiling in attempts and dollars, and `daily_budget_usd` caps the day.
-- **Changes stay scoped.** A build owns the files its spec lists, and two specs that share a file never build at the same time.
+- **It works through the night on a subscription.** When your plan's limit is reached, the run waits and goes on by itself. If you pay by the token, `max_cost_usd` caps a spec and `daily_budget_usd` the day.
+- **Changes stay scoped.** A build owns the files its spec lists. Two specs that share a file never build at the same time: the second one starts on top of the first, without waiting for your merge.
 - **CI is part of the job.** A red required check is rerun once, then fixed on the same PR. `stip.py init --ci github` writes a workflow that tests every merged spec again.
 - **The way to production is written.** `stip.py promote staging`, then `main`, opens a pull request that lists every spec it carries.
 - **Merging is yours.** Stip opens draft pull requests and never merges one by itself. The agents it starts cannot approve, answer or merge.
@@ -128,7 +128,7 @@ stip-cockpit   # in your project
 </tr>
 </table>
 
-These captures show a demo project, a link shortener. The look comes from sbx-burner: the two tools are one family. No Go on the machine? `python3 .stip/stip.py tui` is a simpler monitor with no dependency.
+These captures show a demo project, a link shortener. The look comes from sbx-burner: the two tools are one family. `python3 .stip/stip.py cockpit` opens it too. No Go on the machine? The same command then opens a simpler monitor with no dependency.
 
 ## Your project's files
 
