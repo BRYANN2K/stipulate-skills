@@ -11,8 +11,10 @@ check once, then has a builder fix it within the spec's budget. A job GitHub
 never gave a machine is rerun until it runs: it is not a red check.
 Independent specs are built in parallel. Nobody has to be
 there: a question outside the contract parks the spec and the run moves on.
+With `agents.checker`, no pull request opens before an agent that used the
+product saw every criterion hold.
 
-Human commands: init, approve, comment, revise, answer, reject, try, accept, protect, status, tui.
+Human commands: init, approve, comment, revise, answer, open, reject, try, accept, protect, status, tui.
 For tools and bots: status --json, log, events.
 For CI: verify.
 Promotion (opens or updates a pull request, never merges): promote.
@@ -57,7 +59,7 @@ EVENTS_SCHEMA = "1"  # bump when a field of an events.ndjson line changes meanin
 EVENTS_LOCK = threading.Lock()
 FOLLOW_SECONDS = 0.5
 BAD_DEP = {"parked", "rejected", "error", "changed"}
-HUMAN_ONLY = {"approve", "answer", "reject", "accept", "protect", "comment", "revise"}
+HUMAN_ONLY = {"approve", "answer", "open", "reject", "accept", "protect", "comment", "revise"}
 TEST_SUFFIXES = (".test.js", ".test.mjs", ".test.ts", "_test.py", "_test.go", ".spec.ts", ".spec.js")
 
 # Builders run isolated from the user's personal settings, hooks and MCP servers,
@@ -99,7 +101,9 @@ CLAUDE_DENY = [
 CHAT_DECISIONS = ["Bash(*stip.py approve*)", "Bash(*stip.py reject*)"]
 # Comments and revisions are the human's too: asked for in the chat or the cockpit, never by an agent the engine starts.
 DRAFT_REVIEW = ["Bash(*stip.py comment*)", "Bash(*stip.py revise*)"]
-AGENT_DENY = CHAT_DECISIONS + DRAFT_REVIEW + [r for r in CLAUDE_DENY if r.startswith("Bash(")]
+# So is a pull request opened before its criteria hold. It may be asked for in the chat, like a rejection.
+OPEN_ANYWAY = ["Bash(*stip.py open*)"]
+AGENT_DENY = CHAT_DECISIONS + DRAFT_REVIEW + OPEN_ANYWAY + [r for r in CLAUDE_DENY if r.startswith("Bash(")]
 # What a spec may cost and touch is decided there, in the main checkout: no work of an agent the engine starts.
 AGENT_DENY_FILES = ("drafts/**", "state/**", "config.json")
 
@@ -997,6 +1001,15 @@ class Stip:
                             f"\"dev/agent-dev\", not {value!r}")
         return value
 
+    def checker(self) -> list[str] | None:
+        """The command of `agents.checker`, or None when nobody checks the criteria."""
+        cmd = self.cfg["agents"].get("checker")
+        if not cmd:
+            return None
+        if not (isinstance(cmd, list) and all(isinstance(x, str) for x in cmd) and cmd[0].strip()):
+            raise StipError(f"agents.checker in .stip/config.json must be a command, as a list of words, not {cmd!r}")
+        return cmd
+
     def step_dir(self, sid: str, kind: str, prompt: str) -> Path:
         """A new folder for one step's record, with its prompt."""
         steps = self.state_dir / sid / "steps"
@@ -1777,12 +1790,21 @@ def approve(s: Stip, a, st: dict, spec: dict, contract: str, recorded: dict) -> 
     st.pop("qa", None)  # nor is the QA of its old build
     st.pop("paused", None)  # nor does it continue where its old build paused
     st.pop("checks_pending", None)  # nor are the checks its old build waited for
+    st.pop("criteria_check", None)  # nor do the verdicts on its old build count
     s.save(a.id, st, "approved", a.said)
 
 
 def cmd_answer(s: Stip, a) -> None:
     st = s.load(a.id)
-    st.setdefault("answers", []).append({"at": now(), "text": a.text})
+    held = held_back(st)
+    if a.as_is and held != "criteria":
+        raise StipError(f"{a.id} cannot be checked as it is: " + (
+            f"its tests are red. A builder corrects it after: answer {a.id} \"<answer>\"" if held else
+            f"it is not held back by its criteria (status {st.get('status')})."))
+    about = {"question": st["question"]} if held and st.get("question") else {}  # the checker reads it with the answer
+    st.setdefault("answers", []).append({"at": now(), "text": a.text, **about})
+    if held:
+        settle_held(st, a.as_is)
     if st.get("status") == "parked":
         st["status"] = "resume"
     s.save(a.id, st, "answered")
@@ -1792,6 +1814,8 @@ def cmd_answer(s: Stip, a) -> None:
 def cmd_reject(s: Stip, a) -> None:
     st = s.load(a.id)
     failed = [c for c in spec_checks(s, a.id, st) if c["state"] == "failed"]
+    if held_back(st):
+        st["criteria_check"]["held_back"] = ""
     st["status"] = "rejected"
     st["rejection"] = a.reason
     if failed:  # what the tech lead saw goes back with the reason
@@ -2260,7 +2284,7 @@ def review_view(s: Stip, sid: str, status: str | None) -> dict:
 
 QA_COSTS = "qa-costs.ndjson"
 # Where the build of a spec can pause, and how the status names what comes next.
-PAUSE_STAGES = {"build": "next attempt", "review": "review", "fix": "review fix", "qa": "QA"}
+PAUSE_STAGES = {"build": "next attempt", "review": "review", "fix": "review fix", "qa": "QA", "check": "check of the criteria"}
 
 
 def usd(amount: float) -> str:
@@ -2441,10 +2465,21 @@ def cost_spent(st: dict) -> bool:
     return st.get("cost_usd", 0) >= st.get("max_cost_usd", 0)
 
 
+def goes_on(st: dict) -> bool:
+    """Whether other specs may be built on this pull request: it is proven, or the tech lead opened it anyway."""
+    return bool(st.get("proven") or (st.get("criteria_check") or {}).get("opened_anyway"))
+
+
+def check_due(st: dict) -> bool:
+    """Whether the criteria still have to be checked on the commit of a CI fix: see check_after_fix."""
+    return (st.get("criteria_check") or {}).get("after_fix") == "due"
+
+
 def dep_ready(st: dict) -> bool:
-    """A dependency is ready when it is merged, or its PR is proven and its CI, if it has one, is green."""
+    """A dependency is ready when it is merged, or its PR is proven (or opened anyway), its CI, if it has one, is green,
+    and no check of its criteria is due."""
     return st.get("status") == "merged" or (
-        st.get("status") == "pr" and bool(st.get("proven")) and ci_state(st) in {"pass", "none"})
+        st.get("status") == "pr" and goes_on(st) and ci_state(st) in {"pass", "none"} and not check_due(st))
 
 
 def dep_stuck(st: dict) -> bool:
@@ -2453,13 +2488,15 @@ def dep_stuck(st: dict) -> bool:
         return True
     if st.get("status") != "pr":
         return False
-    return not st.get("proven") or (ci_state(st) == "fail" and not budget_left(st))
+    return not goes_on(st) or (ci_state(st) == "fail" and not (st.get("proven") and budget_left(st)))
 
 
 def dep_note(sid: str, st: dict) -> str:
     status = st.get("status", "not approved")
-    if status == "pr" and st.get("proven"):
-        spent = ", budget spent" if dep_stuck(st) else ""
+    if status == "pr" and goes_on(st):
+        if check_due(st) and ci_state(st) in {"pass", "none"}:
+            return f"the check of the criteria of {sid}, after its CI fix"
+        spent = (", budget spent" if st.get("proven") else ", not proven") if dep_stuck(st) else ""
         return f"the CI of {sid} ({ci_state(st)}{spent})"
     return f"{sid} ({status}{', not proven' if status == 'pr' else ''})"
 
@@ -2485,7 +2522,8 @@ def shared_note(owner: str, st: dict, running: bool) -> str:
     """Why a spec waits for the one that owns files it shares, when it is going to start on its branch."""
     where = st.get("status", "")
     if where == "pr":
-        where = "PR not proven" if not st.get("proven") else "still running" if running else f"CI {ci_state(st)}"
+        where = ("PR not proven" if not goes_on(st) else "still running" if running
+                 else "its criteria are checked again" if check_due(st) and ci_state(st) in {"pass", "none"} else f"CI {ci_state(st)}")
         if dep_stuck(st):
             return f"shares files with {owner} ({where}): starts once you have merged or rejected that"
     return f"shares files with {owner} ({where}): starts on top of its pull request, once that is proven"
@@ -2725,7 +2763,7 @@ DOCS_NOT_CHANGED = """The spec lists these docs, and the build did not change th
 BUILD_KEYS = ("branch", "worktree", "base", "base_commit", "spec_commit", "started_at", "finished_at",
               "evidence", "decisions", "review", "pr", "pr_error", "pr_title", "proven", "unproven_reason",
               "diff_lines", "question", "answers", "error", "notes_error", "last_try", "try_checks", "ci", "qa",
-              "rejection", "set_aside", "settings_commit")
+              "rejection", "set_aside", "settings_commit", "criteria_check")
 BUILD_FILES = ("steps", "PR.md", "notes.md")  # the build's records under .stip/state/<id>/
 
 
@@ -3417,6 +3455,11 @@ def build_to_pr(s: Stip, sid: str, st: dict) -> None:
         ok, ev = check_tip(s, sid, st)
         if ok:
             st.pop("unproven_reason", None)
+            stage = "qa" if stage == "check" else stage  # its QA is played again, then its criteria are checked
+        elif check_record(st).get("as_is"):  # no builder: the tech lead asked for the code as it is
+            st["unproven_reason"] = "the commit made on the branch since the last check failed the checks"
+            hold_red(s, sid, st, ev)
+            return
         else:
             stage, situation = "build", (f"This is attempt {st['attempts'] + 1} of {st['max_attempts']}. Someone committed on "
                                          "the branch while the spec was paused. After that, " + failed_checks_note(ev))
@@ -3426,20 +3469,41 @@ def build_to_pr(s: Stip, sid: str, st: dict) -> None:
         s.save(sid, st, f"checked again, its branch moved during the pause: {'green' if ok else 'red'}")
         st.pop("paused")
         say(f"{sid}: its branch moved during the pause: checked again, {'green' if ok else 'red'}")
-    if stage == "build":
-        ok, ev = build_attempts(s, sid, st, situation)
-        if ok is None:
-            return  # parked, or paused before an attempt
-    if stage != "qa":
-        if not (fix_round if stage == "fix" else review_spec)(s, sid, st, proven=ok):
-            return  # paused before the review or before its fix round
-        ok, ev = settle(s, sid, st, ok, ev)  # the review's fix moved the branch
-        st.pop("qa", None)  # the QA of an earlier build is not this build's
-    if ok and not qa_spec(s, sid, st, resumed=stage == "qa" and not moved):  # a recipe played on other code is played again
-        return  # paused before a QA recipe
-    ok, ev = settle(s, sid, st, ok, ev)
-    if other_branch(st) and pause(s, sid, st, "qa", proven=ok):
-        return  # the pull request is written from the spec's files, which are in the worktree
+    checked = bool(s.checker())
+    while True:  # once, and once more after each correction the checker asked for
+        if stage == "build":
+            ok, ev = build_attempts(s, sid, st, situation)
+            if ok is None:
+                return  # parked, or paused before an attempt
+        if checked and not ok:
+            hold_red(s, sid, st, ev)  # its review comes once it is green
+            return
+        if stage not in {"qa", "check"}:
+            if not (check_record(st).get("correcting") and st.get("review")):  # a correction is checked, not reviewed again
+                if not (fix_round if stage == "fix" else review_spec)(s, sid, st, proven=ok):
+                    return  # paused before the review or before its fix round
+            ok, ev = settle(s, sid, st, ok, ev)  # the review's fix moved the branch
+            st.pop("qa", None)  # the QA of an earlier build is not this build's
+        # a recipe played on other code is played again
+        if ok and stage != "check" and not qa_spec(s, sid, st, resumed=stage == "qa" and not moved):
+            return  # paused before a QA recipe
+        ok, ev = settle(s, sid, st, ok, ev)
+        if other_branch(st) and pause(s, sid, st, "qa", proven=ok):
+            return  # the pull request is written from the spec's files, which are in the worktree
+        if not checked:
+            break
+        if not ok:
+            hold_red(s, sid, st, ev)
+            return
+        held = check_criteria(s, sid, st, ev["head"])
+        if held is None:
+            return  # held back, or paused
+        if held:
+            if other_branch(st) and pause(s, sid, st, "check", proven=True):
+                return  # as above: the verdict is kept, and no other check runs
+            st.pop("unproven_reason", None)  # of an earlier hold
+            break
+        stage, situation, moved = "build", None, False
     open_pr(s, sid, st, ev, proven=ok)
     if str(st.get("pr", "")).startswith("http"):
         follow_ci_safely(s, sid, st)
@@ -3454,8 +3518,10 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
     commit_leftovers(wt, sid, "before this run")  # the tech lead's, or an interrupted attempt's: it is where this run starts
     restore_contract(s, sid, st)
     restore_inputs(s, sid, st)
-    answers = [x["text"] for x in st.get("answers", [])]
+    answers, check = [x["text"] for x in st.get("answers", [])], check_record(st)
     situation = situation or (
+        f"You are correcting a build. This is attempt {st['attempts'] + 1}, the spec's budget is {st['max_attempts']}."
+        if check.get("correcting") else
         f"This is attempt 1 of {st['max_attempts']}." if not answers else
         "You are resuming this spec. The tech lead answered the question you parked:\n- "
         + "\n- ".join(answers) + f"\nAttempts used so far: {st['attempts']} of {st['max_attempts']}.")
@@ -3486,10 +3552,11 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
             if not ok:
                 situation += "The checks could run this time. After your last attempt " + failed_checks_note(ev)
     while not ok:
-        if st["attempts"] >= st["max_attempts"]:
+        granted = check.get("granted")  # the one correction an answer pays for, whatever was spent
+        if st["attempts"] >= st["max_attempts"] and not granted:
             reason = f"the attempt budget ({st['max_attempts']}) ran out"
             break
-        if cost_spent(st):
+        if cost_spent(st) and not granted:
             reason = f"the cost budget (${st['max_cost_usd']}) ran out"
             break
         if pause(s, sid, st, "build", situation=situation):
@@ -3497,7 +3564,7 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
         st["attempts"] += 1
         n = st["attempts"]
         say(f"{sid}: attempt {n}/{st['max_attempts']}")
-        res = s.agent("builder", builder_prompt(s, sid, st, situation), wt, sid, f"build-{n}")
+        res = s.agent("builder", builder_prompt(s, sid, st, situation + correction_note(st)), wt, sid, f"build-{n}")
         if res["blocked"]:
             st["attempts"] -= 1
             charge(st, res)  # nothing, unless the plan's limit stopped it in the middle of its work
@@ -3505,6 +3572,7 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
                 situation += f"\n\n{CUT_SHORT}"
             pause_blocked(s, sid, st, "build", "builder", res["blocked"], situation=situation)
             return None, None
+        check.pop("granted", None)
         verdict = record_agent(s, sid, st, res, f"attempt {n}")
         if other_branch(st) and pause(s, sid, st, "build", situation=(  # what is in the worktree is someone's own now
                 f"This is attempt {n + 1} of {st['max_attempts']}. Someone checked out another branch in the worktree "
@@ -3520,6 +3588,8 @@ def build_attempts(s: Stip, sid: str, st: dict, situation: str | None = None) ->
             say(f"{sid}: parked: {st['question']}")
             return None, None
         if verdict.get("status") == "park" and not tampered:
+            if granted:
+                check["granted"] = True  # the correction is still to be made, once this question is answered
             st["status"] = "parked"
             st["question"] = str(verdict.get("question") or "(the builder parked without a question)")
             s.save(sid, st, "parked")
@@ -3654,6 +3724,425 @@ def fix_round(s: Stip, sid: str, st: dict, proven: bool) -> bool:
     return True
 
 
+# ---------- the check of the criteria ----------------------------------------------
+# With `agents.checker`, a proven build opens no pull request before a fresh agent used the product and saw every
+# criterion hold. The engine reads its verdicts and trusts none that lacks its proof. `criteria_check` in the state
+# keeps the fields of `status --json` (CHECK_FIELDS), and what the engine needs to go on:
+#   left        the checks this build may still get
+#   correcting  what the next builder is told: "criteria" (the verdicts) or "tests" (the red checks)
+#   granted     the tech lead answered: one attempt, even when the attempts are spent
+#   as_is       the tech lead answered with --as-is: one check, and no builder
+#   after_fix   "due" once a CI fix is pushed, "done" once the criteria were checked after it
+#   untold      GitHub did not take the description that says what that last check found
+
+CHECK_FIELDS = {"head": "", "at": None, "runs": 0, "reason": "", "criteria": [], "notes": [], "held_back": "", "opened_anyway": ""}
+CHECKS_PER_BUILD = 2
+VERDICTS = ("held", "not held", "unclear", "not proven")  # the worst last
+EVIDENCE_KEPT = 2000  # characters of one criterion's evidence that the state keeps and a builder gets
+EVIDENCE_SHOWN = 600  # and that the question and the description show
+CHECK_NOTES = 20
+RED_SHOWN = 1500  # characters of the red tests' output in the question
+
+CHECKER_PROMPT = """You are a fresh checker: you did not write this code. Its tests are green and its diff was reviewed. That does not prove that it does what was promised. Use the product as its user would, and say for each criterion whether it holds.
+
+Spec: {sid} ({title})
+Worktree: {wt}
+Commit: {head}
+
+The criteria to check, all of them, word for word:
+{criteria}
+
+Contract:
+{contract}
+
+{cited}How its author suggests to try it:
+{kit}
+
+{answers}What to do:
+1. For each criterion, run the product yourself: first the normal case, then the failure path. Write down the command and what it printed.
+2. Never count a green test as a proof, neither the project's nor the acceptance tests. Reading the code is no proof either.
+3. When something fails, do it a second time before you say that it fails.
+4. Judge the words of the criterion, not what you would have liked. What no criterion says goes into the notes, and blocks nothing.
+
+Give each criterion one verdict:
+- "held": you saw it work. Give the evidence: the command and what it printed.
+- "not held": you saw it fail, twice. Give the evidence, and in "quote" the words of the criterion that do not hold, copied exactly.
+- "unclear": its words read in two ways, and the product satisfies only one. Give in "quote" the words, copied exactly, and both "readings".
+- "not proven": you could not check it. Give as evidence what you tried, what stopped you, and what it would take.
+
+Do not change the code, commit or push. Work in this worktree or in a temporary folder: the engine removes what you leave in the worktree. Do not contact people or outside services. Nobody can answer a question: decide. Stop the processes you start, by their PID; never use pkill or killall.
+
+End your reply with this JSON object, alone on the last lines, with one entry per criterion:
+{{"criteria": [{{"id": "AC-1", "verdict": "held" or "not held" or "unclear" or "not proven", "quote": "", "readings": [], "evidence": "the command and what it printed"}}], "notes": ["what no criterion says"]}}
+"""
+
+
+def check_record(st: dict) -> dict:
+    """What the state keeps of the check of the criteria, {} without one: to read, see open_record to write."""
+    return st.get("criteria_check") or {}
+
+
+def open_record(st: dict) -> dict:
+    if not st.get("criteria_check"):
+        st["criteria_check"] = json.loads(json.dumps(CHECK_FIELDS))
+    return st["criteria_check"]
+
+
+def check_view(st: dict) -> dict | None:
+    """`criteria_check` in `status --json`."""
+    kept = check_record(st)
+    return {k: kept.get(k, default) for k, default in CHECK_FIELDS.items()} if kept else None
+
+
+def held_back(st: dict) -> str:
+    """What holds a parked spec back from its pull request: `criteria`, `tests`, or '' for any other question."""
+    return str(check_record(st).get("held_back") or "") if st.get("status") == "parked" else ""
+
+
+def criteria_words(contract: str) -> dict[str, str]:
+    """Each criterion of a contract word for word, with the lines it goes on over: contract_criteria keeps the first."""
+    words: dict[str, list[str]] = {}
+    current, after_blank = None, False
+    for line, plan in contract_lines(contract):
+        m = None if plan else AC_LINE.match(line)
+        if m:
+            current = None if m.group(1) in words else words.setdefault(m.group(1), [m.group(2)])
+        elif not line.strip():
+            after_blank = True
+            continue
+        elif current is not None and not plan and (
+                line[:1].isspace() or not (after_blank or re.match(r"[-*+#>|]|\d+[.)]\s", line))):
+            current.append(line)
+        else:
+            current = None
+        after_blank = False
+    return {ac: " ".join(" ".join(parts).split()) for ac, parts in words.items()}
+
+
+def one_verdict(entry: dict, text: str) -> dict:
+    """One verdict of the checker as the engine counts it: `not proven`, with the reason, when it is not one of the
+    four or lacks what it must carry."""
+    flat = lambda x: " ".join(x.split()) if isinstance(x, str) else ""
+    said, quote, evidence = flat(entry.get("verdict")).lower(), flat(entry.get("quote")), flat(entry.get("evidence"))
+    readings = entry.get("readings") if isinstance(entry.get("readings"), list) else []
+    readings = [flat(x) for x in readings if flat(x)]
+    problem = ""
+    if said not in VERDICTS:
+        problem = f"the checker gave a verdict that does not exist: {said[:80] or '(none)'}"
+    elif said != "unclear" and not evidence:
+        problem = f"the checker said {said} without evidence"
+    elif said in {"not held", "unclear"} and not quote:
+        problem = f"the checker said {said} without quoting the criterion"
+    elif said in {"not held", "unclear"} and quote.casefold() not in flat(text).casefold():
+        problem = f"the checker said {said} about words that the criterion does not have"
+    elif said == "unclear" and len(readings) < 2:
+        problem = "the checker said unclear without giving both readings"
+    if problem:
+        said, evidence = "not proven", problem + (f". Its evidence: {evidence}" if evidence else "")
+    if len(evidence) > EVIDENCE_KEPT:
+        evidence = evidence[:EVIDENCE_KEPT - 1] + "…"
+    return {"verdict": said, "quote": quote[:EVIDENCE_KEPT], "readings": [x[:EVIDENCE_KEPT] for x in readings[:4]], "evidence": evidence}
+
+
+def read_verdicts(reply: dict, words: dict[str, str]) -> list[dict]:
+    """The verdict on every criterion of the contract, in its order. Of two verdicts on one, the worst counts."""
+    given: dict[str, list[dict]] = {}
+    for entry in reply["criteria"]:
+        if isinstance(entry, dict):
+            given.setdefault(str(entry.get("id")).strip().upper(), []).append(entry)
+    out = []
+    for ac, text in words.items():
+        found = [one_verdict(x, text) for x in given.get(ac, [])] or [
+            {"verdict": "not proven", "quote": "", "readings": [], "evidence": "the checker gave no verdict on it"}]
+        out.append({"id": ac, **max(found, key=lambda x: VERDICTS.index(x["verdict"]))})
+    return out
+
+
+def not_held(record: dict) -> list[dict]:
+    return [c for c in record.get("criteria") or [] if c["verdict"] != "held"]
+
+
+def verdict_counts(criteria: list[dict]) -> str:
+    """`AC-1 not held, AC-3 unclear`."""
+    return ", ".join(f"{c['id']} {c['verdict']}" for c in criteria)
+
+
+def verdict_proof(c: dict, limit: int = EVIDENCE_SHOWN) -> str:
+    """The quote, the readings and the evidence of one verdict, on one line."""
+    evidence = c["evidence"] if len(c["evidence"]) <= limit else c["evidence"][:limit - 1] + "…"
+    if c["verdict"] == "held":
+        return evidence
+    return " · ".join(x for x in (f"“{c['quote']}”" if c["quote"] else "",
+                                  "it reads as " + " or as ".join(f"“{r}”" for r in c["readings"]) if c["readings"] else "",
+                                  evidence) if x)
+
+
+def verdict_line(c: dict, limit: int = EVIDENCE_SHOWN) -> str:
+    return f"{c['id']} {c['verdict']}: {verdict_proof(c, limit)}"
+
+
+def check_section(st: dict) -> list[str]:
+    """`## Acceptance criteria` for the description and the notes, [] when no check gave a verdict."""
+    record = check_record(st)
+    if not record.get("head"):
+        return []
+    out = ["## Acceptance criteria", "", f"Checked on commit `{record['head'][:10]}` by an agent that used the product.", "",
+           "| Criterion | Verdict | Evidence |", "|---|---|---|"]
+    out += [f"| {c['id']} | {c['verdict']} | {cell(verdict_proof(c))} |" for c in record.get("criteria") or []]
+    if record.get("notes"):
+        out += ["", "Notes, on what no criterion says:", "", *[f"- {' '.join(n.split())}" for n in record["notes"]]]
+    return [*out, ""]
+
+
+def without_paths(s: Stip, st: dict, text: str) -> str:
+    """A text for the public, without the folders of this machine: paths in the worktree and in the repository become
+    relative, the home folder becomes `~`."""
+    names: dict[str, str] = {}
+    for path, name in ((st.get("worktree"), "."), (s.root, "."), (Path.home(), "~")):
+        for p in {str(path), os.path.realpath(path)} if path else ():
+            for form in (p, p.removeprefix("/private")):  # macOS gives its temporary folders both names
+                if len(form) > 1:
+                    names.setdefault(form, name)
+    for p in sorted(names, key=len, reverse=True):
+        if names[p] == ".":
+            text = re.sub(re.escape(p) + r"/(?=[\w.@-])", "", text)
+        text = re.sub(re.escape(p) + r"(?![\w-])", names[p], text)
+    return text
+
+
+def correction_note(st: dict) -> str:
+    """What a builder that corrects a held or refused build is told, after its situation; '' for any other builder."""
+    record = check_record(st)
+    if not record.get("correcting"):
+        return ""
+    parts = []
+    refused = not_held(record)
+    if record["correcting"] == "tests" and st.get("evidence"):
+        parts.append("The spec was held back because its checks are red: " + failed_checks_note(st["evidence"][-1]))
+    if refused:
+        parts.append("An agent used the product and checked every criterion of the contract. These do not hold, green tests or not:\n"
+                     + "\n".join(f"- {verdict_line(c, EVIDENCE_KEPT)}" for c in refused)
+                     + "\nReproduce each one, then correct the product so that the criterion holds in the normal case and on the failure "
+                     "path. Cover it with a test of your own. Every criterion is checked again after you, so break none.")
+    if st.get("answers"):
+        parts.append("The tech lead answered:\n- " + "\n- ".join(x["text"] for x in st["answers"]))
+    return "".join(f"\n\n{x}" for x in parts)
+
+
+def no_verdict(res: dict) -> str:
+    """Why a checker that gave no verdict stopped: the line that names the plan's limit, else the last line it printed."""
+    if res["blocked"]:
+        return res["blocked"]
+    out, err = ([" ".join("".join(c if c.isprintable() else " " for c in x).split()) for x in text.splitlines()
+                 if x.strip() and not (event_of(x) or {}).get("type")] for text in (res["text"], res["err"]))
+    lines = [x for x in (out + err if res["code"] else err + out) if x]
+    said = next((x for x in reversed(lines) if plan_limit(x)), "") or (lines[-1] if lines else "")
+    said = said if len(said) <= BLOCKED_MESSAGE else said[:BLOCKED_MESSAGE - 1] + "…"
+    if plan_limit(said):
+        return said
+    if res["timed_out"]:
+        return "it ran out of time" + (f": {said}" if said else "")
+    return said or f"it printed nothing (exit {res['code']})"
+
+
+def run_checker(s: Stip, sid: str, st: dict, head: str, kind: str) -> tuple[dict | None, str, dict]:
+    """One fresh checker on the commit `head`, which is checked out in the worktree: (its reply, '', the step), or
+    (None, why it gave no verdict, the step). Its cost is charged, and what it leaves in the worktree is swept."""
+    wt = Path(st["worktree"])
+    spec, contract = s.spec_json(sid, wt), s.contract_text(sid, st)
+    t = spec.get("try") if isinstance(spec.get("try"), dict) else {}
+    scenarios = t.get("scenarios") if isinstance(t.get("scenarios"), list) else []
+    kit = [f"{name.capitalize()}: {t[name]}" for name in ("command", "port") if t.get(name)]
+    kit += [f"{i}. {x}" for i, x in enumerate(scenarios, 1)]
+    answers = [f"- {x['text']}" + (f"\n  It answers this question: {' '.join(str(x['question']).split())}" if x.get("question") else "")
+               for x in st.get("answers", [])]
+    prompt = CHECKER_PROMPT.format(
+        sid=sid, title=st.get("title", sid), wt=wt, head=head, contract=contract, kit="\n".join(kit) or "(nothing)",
+        criteria="\n".join(f"- {ac}: {text}" for ac, text in criteria_words(contract).items()),
+        cited=with_gap(s.cited_block(spec, st["base_commit"])),
+        answers="What the tech lead answered on this spec, which settles how to read it:\n" + "\n".join(answers) + "\n\n" if answers else "")
+    say(f"{sid}: check of the criteria on {head[:10]}")
+    try:
+        res = s.agent("checker", prompt, wt, sid, kind)
+    except (StipError, OSError) as e:  # its command is not there: nothing is wrong with the spec
+        res = {"text": "", "err": "", "code": 1, "timed_out": False, "cost": 0.0, "blocked": " ".join(str(e).split())}
+    charge(st, res)
+    sweep(s, sid, wt, "after the check of its criteria", head)  # a commit too: only `head` was built and tested
+    reply = None if res["blocked"] or res["timed_out"] or res["code"] else last_json(res["text"], "criteria")
+    if reply is None or not isinstance(reply["criteria"], list):
+        return None, no_verdict(res), res
+    return reply, "", res
+
+
+def keep_verdicts(s: Stip, sid: str, st: dict, reply: dict, head: str) -> list[dict]:
+    """Write a checker's verdicts into the state's record. Returns the criteria that are not held."""
+    record = open_record(st)
+    notes = reply.get("notes") if isinstance(reply.get("notes"), list) else [reply.get("notes")]
+    record.update(head=head, at=now(), runs=record.get("runs", 0) + 1,
+                  criteria=read_verdicts(reply, criteria_words(s.contract_text(sid, st))),
+                  notes=[x.strip()[:EVIDENCE_SHOWN] for x in notes if isinstance(x, str) and x.strip()][:CHECK_NOTES])
+    record["reason"] = verdict_counts(not_held(record))
+    return not_held(record)
+
+
+def check_criteria(s: Stip, sid: str, st: dict, head: str) -> bool | None:
+    """The check of a proven build before its pull request opens. True when every criterion is held; False when a
+    builder corrects the refused ones first; None when the spec stops here, held back or paused."""
+    if not criteria_words(s.contract_text(sid, st)):
+        return True  # a contract that lists no criterion: there is nothing to check
+    record = open_record(st)
+    if record.get("head") == head and record["criteria"] and not not_held(record):
+        return True  # checked just before a pause
+    if pause(s, sid, st, "check", proven=True):
+        return None
+    # a run that dies during the check makes the check again, and nothing else
+    st["paused"] = {"at": now(), "stage": "check", "proven": True}
+    s.save(sid, st, "check of the criteria")
+    st.pop("paused")
+    reply, why, res = run_checker(s, sid, st, head, "check")
+    if reply is None:
+        pause_blocked(s, sid, st, "check", "checker", why, proven=True)
+        return None
+    refused = keep_verdicts(s, sid, st, reply, head)
+    record["left"] = record.get("left", CHECKS_PER_BUILD) - 1
+    record.pop("as_is", None)
+    record.pop("correcting", None)
+    paid = lambda late: charge(late, res)
+    if not refused:
+        save_paid(s, sid, st, f"criteria: all {len(record['criteria'])} held", "check", paid)
+        say(f"{sid}: every criterion is held")
+        return True
+    left = record["left"] > 0 and st["attempts"] < st["max_attempts"] and not cost_spent(st)
+    if left and all(c["verdict"] == "not held" for c in refused):
+        record["correcting"] = "criteria"
+        save_paid(s, sid, st, f"criteria: {record['reason']}: a builder corrects them", "check", paid)
+        say(f"{sid}: {record['reason']}: a builder corrects them")
+        return False
+    hold_back(s, sid, st, "criteria", f"{len(refused)} of {len(record['criteria'])} criteria are not held, so no pull request is open:\n"
+              + "\n".join(f"- {verdict_line(c)}" for c in refused), paid)
+    return None
+
+
+def hold_back(s: Stip, sid: str, st: dict, by: str, question: str, paid=lambda late: None) -> None:
+    """No pull request: the spec waits, parked, for the tech lead's decision."""
+    record = open_record(st)
+    record["held_back"] = by
+    record.pop("as_is", None)
+    record.pop("granted", None)
+    st.pop("paused", None)
+    st["status"], st["question"], st["unproven_reason"] = "parked", question, record["reason"]
+    write_notes(s, sid, st, (st.get("evidence") or [None])[-1], False)
+    save_paid(s, sid, st, f"held back: {record['reason']}", "check", paid)
+    say(f"{sid}: held back, no pull request: {record['reason']}")
+
+
+def hold_red(s: Stip, sid: str, st: dict, ev: dict | None) -> None:
+    """With `agents.checker`, a build that is not proven opens no pull request, and no checker starts on it."""
+    reason = open_record(st)["reason"] = st.get("unproven_reason") or "the checks fail"
+    red = failure_text(ev) if ev else ""
+    hold_back(s, sid, st, "tests", f"The build is not proven: {reason}. No pull request is open."
+              + (f"\nThe end of the red checks:\n{tail(red, RED_SHOWN)}" if red else ""))
+
+
+def settle_held(st: dict, as_is: bool) -> None:
+    """The tech lead answered a spec that was held back: one full check, after one correction or on the code as it is."""
+    record = st["criteria_check"]
+    by, record["held_back"], record["left"] = record["held_back"], "", 1
+    if as_is:
+        record["as_is"] = True
+        st["paused"] = {"at": now(), "stage": "check", "proven": True, "answered": True}
+    else:
+        record.update(correcting=by, granted=True)
+
+
+def cmd_open(s: Stip, a) -> None:
+    """`open <id> "<why>"`: the draft pull request of a spec that is held back, as NOT PROVEN."""
+    st, reason = s.load(a.id), " ".join(a.reason.split())
+    by = held_back(st)
+    if not by:
+        raise StipError(f"{a.id} is not held back (status {st.get('status')}): there is no pull request to open anyway.")
+    if not reason:
+        raise StipError(f'Say why it opens although it is not proven: open {a.id} "<why>"')
+    if not Path(st["worktree"]).is_dir():
+        raise StipError(f"The worktree of {a.id} is gone: {st['worktree']}")
+    record = st["criteria_check"]
+    seen = record["head"] if by == "criteria" else ((st.get("evidence") or [{}])[-1]).get("head", "")
+    if ref_tip(s, f"refs/heads/{st['branch']}") != seen:
+        again = (f'Check it as it is now: answer {a.id} "<answer>" --as-is' if by == "criteria"
+                 else f'Have it corrected and checked: answer {a.id} "<answer>"')
+        raise StipError(f"{st['branch']} moved since the check: nobody checked its last commit. {again}")
+    if other_branch(st):
+        raise StipError(f"{other_branch(st)} ({st['worktree']}): switch it back to {st['branch']} first.")
+    try:
+        with s.hold(a.id, "parked", st):
+            record.update(held_back="", opened_anyway=reason)
+            event = f"opened anyway: {reason}"
+            st.setdefault("history", []).append({"at": now(), "event": event, **({"said": a.said} if a.said else {})})
+            open_pr(s, a.id, st, (st.get("evidence") or [None])[-1], proven=False)
+            s.emit("spec", id=a.id, event=event, status=st["status"])
+    except TakenOver as e:
+        raise StipError(f"{a.id} was {e} meanwhile: see its status.") from e
+    if st.get("pr_error"):
+        print(f"Warning: GitHub did not take it, the pull request is only a local file: {st['pr_error']}", file=sys.stderr)
+
+
+def check_after_fix(s: Stip, sid: str, st: dict) -> None:
+    """Once the CI is green after a fix the engine pushed: every criterion once more, on the commit of the pull request,
+    and its description says what was found. Without a verdict, or while someone works in the worktree, the next run does it."""
+    record, ci, wt = check_record(st), st["ci"], Path(st["worktree"])
+    if check_due(st):
+        if not s.checker():  # the setting was removed since: nothing waits for a check any more
+            record.pop("after_fix")
+            s.save(sid, st, "criteria not checked after the ci fix: no agents.checker")
+            return
+        if pause_ci(s, sid, st, "the check of its criteria waits"):
+            return
+        busy, head = worktree_in_use(s, sid, st), git(wt, "rev-parse", "HEAD")
+        if not busy and head != (ref_tip(s, f"refs/remotes/origin/{st['branch']}") or head):
+            busy = f"{st['branch']} is not on the commit of its pull request"
+        if busy:
+            ci["waits"] = f"someone works in its worktree: {busy}"
+            save_once(s, sid, st, "check of the criteria waits: someone works in its worktree")
+            say(f"{sid}: the check of its criteria waits: {busy} ({wt})")
+            return
+        sweep(s, sid, wt, "before the check of its criteria")
+        reply, why, res = run_checker(s, sid, st, head, "ci-check")
+        if reply is None:
+            s.blocked.add(sid)
+            ci["blocked"] = blocked_by(s, "checker", why)
+            s.save(sid, st, f"paused: {blocked_text('checker', why)}")
+            say(f"{sid}: the check of its criteria waits: {blocked_agent(st)}")
+            return
+        refused = keep_verdicts(s, sid, st, reply, head)
+        record.update(after_fix="done", untold=True)
+        if refused:
+            st["proven"], st["unproven_reason"] = False, record["reason"]
+        save_paid(s, sid, st, f"criteria after the ci fix: {record['reason'] or 'all held'}", "check", lambda late: charge(late, res))
+        say(f"{sid}: after its CI fix: {record['reason'] + ' (NOT PROVEN)' if refused else 'every criterion is held'}")
+    if record.get("untold"):
+        tell_check(s, sid, st)
+
+
+def tell_check(s: Stip, sid: str, st: dict) -> None:
+    """Rewrite the pull request's description with the last check. What GitHub refuses, the next run sends again."""
+    ev, proven, path = (st.get("evidence") or [None])[-1], bool(st.get("proven")), s.state_dir / sid / "PR.md"
+    if other_branch(st):  # the description is written from the spec's files
+        return
+    path.write_text(pr_body(s, sid, st, ev, proven))
+    write_notes(s, sid, st, ev, proven)
+    for wait_s in GH_TRIES:
+        time.sleep(wait_s)
+        p = run(["gh", "pr", "edit", st["pr"], "--body-file", str(path)], s.root, timeout=GH_TIMEOUT)
+        if p.code == 0:
+            st["criteria_check"].pop("untold")
+            s.save(sid, st, "pull request description updated")
+            return
+    st["pr_error"] = tail(p.err.strip(), 500)
+    save_once(s, sid, st, "pull request description not updated")
+    say(f"{sid}: GitHub did not take the new description of its pull request: the next run sends it again")
+
+
+
 def cell(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
@@ -3701,6 +4190,8 @@ def pr_notes(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
         out.append(f"Note: {rv['note']}.")
     out += [f"- [{f.get('severity', '?')}] `{f.get('where', '?')}`: {cell(f.get('problem', ''))}"
             for f in rv.get("findings", [])]
+    if check_section(st):
+        out += ["", *check_section(st)[:-1]]
     fix = (st.get("ci") or {}).get("last_fix") or {}
     if fix:
         frv = fix.get("review") or {}
@@ -3763,6 +4254,8 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
     out = []
     if not proven:
         out += [f"> **NOT PROVEN**: {st.get('unproven_reason', 'the checks fail')}.", ""]
+        if check_record(st).get("opened_anyway"):
+            out += [f"Opened anyway by the tech lead: {check_record(st)['opened_anyway']}", ""]
     if docs_not_changed(ev):
         out += [f"> **Docs not changed**: {', '.join(docs_not_changed(ev))}.", ""]
     for heading, text in (("Why", contract_section(contract, "Why")),
@@ -3780,6 +4273,7 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
         out += ["Check each scenario:", "", *[f"{i}. {sc}" for i, sc in enumerate(scenarios, 1)], ""]
     acc_cmd = (ev or {}).get("acceptance", {}).get("cmd") or s.acceptance_cmd(spec, wt / "tests" / "acceptance" / sid, wt)
     out += ["Acceptance tests:", "", *code_block(acc_cmd), ""]
+    out += check_section(st)
     risk, risks = str(spec.get("risk") or "").strip(), contract_section(contract, "Risks and rollback")
     if risk or risks:
         out += ["## Risk", ""] + ([f"Risk: {risk}.", ""] if risk else []) + ([risks, ""] if risks else [])
@@ -3787,7 +4281,8 @@ def pr_body(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> str:
     below = stacked_on(s, st)
     if below:
         out.append(f"Stacked on {below}")
-    return "\n".join(out) + "\n"
+    body = "\n".join(out) + "\n"
+    return without_paths(s, st, body) if st.get("criteria_check") else body
 
 
 def on_github(s: Stip) -> bool:
@@ -3830,6 +4325,8 @@ def open_pr(s: Stip, sid: str, st: dict, ev: dict | None, proven: bool) -> None:
         else:
             st["pr_error"] = tail(p.err.strip(), 500)
     st["pr"] = url or str((out_dir / "PR.md").relative_to(s.root))
+    if url and check_record(st).get("opened_anyway"):
+        st["ci"] = {"state": "pending"}  # no run is there to follow it: the next one reads it
     st["proven"] = proven
     st["status"] = "pr"
     st["finished_at"] = now()
@@ -3904,8 +4401,12 @@ def ci_failed(ci: dict) -> list[str]:
 
 
 def fix_waits(ci: dict) -> str:
-    """Why the fix of a red CI has not reached the PR, or ''."""
+    """Why the fix of a red CI has not reached the PR, or why the check after it was not made, or ''."""
     held, blocked = ci.get("paused_fix"), ci.get("blocked")
+    if blocked and blocked["role"] == "checker":
+        return "the check of its criteria waits: the checker could not start"
+    if ci.get("waits") and ci.get("state") != "fail":
+        return f"the check of its criteria waits: {ci['waits']}"
     because = f": the {blocked['role']} could not start" if blocked else ""
     if ci.get("waits"):
         return f"its fix waits: {ci['waits']}"
@@ -3946,9 +4447,10 @@ def no_machine_only(ci: dict) -> bool:
 
 
 def ci_open(st: dict) -> bool:
-    """A PR whose CI a run still has to read: pending, or red (a fix needs budget, a read does not)."""
+    """A PR whose CI a run still has to read: pending, or red (a fix needs budget, a read does not). Also one whose
+    criteria have to be checked after a CI fix, or whose description does not say yet what that check found."""
     return (st.get("status") == "pr" and str(st.get("pr", "")).startswith("http")
-            and ci_state(st) in {"pending", "fail"})
+            and (ci_state(st) in {"pending", "fail"} or check_due(st) or bool(check_record(st).get("untold"))))
 
 
 def gh_checks(s: Stip, pr: str, required: bool) -> tuple[list[dict] | None, str]:
@@ -4091,6 +4593,7 @@ def follow_ci(s: Stip, sid: str, st: dict) -> None:
                 drop_held_fix(s, sid, st, "the CI passed without it")
                 if [k for k in ("answered", "note") if ci.pop(k, None)]:
                     s.write(sid, st)
+                check_after_fix(s, sid, st)
             return
         names = ", ".join(ci["no_machine"] if idle else ci_failed(ci))
         # the commit the CI tested: a later one, committed by hand, may wait on the branch for its push
@@ -4483,6 +4986,8 @@ def ci_fix(s: Stip, sid: str, st: dict, note: str) -> tuple[str, str]:
     ci["state"] = "pending"
     ci["last_fix"] = {"at": now(), "attempt": n, "kept": True, "head": ev["head"], "review": review,
                       "undone_outside": outside}
+    if s.checker() and check_record(st).get("head") and not st["criteria_check"].get("after_fix"):
+        st["criteria_check"]["after_fix"] = "due"  # once the CI is green: the verdicts are about another commit
     st["status"] = "pr"
     write_notes(s, sid, st, ev, bool(st.get("proven")))
     s.save(sid, st, f"ci fix pushed, attempt {n}")
@@ -4594,6 +5099,9 @@ def hold_changed_inputs(s: Stip, only: list[str] | None = None) -> None:
 
 def cmd_run(s: Stip, a) -> None:
     budget = daily_budget(s)  # refused before anything starts when it is not a number: it would cap nothing
+    if s.checker() and s.cfg.get("builder_sandbox"):
+        raise StipError("agents.checker and builder_sandbox in .stip/config.json do not go together: the checker would run on this "
+                        "machine the code that the sandbox keeps away from it. Remove one of them.")
     s.asks_github = True
     if a.dry_run:
         ready, waiting = schedule(s, only=a.only)
@@ -4616,7 +5124,7 @@ def cmd_run(s: Stip, a) -> None:
                     wt = Path(st["worktree"])
                     with contextlib.suppress(StipError, OSError):  # left there, the spec waits: see resume_in_use
                         # it had just gone on from a pause: what is on its branch, uncommitted, is that step's
-                        if (st.get("paused") or {}).get("stage") in {"review", "qa"} and not other_branch(st):
+                        if (st.get("paused") or {}).get("stage") in {"review", "qa", "check"} and not other_branch(st):
                             sweep(s, st["id"], wt, "after the interrupted run")
                         elif st.get("paused") and not other_branch(st):  # a builder was at work
                             commit_leftovers(wt, st["id"], "the interrupted run")
@@ -5275,6 +5783,12 @@ def cmd_accept(s: Stip, a) -> None:
         raise StipError(
             f"{a.id} is not merged: its try kit cannot be read, so its try scenarios cannot be checked.\n  {unreadable}"
             + f'\nRepair its spec.json, or merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
+    broken = [] if goes_on(st) else not_held(check_record(st))  # what its CI fix broke
+    if broken and not reason:
+        raise StipError(
+            f"{a.id} is not merged: its criteria were checked again after its CI fix, and not all of them hold.\n  "
+            + "\n  ".join(verdict_line(c) for c in broken)
+            + f'\nSend it back, or merge anyway, with the reason kept in the history: accept {a.id} --reason "<why>"')
     not_ok = [c for c in checks if c["state"] != "ok"]
     failed_qa = qa_failed(st)
     qa_lines = [f"QA {qa_line(q)} in {q.get('runs', 2)} runs. Report: {q.get('report') or 'none'}" for q in failed_qa]
@@ -5300,6 +5814,8 @@ def cmd_accept(s: Stip, a) -> None:
         target = st["base"] = s.base
     if not st.get("proven"):
         print(f"Warning: {a.id} is NOT PROVEN. You are merging it on your own judgement.", file=sys.stderr)
+    if check_due(st):
+        print(f"Warning: the criteria of {a.id} were not checked again since its CI fix.", file=sys.stderr)
     if (st.get("ci") or {}).get("paused_fix"):
         print(f"Warning: a CI fix of {a.id} still waits for its review: the merge goes without it.", file=sys.stderr)
     for q in st.get("qa") or []:
@@ -5345,6 +5861,8 @@ def cmd_accept(s: Stip, a) -> None:
     git(s.root, "branch", "-D", st["branch"], check=False)
     release_held_fix(s, a.id, st)
     st["status"] = "merged"
+    if broken:  # only with a reason
+        s.save(a.id, st, f"merged with criteria that do not hold ({verdict_counts(broken)}): {reason}")
     if failed_qa:  # only with a reason
         s.save(a.id, st, f"merged with a failed QA ({', '.join(q['recipe'] for q in failed_qa)}): {reason}")
     if unreadable:
@@ -5461,6 +5979,8 @@ def resume_detail(st: dict, run_waits: str = "") -> str:
             return (f"paused before its {PAUSE_STAGES[paused['stage']]}: {blocked_agent(st)} · "
                     + (f"the run {run_waits}, then starts it again" if by_itself else "the next run starts it again"))
         run = "the next run" if paused.get("in_use") else "the next run with daily budget left"
+        if paused.get("answered"):
+            return "answered: the next run checks its criteria again, as it is"
         return f"paused before its {PAUSE_STAGES[paused['stage']]}: {run} continues it"
     return "answered: the next run resumes it"
 
@@ -5486,7 +6006,7 @@ def cmd_status(s: Stip, a) -> None:
                   + (f" ({st['diff_lines']} lines)" if st.get("diff_lines") else "")
                   + (f" · {ci_label(st)}" if ci_state(st) != "none" else "")
                   + (f" · QA failed: {', '.join(q['recipe'] for q in qa_failed(st))}" if qa_failed(st) else ""),
-            "parked": f"question: {st.get('question', '')}",
+            "parked": "question: " + (" ".join(st.get("question", "").split()) if held_back(st) else str(st.get("question", ""))),
             "rejected": f"sent back: {st.get('rejection', '')}",
             "error": f"error: {st.get('error', '')}",
             "changed": changed_detail(st, s.base),
@@ -6061,6 +6581,10 @@ def main() -> None:
     x = sub.add_parser("revise", help="HUMAN: the define agent revises a draft from its open comments")
     x.add_argument("id"); x.add_argument("--undo", action="store_true", help="Put the draft back as it was before the last revision")
     x = sub.add_parser("answer", help="HUMAN: answer a parked spec"); x.add_argument("id"); x.add_argument("text")
+    x.add_argument("--as-is", action="store_true", help="For a spec held back by its criteria: check the code again as it is, with no builder")
+    x = sub.add_parser("open", help="HUMAN: open the draft PR of a spec that is held back, as NOT PROVEN")
+    x.add_argument("id"); x.add_argument("reason", help="Why it opens although it is not proven: the PR's description gives it")
+    x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
     x = sub.add_parser("reject", help="HUMAN: send a spec back to the contract"); x.add_argument("id"); x.add_argument("reason"); x.add_argument("--said", metavar="WORDS", help="The human's own words that carried the decision, kept in the history")
     x = sub.add_parser("run", help="Build every ready spec, in parallel, until nothing is left")
     x.add_argument("--only", nargs="+", help="Build only these specs"); x.add_argument("--dry-run", action="store_true", help="Show what would start")
