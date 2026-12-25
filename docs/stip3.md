@@ -779,7 +779,7 @@ An answer acts at the next run. `open` can also be asked for in the chat, by nam
 |---|---|
 | `head`, `at` | The full commit that was checked, and when. `""` and `null` when tests held the spec back before any check. |
 | `runs` | How many checks gave a verdict. |
-| `criteria` | One `{"id", "verdict", "quote", "readings", "evidence"}` per criterion, as the engine counts it. |
+| `criteria` | One `{"id", "verdict", "quote", "readings", "evidence"}` per criterion, as the engine counts it. Like the notes, they are kept without the paths of your machine: relative inside the worktree and the repository, `~` for your home folder. |
 | `notes` | What the checker saw that no criterion says. |
 | `reason` | What is not held in a few words (`AC-1 not held`), or why the tests are red; `""` when all is held. |
 | `held_back` | `"criteria"`, `"tests"`, or `""` when the spec is not held back. |

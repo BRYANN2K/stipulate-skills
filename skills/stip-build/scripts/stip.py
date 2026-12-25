@@ -3819,16 +3819,18 @@ def criteria_words(contract: str) -> dict[str, str]:
     return {ac: " ".join(" ".join(parts).split()) for ac, parts in words.items()}
 
 
-def one_verdict(entry: dict, text: str) -> dict:
+def one_verdict(entry: dict, text: str, clean=str) -> dict:
     """One verdict of the checker as the engine counts it: `not proven`, with the reason, when it is not one of the
-    four or lacks what it must carry."""
+    four or lacks what it must carry. `clean` takes the paths of this machine out of a text: before any cut, since half
+    a path is not recognized any more, and after the quote is looked for in the criterion."""
     flat = lambda x: " ".join(x.split()) if isinstance(x, str) else ""
-    said, quote, evidence = flat(entry.get("verdict")).lower(), flat(entry.get("quote")), flat(entry.get("evidence"))
+    shown = lambda x: flat(clean(x)) if isinstance(x, str) else ""
+    said, quote, evidence = flat(entry.get("verdict")).lower(), flat(entry.get("quote")), shown(entry.get("evidence"))
     readings = entry.get("readings") if isinstance(entry.get("readings"), list) else []
-    readings = [flat(x) for x in readings if flat(x)]
+    readings = [shown(x) for x in readings if shown(x)]
     problem = ""
     if said not in VERDICTS:
-        problem = f"the checker gave a verdict that does not exist: {said[:80] or '(none)'}"
+        problem = f"the checker gave a verdict that does not exist: {shown(entry.get('verdict'))[:80] or '(none)'}"
     elif said != "unclear" and not evidence:
         problem = f"the checker said {said} without evidence"
     elif said in {"not held", "unclear"} and not quote:
@@ -3841,10 +3843,11 @@ def one_verdict(entry: dict, text: str) -> dict:
         said, evidence = "not proven", problem + (f". Its evidence: {evidence}" if evidence else "")
     if len(evidence) > EVIDENCE_KEPT:
         evidence = evidence[:EVIDENCE_KEPT - 1] + "…"
-    return {"verdict": said, "quote": quote[:EVIDENCE_KEPT], "readings": [x[:EVIDENCE_KEPT] for x in readings[:4]], "evidence": evidence}
+    return {"verdict": said, "quote": shown(entry.get("quote"))[:EVIDENCE_KEPT],
+            "readings": [x[:EVIDENCE_KEPT] for x in readings[:4]], "evidence": evidence}
 
 
-def read_verdicts(reply: dict, words: dict[str, str]) -> list[dict]:
+def read_verdicts(reply: dict, words: dict[str, str], clean=str) -> list[dict]:
     """The verdict on every criterion of the contract, in its order. Of two verdicts on one, the worst counts."""
     given: dict[str, list[dict]] = {}
     for entry in reply["criteria"]:
@@ -3852,7 +3855,7 @@ def read_verdicts(reply: dict, words: dict[str, str]) -> list[dict]:
             given.setdefault(str(entry.get("id")).strip().upper(), []).append(entry)
     out = []
     for ac, text in words.items():
-        found = [one_verdict(x, text) for x in given.get(ac, [])] or [
+        found = [one_verdict(x, text, clean) for x in given.get(ac, [])] or [
             {"verdict": "not proven", "quote": "", "readings": [], "evidence": "the checker gave no verdict on it"}]
         out.append({"id": ac, **max(found, key=lambda x: VERDICTS.index(x["verdict"]))})
     return out
@@ -3976,11 +3979,11 @@ def run_checker(s: Stip, sid: str, st: dict, head: str, kind: str) -> tuple[dict
 
 def keep_verdicts(s: Stip, sid: str, st: dict, reply: dict, head: str) -> list[dict]:
     """Write a checker's verdicts into the state's record. Returns the criteria that are not held."""
-    record = open_record(st)
+    record, clean = open_record(st), lambda text: without_paths(s, st, text)
     notes = reply.get("notes") if isinstance(reply.get("notes"), list) else [reply.get("notes")]
     record.update(head=head, at=now(), runs=record.get("runs", 0) + 1,
-                  criteria=read_verdicts(reply, criteria_words(s.contract_text(sid, st))),
-                  notes=[x.strip()[:EVIDENCE_SHOWN] for x in notes if isinstance(x, str) and x.strip()][:CHECK_NOTES])
+                  criteria=read_verdicts(reply, criteria_words(s.contract_text(sid, st)), clean),
+                  notes=[clean(x.strip())[:EVIDENCE_SHOWN] for x in notes if isinstance(x, str) and x.strip()][:CHECK_NOTES])
     record["reason"] = verdict_counts(not_held(record))
     return not_held(record)
 

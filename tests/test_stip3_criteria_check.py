@@ -71,6 +71,32 @@ class VerdictTest(unittest.TestCase):
             self.assertTrue(text.endswith("~/notes"), text)
             self.assertNotIn(f"{root}/", text)
 
+    def test_no_part_of_a_path_is_left_where_a_text_is_cut(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "acme-repository"
+            wt = root / ".stip/worktrees/alpha"
+            wt.mkdir(parents=True)
+            fake = type("S", (), {"root": root, "contract_text": lambda *a: f"## Acceptance criteria\n- AC-1: {TEXT}\n"})()
+            path = f"{wt}/src/a.py"
+            entry = lambda **x: {"id": "AC-1", "verdict": "not held", "quote": "return 42", "evidence": "41", **x}
+            for limit in (80, stip.EVIDENCE_SHOWN, stip.EVIDENCE_KEPT):
+                for shown in range(5, len(path), 7):  # the cut falls everywhere in the path
+                    long = "x" * (limit - shown - 1) + " " + path + " y" * limit
+                    for name, reply in (("evidence", {"criteria": [entry(evidence=long)]}),
+                                        ("readings", {"criteria": [entry(verdict="unclear", readings=[long, "b"])]}),
+                                        ("verdict", {"criteria": [entry(verdict=long)]}),
+                                        ("notes", {"criteria": [entry()], "notes": [long]})):
+                        with self.subTest(field=name, limit=limit, shown=shown):
+                            st = {"worktree": str(wt)}
+                            stip.keep_verdicts(fake, "alpha", st, reply, "a" * 40)
+                            text = stip.without_paths(fake, st, "\n".join(stip.check_section(st)))
+                            self.assertNotIn(path[:5].lower(), text.lower())
+
+    def test_a_quote_with_a_path_is_still_found_in_its_criterion(self):
+        v = stip.one_verdict({"verdict": "not held", "quote": "writes /srv/acme/log", "evidence": "/srv/acme/log is empty"},
+                             "It writes /srv/acme/log.", lambda x: x.replace("/srv/acme/", ""))
+        self.assertEqual((v["verdict"], v["quote"], v["evidence"]), ("not held", "writes log", "log is empty"))
+
 
 class CheckTest(unittest.TestCase):
     setUp, configure, checks, checked, lab, spec, github, view, model, builds, body, assert_held_back = (
