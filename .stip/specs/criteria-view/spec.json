@@ -1,0 +1,38 @@
+{
+  "id": "criteria-view",
+  "title": "show the criteria check and settle a held spec",
+  "type": "feat",
+  "scope": "cockpit",
+  "breaking": "",
+  "acceptance": "python3 -m unittest discover -s {dir} -p '*_test.py' -v",
+  "group": "criteria",
+  "depends_on": [
+    "criteria-check"
+  ],
+  "files": [
+    "packages/cockpit/cmd/**",
+    "scripts/stip_tui.py",
+    ".stip/stip_tui.py",
+    "skills/stip-build/scripts/stip_tui.py",
+    "skills/stip-define/scripts/stip_tui.py",
+    "tests/test_stip3_status_json.py"
+  ],
+  "docs": [
+    "packages/cockpit/README.md"
+  ],
+  "inputs": [
+    "DESIGN.md#pr-checklist"
+  ],
+  "risk": "low",
+  "max_attempts": 6,
+  "questions": [],
+  "try": {
+    "command": "cd packages/cockpit && go run ./cmd/stip-cockpit --root ../..",
+    "scenarios": [
+      "Open a held spec with p: each criterion has its verdict, and the refused one its evidence.",
+      "Press o, type a reason, enter: the draft pull request opens.",
+      "On another held spec, press s and say why it is fine: the next run checks it again without a builder.",
+      "Failure case: press o then esc: nothing happens."
+    ]
+  }
+}
