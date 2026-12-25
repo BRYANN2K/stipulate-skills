@@ -213,7 +213,7 @@ func TestHOpensThePRScreensHelpAndClosesIt(t *testing.T) {
 			t.Errorf("the help lacks %q:\n%s", want, view)
 		}
 	}
-	for _, l := range prHelp() {
+	for _, l := range prHelp(false) {
 		if n := len([]rune(ansiTestRE.ReplaceAllString(l, ""))); n > 72 {
 			t.Errorf("a help line of %d cells: %q", n, l)
 		}

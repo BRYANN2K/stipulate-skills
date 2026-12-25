@@ -89,13 +89,13 @@ func TestThePRScreenShowsTheEvidenceBeforeTheCIAndTheReviewersNoteAfterTheFindin
 }
 
 func TestThePRHelpExplainsTheEvidence(t *testing.T) {
-	help := plainLines(prHelp())
+	help := plainLines(prHelp(false))
 	for _, want := range []string{"EVIDENCE", "exit code"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help does not say %q:\n%s", want, help)
 		}
 	}
-	for _, l := range prHelp() {
+	for _, l := range prHelp(false) {
 		if lipgloss.Width(l) > 72 {
 			t.Errorf("a help line wider than 72 cells: %q", l)
 		}

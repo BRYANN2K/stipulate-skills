@@ -203,7 +203,7 @@ func (m model) updateHome(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.open(it.id, "live")
 	case "a":
 		if s != nil && s.Status == "parked" {
-			return m.answer(it.id, s.Question)
+			return m.answer(s), nil
 		}
 		return m.open(it.id, "contract") // approval happens after reading, on the Spec screen
 	case "d":
@@ -375,7 +375,7 @@ func (m model) viewHome() string {
 	b.WriteString(strings.Join(m.headLines(), "\n") + "\n")
 	bodyH := m.h - lipgloss.Height(b.String()) - 1
 	if m.ask != nil {
-		bodyH -= 4
+		bodyH -= m.askH()
 	}
 	bodyH = max(6, bodyH)
 	listW := 56
@@ -598,6 +598,9 @@ func (m model) detail(w int) string {
 		return ""
 	}
 	_, label := statusMark(m, s)
+	if s.heldBack() != "" {
+		label = sAmber.Render("held back")
+	}
 	add(sBold.Render(s.ID)+"  "+label, "")
 	for _, l := range wrap(s.Title, w) {
 		add(sSoft.Render(l))
