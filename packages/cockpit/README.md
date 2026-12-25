@@ -134,6 +134,28 @@ A review that ended without a verdict but left a note (a reviewer that timed out
 
 The PR on GitHub holds only its public description, so these notes are read here; the engine also writes them to `.stip/state/<id>/notes.md`. The evidence comes from the spec's `evidence` in `status --json`: an engine older than it shows no `EVIDENCE` block.
 
+**`CRITERIA CHECK`, first in the left column.** With `agents.checker` set, an agent uses the product before the PR opens and gives each criterion a verdict (see [Checking the criteria](../../docs/stip3.md#checking-the-criteria)). The block says which commit it checked, `on <commit>`, then one line per criterion:
+
+| Sign | Verdict | What is under it |
+|---|---|---|
+| `✓` | `held` | Nothing: the agent saw it work |
+| `✗` | `not held` | Its evidence. The line quotes the words that do not hold: `✗ AC-2 not held · “exit 2”` |
+| `?` | `unclear` | Both ways to read the quoted words (`reads as: …`, `or as: …`), then its evidence |
+| `?` | `not proven` | What stopped the agent, and what it would take |
+
+Then come the agent's notes, on what no criterion says. When the tests are red, the block gives the reason; when you opened the PR anyway, it gives yours. A spec without a check has no such block.
+
+**A spec that is held back.** When a criterion is not held, or when the tests stay red, the engine opens no PR and waits for you. The home's detail says `held back`, and the PR screen `held back: no pull request`. Read the block, then press one key. Each one asks for a line of text: `enter` sends it, `esc` cancels, and an empty line runs nothing.
+
+| Key | When | What it runs |
+|---|---|---|
+| `a` | Something has to change: say what. A builder corrects it, then every criterion is checked again | `stip.py answer <id> "<text>"` |
+| `s` | It is fine as it is: say why. The criteria are checked again with your answer, and no builder changes the code. It does nothing when the tests are red | `stip.py answer <id> "<text>" --as-is` |
+| `o` | You want the PR anyway: say why. It opens as a draft, `NOT PROVEN`, and its description gives your reason, which is public | `stip.py open <id> "<text>"` |
+| `r` | Its contract has to change: say why | `stip.py reject <id> "<text>"` |
+
+After `a` or `s`, the next run does the work. For red tests, the block `QUESTION` keeps the end of their output.
+
 **Right, `TRY IT`: the checklist.** One item per try scenario of the spec, and the count in the title: `1/5 ok · 1 failed`. `✓` is a scenario you marked ok, `·` one you have not tried, `✗` one you marked failed, with your note under it as `you: <note>`. The selected scenario shows the try command as `$ <command>`. A spec without try scenarios shows `No try scenario to check.`
 
 **Under 100 columns, one column.** A terminal narrower than 100 columns has no room for two readable columns, so the PR screen shows one: `TRY IT` and `DECIDE` first, then the left column's sections (`PROVEN BY THE ENGINE`, `EVIDENCE`, `CI`, `REVIEW`, …), each at the full width. `pgup`/`pgdn` (or the mouse wheel) scroll the whole column, so `pgdn` reaches the engine's sections under a long checklist. `↑` `↓` still move between the scenarios and bring the selected one back into view; `enter`, `space`, `x`, `m`, `r` and the other keys work as on the wide screen. From 100 columns up, the two columns stay side by side.
@@ -146,12 +168,13 @@ The PR on GitHub holds only its public description, so these notes are read here
 | `x` | Mark it failed: type a note, `enter` saves, `esc` cancels. It runs `stip.py try <id> --failed <n> --note "<note>"` |
 | `m` | Merge into the base branch, by the merge rule below |
 | `r` | Send the PR back: type why, then `stip.py reject <id> "<why>"`. The engine adds the failed scenarios and their notes |
-| `d` `o` | Read the diff · open the PR on GitHub |
+| `d` `o` | Read the diff · open the PR on GitHub. On a spec that is held back, `o` opens its PR anyway |
+| `s` | On a spec held back by its criteria: it is fine as it is |
 | `c` `l` `a` | The contract · the live log · answer a parked question |
 | `h` | This screen's help |
 | `esc` | Back to the home |
 
-**The merge rule.** `m` merges at once (`stip.py accept <id>`) when every scenario is ok, or when the spec has none. With a scenario untried or failed, it asks why and runs `stip.py accept <id> --reason "<why>"`; the engine keeps the reason in the spec's history. `m` on the home follows the same rule. The engine enforces it: a merge it refuses stays on the wait screen with its reasons.
+**The merge rule.** `m` merges at once (`stip.py accept <id>`) when every scenario is ok, or when the spec has none. With a scenario untried or failed, it asks why and runs `stip.py accept <id> --reason "<why>"`; the engine keeps the reason in the spec's history. It asks too after a failed QA, and when a criterion of the check is not held, for instance after a CI fix that broke it: the prompt names them. It does not ask about the criteria of a PR you opened anyway: you already said why. `m` on the home follows the same rule. The engine enforces it: a merge it refuses stays on the wait screen with its reasons.
 
 The marks live in the engine (`try.checks` in `status --json`), so a mark made with the CLI shows here, and the screen is read again after each mark. With an engine older than the checklist, the scenarios all show untried, and `--ok`, `--failed` and `--reason` are refused: the cockpit shows the engine's error, as for any failed command.
 

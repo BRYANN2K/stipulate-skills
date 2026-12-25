@@ -99,7 +99,7 @@ func TestMergeIsAtOnceWhenTheQAPassedOrCouldNotRun(t *testing.T) {
 }
 
 func TestThePRHelpMentionsTheQALines(t *testing.T) {
-	if help := plainLines(prHelp()); !strings.Contains(help, "QA recipe") {
+	if help := plainLines(prHelp(false)); !strings.Contains(help, "QA recipe") {
 		t.Errorf("the help does not mention QA:\n%s", help)
 	}
 }

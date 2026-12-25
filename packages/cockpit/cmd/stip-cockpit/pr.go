@@ -88,6 +88,9 @@ func (m model) updatePR(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "d":
 			return m, m.diff(s)
 		case "o":
+			if s.heldBack() != "" {
+				return m.openAnyway(s), nil // it has no PR yet
+			}
 			return m, m.openPR(s)
 		case "m":
 			return m.merge(s)
@@ -98,9 +101,11 @@ func (m model) updatePR(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "a":
 			if s.Status == "parked" {
-				return m.answer(s.ID, s.Question)
+				return m.answer(s), nil
 			}
 			return m, nil
+		case "s":
+			return m.asIs(s), nil
 		case "c":
 			return m.open(s.ID, "contract")
 		case "l":
@@ -145,6 +150,8 @@ func (m model) viewPR() string {
 	}
 	left := crumb("stip", s.ID, "PR")
 	switch { // what a proven PR is not, before its title
+	case s.heldBack() != "":
+		left += "  " + sAmber.Render("held back: no pull request")
 	case s.Status == "parked":
 		left += "  " + sAmber.Render("parked: a question waits for you")
 	case s.Status != "pr" && s.Status != "merged":
@@ -156,7 +163,7 @@ func (m model) viewPR() string {
 	b.WriteString(header(w, left+"  "+sDim.Render(s.Title), prFacts(s)) + "\n")
 	bodyH := m.h - 3
 	if m.ask != nil {
-		bodyH -= 4
+		bodyH -= m.askH()
 	}
 	bodyH = max(6, bodyH)
 	if w < prNarrow {
@@ -174,11 +181,16 @@ func (m model) viewPR() string {
 	if m.ask != nil {
 		b.WriteString(m.askBox() + "\n")
 	} else {
-		keys := []string{"↑↓", "check", "enter", "run", "space", "ok", "x", "failed", "m", "merge", "r", "send back",
-			"d", "diff", "esc", "back", "h", "help"}
-		if s.Status == "parked" {
-			keys = append([]string{"a", "answer"}, keys...)
+		keys := []string{"↑↓", "check", "enter", "run", "space", "ok", "x", "failed"}
+		if s.heldBack() != "" {
+			keys = append(heldKeys(s), keys...)
+		} else {
+			keys = append(keys, "m", "merge")
+			if s.Status == "parked" {
+				keys = append([]string{"a", "answer"}, keys...)
+			}
 		}
+		keys = append(keys, "r", "send back", "d", "diff", "esc", "back", "h", "help")
 		b.WriteString(keyBar(w, "back", keys...) + "\n")
 	}
 	b.WriteString(m.statusLine())
@@ -229,8 +241,13 @@ func section(name, note string) string {
 func (m model) prMain(s *Spec, w int) []string {
 	var out []string
 	add := func(l ...string) { out = append(out, l...) }
-	if s.Status == "parked" && s.Question != "" {
-		add(section("QUESTION", "the builder parked; a answers"))
+	// Refused criteria: the CRITERIA CHECK block says the same. Red tests: the question holds the end of their output.
+	if s.Status == "parked" && s.Question != "" && s.heldBack() != "criteria" {
+		who := "the builder parked; a answers"
+		if s.heldBack() != "" {
+			who = "the engine held it back; a answers"
+		}
+		add(section("QUESTION", who))
 		for _, l := range renderMarkdown(s.Question, w, sAmber) {
 			add(l)
 		}
@@ -243,8 +260,12 @@ func (m model) prMain(s *Spec, w int) []string {
 		}
 		add("")
 	}
-	if !s.Proven && s.UnprovenReason != "" {
+	if !s.Proven && s.UnprovenReason != "" && s.heldBack() == "" {
 		add(sRed.Render("Not proven: ")+sSoft.Render(s.UnprovenReason), "")
+	}
+	if check := checkLines(s.Check, w); check != nil {
+		add(check...)
+		add("")
 	}
 	add(section("PROVEN BY THE ENGINE", "on the last commit"))
 	idW := 0
@@ -548,12 +569,13 @@ func (p *prModel) sideLines(s *Spec, base string, w int) (title string, out []st
 	if n > 0 {
 		add("", hintsSep("  ", "enter", "run it", "space", "ok", "x", "failed")[2:])
 	}
-	add("", sDim.Render("DECIDE"), "")
-	rule := fmt.Sprintf("when all %d are ok, or with a reason", n)
-	if n == 0 {
-		rule = "at once: there is no scenario to check"
+	if s.heldBack() != "" { // said here too: a narrow screen cuts it from the header
+		add("", sDim.Render("DECIDE")+"  "+sAmber.Render("held back: no pull request"), "")
+		add(heldDecide(s, w)...)
+		return title, out, from, to
 	}
-	add(sSoft.Render("m")+"  "+sBold.Render("merge into "+base), "   "+sDim.Render(rule), "")
+	add("", sDim.Render("DECIDE"), "")
+	add(sSoft.Render("m")+"  "+sBold.Render("merge into "+base), "   "+sDim.Render(mergeRule(s, n)), "")
 	add(sSoft.Render("r") + "  " + sBold.Render("send it back"))
 	for _, l := range wrap("the failed checks and your notes go with it", w-3) {
 		add("   " + sDim.Render(l))
@@ -564,15 +586,50 @@ func (p *prModel) sideLines(s *Spec, base string, w int) (title string, out []st
 
 // ---------- the help --------------------------------------------------------------------
 
-// prHelp is the help of the PR screen.
-func prHelp() []string {
+// prHelp is the help of the PR screen. On a spec that is held back, the ways out
+// take the place of the merge: there is no pull request yet.
+func prHelp(held bool) []string {
 	title := func(s string) string { return sBold.Render(s) }
 	row := func(k, v string) string { return "  " + sSoft.Render(padRight(k, 12)) + sDim.Render(v) }
 	sign := func(g lipgloss.Style, s, v string) string { return "  " + g.Render(s) + "  " + sDim.Render(v) }
-	return []string{
+	decide := []string{
+		title("The merge"),
+		row("m", "merges at once when every scenario is ok, or when the"),
+		row("", "spec has none. With one not ok, a QA recipe failed or a"),
+		row("", "criterion not held, it asks why, and merges with a"),
+		row("", "reason, kept in the spec's history."),
+		row("r", "asks why and sends the PR back to its contract; the"),
+		row("", "engine adds the failed scenarios and their notes."),
+		row("a  s  o", "on a spec held back, with no PR yet: answer · fine as it"),
+		row("", "is · open the PR anyway. Its help says more."),
+	}
+	keys := []string{
+		row("m  r", "merge · send back"),
+		row("d  o", "read the diff · open the PR on GitHub"),
+		row("c  l  a", "the contract · the live log · answer a parked question"),
+	}
+	if held {
+		decide = []string{
+			title("Held back: no pull request before you decide"),
+			row("a", "answer: a builder corrects it, then every criterion is"),
+			row("", "checked again."),
+			row("s", "fine as it is, and why: the criteria are checked again,"),
+			row("", "with no builder. Not when the tests are red."),
+			row("o", "open the PR anyway, and why: a draft, NOT PROVEN, with"),
+			row("", "your reason. m then does not ask about it again."),
+			row("r", "asks why and sends the spec back to its contract."),
+		}
+		keys = []string{
+			row("a s o r", "answer · fine as it is · open the PR anyway · send back"),
+			row("d  c  l", "read the diff · the contract · the live log"),
+		}
+	}
+	out := []string{
 		title("Help") + sDim.Render(" · the PR: check it by hand, then merge it or send it back"),
 		"",
 		title("The left column"),
+		row("CRITERIA", "what an agent saw when it used the product: ✓ held,"),
+		row("CHECK", "✗ not held, ? unclear or not proven, and its evidence."),
 		row("PROVEN", "each acceptance criterion, as the engine's tests left it"),
 		row("", "on the last commit."),
 		row("EVIDENCE", "what the engine ran on that commit: each command with"),
@@ -589,24 +646,18 @@ func prHelp() []string {
 		sign(sGreen, "✓", "you saw it work") + "     " + sFaint.Render("·") + "  " + sDim.Render("not tried yet"),
 		sign(sRed, "✗", "it failed; your note is under it, after you:"),
 		"",
-		title("The merge"),
-		row("m", "merges at once when every scenario is ok, or when the"),
-		row("", "spec has none. With one not ok, or a QA recipe failed,"),
-		row("", "it asks why, and merges with a reason, kept in the"),
-		row("", "spec's history."),
-		row("r", "asks why and sends the PR back to its contract; the"),
-		row("", "engine adds the failed scenarios and their notes."),
+	}
+	out = append(append(out, decide...),
 		"",
 		title("Keys"),
 		row("↑↓", "move between the scenarios"),
 		row("enter", "run the try command, in the cockpit's terminal"),
 		row("space  x", "mark the scenario ok · failed, with a note"),
-		row("m  r", "merge · send back"),
-		row("d  o", "read the diff · open the PR on GitHub"),
-		row("c  l  a", "the contract · the live log · answer a parked question"),
+	)
+	return append(append(out, keys...),
 		row("pgup pgdn", "scroll the left column"),
 		row("", "Under 100 columns the screen is one column, the"),
 		row("", "checklist first: pgup and pgdn scroll all of it."),
-		row("h esc", "close this help") + sDim.Render("  ·  ") + sSoft.Render("q") + sDim.Render(" back to the home"),
-	}
+		row("h esc", "close this help")+sDim.Render("  ·  ")+sSoft.Render("q")+sDim.Render(" back to the home"),
+	)
 }

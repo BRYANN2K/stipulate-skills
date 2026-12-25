@@ -28,7 +28,12 @@ func (w *waitModel) why() []string {
 			"Then it locks the contract and its tests under one hash.",
 		}
 	case "answer":
+		if len(w.run.argv) > 4 && w.run.argv[4] == "--as-is" {
+			return []string{"The engine records your answer; the next run checks the criteria again, with no builder."}
+		}
 		return []string{"The engine records your answer; the next run resumes the spec."}
+	case "open":
+		return []string{"The engine pushes the branch and opens a draft PR, NOT PROVEN, with your reason."}
 	case "reject":
 		return []string{"The engine sends the spec back to its contract, with your reason."}
 	case "accept":
@@ -80,7 +85,8 @@ func (w *waitModel) id() string {
 
 // title is the decision as a heading: "Approving events-log".
 func (w *waitModel) title() string {
-	verbs := map[string]string{"approve": "Approving", "answer": "Answering", "reject": "Sending back", "accept": "Merging"}
+	verbs := map[string]string{"approve": "Approving", "answer": "Answering", "reject": "Sending back", "accept": "Merging",
+		"open": "Opening the PR of"}
 	if v, ok := verbs[w.verb()]; ok {
 		return v + " " + w.id()
 	}

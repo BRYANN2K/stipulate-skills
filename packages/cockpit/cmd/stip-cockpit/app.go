@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Min terminal size.
@@ -309,6 +310,8 @@ func busyText(args []string) string {
 		return "approving " + args[1] + ": its tests run, they must fail"
 	case "answer":
 		return "answering " + args[1]
+	case "open":
+		return "opening the PR of " + args[1] + " anyway"
 	case "reject":
 		return "sending " + args[1] + " back"
 	case "accept":
@@ -396,13 +399,16 @@ func (m model) openPR(s *Spec) tea.Cmd {
 }
 
 // merge accepts a PR: at once when every try scenario is ok (or the spec has
-// none) and no QA recipe failed, with a reason otherwise. One prompt names
-// both. The engine keeps the reason and enforces the rule.
+// none), no QA recipe failed and every checked criterion is held, with a reason
+// otherwise. One prompt names them all. The engine keeps the reason and enforces the rule.
 func (m model) merge(s *Spec) (model, tea.Cmd) {
 	if s.Status != "pr" {
 		return m, m.say(s.ID+" has no PR to merge (status "+s.Status+").", false)
 	}
 	var why []string
+	if broken := s.Check.toExcuse(); broken != "" {
+		why = append(why, broken+".")
+	}
 	if failed := qaFailed(s.QA); len(failed) > 0 {
 		why = append(why, "QA failed: "+strings.Join(failed, ", ")+".")
 	}
@@ -437,11 +443,6 @@ func freeText(text string) []string {
 
 func (m model) reject(id string) (model, tea.Cmd) {
 	m.ask = newAsk("reject", id, "Why send "+id+" back to its contract?")
-	return m, nil
-}
-
-func (m model) answer(id, question string) (model, tea.Cmd) {
-	m.ask = newAsk("answer", id, question)
 	return m, nil
 }
 
@@ -489,6 +490,10 @@ func (m model) updateAsk(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch a.kind {
 		case "answer":
 			return m, m.engineCmd(append([]string{"answer", a.id}, freeText(text)...)...)
+		case "as-is":
+			return m, m.engineCmd(append([]string{"answer", a.id, "--as-is"}, freeText(text)...)...)
+		case "open":
+			return m, m.engineCmd(append([]string{"open", a.id}, freeText(text)...)...)
 		case "reject":
 			return m, m.engineCmd(append([]string{"reject", a.id}, freeText(text)...)...)
 		case "reason":
@@ -516,6 +521,10 @@ func (m model) askBox() string {
 	return box(m.w, sAmber.Render(m.ask.prompt)+"\n"+m.ask.input.View()) + "\n" +
 		keyBar(m.w, "quit", "enter", "send", "esc", "cancel")
 }
+
+// askH is the lines a screen's body leaves to the question: its box, however
+// many lines the prompt takes. The key bar under it is there anyway.
+func (m model) askH() int { return lipgloss.Height(m.askBox()) - 1 }
 
 // ---------- the status line -----------------------------------------------------
 

@@ -205,48 +205,49 @@ type Event struct {
 }
 
 type Spec struct {
-	ID             string      `json:"id"`
-	Title          string      `json:"title"`
-	Status         string      `json:"status"`
-	Glyph          string      `json:"glyph"`
-	Label          string      `json:"label"`
-	Colour         string      `json:"colour"`
-	Stage          int         `json:"stage"`
-	Attempts       int         `json:"attempts"`
-	MaxAttempts    int         `json:"max_attempts"`
-	Criteria       []Criterion `json:"criteria"`
-	Passing        int         `json:"passing"`
-	Total          int         `json:"total"`
-	Cost           float64     `json:"cost"`
-	Tokens         *Tokens     `json:"tokens"`
-	Elapsed        *float64    `json:"elapsed"`
-	Time           *SpecTime   `json:"time"`
-	DiffLines      int         `json:"diff_lines"`
-	PR             string      `json:"pr"`
-	PRLabel        string      `json:"pr_label"`
-	Detail         string      `json:"detail"`
-	Proven         bool        `json:"proven"`
-	Question       string      `json:"question"`
-	Error          string      `json:"error"`
-	Decisions      []Decision  `json:"decisions"`
-	Review         Review      `json:"review"`
-	Evidence       *Evidence   `json:"evidence"`
-	QA             []QAResult  `json:"qa"` // absent or empty: no QA
-	Findings       string      `json:"findings"`
-	Live           Live        `json:"live"`
-	Worktree       string      `json:"worktree"`
-	BaseCommit     string      `json:"base_commit"`
-	Warning        string      `json:"warning"`
-	UnprovenReason string      `json:"unproven_reason"`
-	Inputs         []string    `json:"inputs"`
-	ContractPath   string      `json:"contract_path"`
-	TestsPath      string      `json:"tests_path"`
-	AcceptanceTail string      `json:"acceptance_tail"`
-	Try            TryKit      `json:"try"`
-	History        []Event     `json:"history"`
-	CI             CI          `json:"ci"`
-	Comments       []Comment   `json:"comments"` // none with an engine older than comments
-	Revision       *Revision   `json:"revision"` // nil unless the LLM revised the contract
+	ID             string         `json:"id"`
+	Title          string         `json:"title"`
+	Status         string         `json:"status"`
+	Glyph          string         `json:"glyph"`
+	Label          string         `json:"label"`
+	Colour         string         `json:"colour"`
+	Stage          int            `json:"stage"`
+	Attempts       int            `json:"attempts"`
+	MaxAttempts    int            `json:"max_attempts"`
+	Criteria       []Criterion    `json:"criteria"`
+	Passing        int            `json:"passing"`
+	Total          int            `json:"total"`
+	Cost           float64        `json:"cost"`
+	Tokens         *Tokens        `json:"tokens"`
+	Elapsed        *float64       `json:"elapsed"`
+	Time           *SpecTime      `json:"time"`
+	DiffLines      int            `json:"diff_lines"`
+	PR             string         `json:"pr"`
+	PRLabel        string         `json:"pr_label"`
+	Detail         string         `json:"detail"`
+	Proven         bool           `json:"proven"`
+	Question       string         `json:"question"`
+	Error          string         `json:"error"`
+	Decisions      []Decision     `json:"decisions"`
+	Review         Review         `json:"review"`
+	Evidence       *Evidence      `json:"evidence"`
+	QA             []QAResult     `json:"qa"`             // absent or empty: no QA
+	Check          *CriteriaCheck `json:"criteria_check"` // nil: no check of the criteria
+	Findings       string         `json:"findings"`
+	Live           Live           `json:"live"`
+	Worktree       string         `json:"worktree"`
+	BaseCommit     string         `json:"base_commit"`
+	Warning        string         `json:"warning"`
+	UnprovenReason string         `json:"unproven_reason"`
+	Inputs         []string       `json:"inputs"`
+	ContractPath   string         `json:"contract_path"`
+	TestsPath      string         `json:"tests_path"`
+	AcceptanceTail string         `json:"acceptance_tail"`
+	Try            TryKit         `json:"try"`
+	History        []Event        `json:"history"`
+	CI             CI             `json:"ci"`
+	Comments       []Comment      `json:"comments"` // none with an engine older than comments
+	Revision       *Revision      `json:"revision"` // nil unless the LLM revised the contract
 }
 
 // CI is the CI of the spec's PR, as the engine follows it. State is pass,

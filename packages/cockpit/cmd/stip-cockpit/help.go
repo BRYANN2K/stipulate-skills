@@ -107,8 +107,9 @@ func (m model) withHelp(view string) string {
 	switch {
 	case m.scr == scrSpec && m.m != nil:
 		lines = contractHelp(m.m.contract(m.spec.id).rev != nil)
-	case m.scr == scrPR:
-		lines = prHelp()
+	case m.scr == scrPR && m.m != nil:
+		s := m.m.spec(m.pr.id)
+		lines = prHelp(s != nil && s.heldBack() != "")
 	}
 	if !m.help || lines == nil {
 		return view
