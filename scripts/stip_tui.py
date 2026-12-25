@@ -131,6 +131,8 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         glyph, label, colour = "◐", "review", "magenta"
     if status == "pr" and not st.get("proven"):
         label, colour = "PR !", "red"
+    if engine.held_back(st):  # no pull request before the tech lead decides: not a builder's question
+        label = "held"
     ci = ci_view(engine, st)
     if status == "pr" and st.get("proven") and ci["state"] == "fail":
         label, colour = "CI !", "red"

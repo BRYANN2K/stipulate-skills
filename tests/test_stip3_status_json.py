@@ -150,6 +150,21 @@ class StatusJsonTest(unittest.TestCase):
         self.assertIn("CI fail: commitlint", lab.stip("status").stdout)
         self.assertIn("CI !", lab.stip("tui", "--once").stdout)
 
+    def test_only_a_parked_spec_that_is_held_back_is_labelled_held(self):
+        lab = self.lab
+        lab.spec("alpha")
+        path = lab.root / ".stip/state/alpha.json"
+        st = lab.state("alpha")
+        check = {"head": "", "reason": "AC-1 not held", "criteria": []}
+        for status, held_back, label in (("parked", "criteria", "held"), ("parked", "tests", "held"), ("parked", "", "parked"),
+                                         ("resume", "", "resume"), ("rejected", "criteria", "rejected")):
+            with self.subTest(status=status, held_back=held_back):
+                path.write_text(json.dumps({**st, "status": status, "question": "why?",
+                                            "criteria_check": {**check, "held_back": held_back}}))
+                view = self.model()["specs"][0]
+                self.assertEqual((view["status"], view["label"]), (status, label))
+                self.assertRegex(lab.stip("tui", "--simple", "--once").stdout, rf"(?m)alpha\s+{label}\b")
+
 
 class TimeTest(unittest.TestCase):
     """`time` on a started spec: the agents' own seconds and the seconds until it was ready."""
