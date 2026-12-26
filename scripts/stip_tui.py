@@ -188,6 +188,7 @@ def spec_view(s, engine, st: dict, waiting: dict, now: float) -> dict:
         "notes_path": str(notes) if notes.is_file() else None, "evidence": evidence_view(last),
         "try": spec_try(s, engine, sid, st), "history": (st.get("history") or [])[-20:], "ci": ci,
         "qa": [q for q in st.get("qa") or [] if isinstance(q, dict)],  # the QA recipes' results, [] without QA
+        "criteria_check": engine.check_view(st),  # what the checker saw of each criterion, None without a check
         # the rejected builds set aside before this one, oldest first: {"branch", "pr", "rejection", "at"}
         "previous_builds": [b for b in st.get("previous_builds") or [] if isinstance(b, dict)],
         **engine.review_view(s, sid, status),
@@ -260,8 +261,11 @@ def needs_you(specs: list[dict], pending: list[dict], run_waits: bool = False) -
     for v in specs:
         sid, status = v["id"], v["status"]
         if status == "parked":
+            held = (v.get("criteria_check") or {}).get("held_back")
             items.append({"kind": "question", "id": sid, "text": v["question"] or "",
-                          "commands": [f'answer {sid} "<your answer>"', f'reject {sid} "<why>"']})
+                          "commands": [f'answer {sid} "<your answer>"',
+                                       *([f'answer {sid} "<your answer>" --as-is'] if held == "criteria" else []),
+                                       *([f'open {sid} "<why>"'] if held else []), f'reject {sid} "<why>"']})
         elif status == "pr":
             kind = "review" if v["proven"] else "unproven"
             text = (f"{v['pr_label'] or 'PR'} · {v['passing']}/{v['total']} AC · review {v['review'].get('verdict', '-')}"
